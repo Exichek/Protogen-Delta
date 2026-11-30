@@ -16,17 +16,21 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.services import download_limits
 from protogen_delta.services.download_compression import MAX_UPLOAD_BYTES
 from protogen_delta.services.download_errors import ERROR_MESSAGES, read_failure
+from protogen_delta.services.download_limits import (
+    DOWNLOAD_TIMEOUT_SECONDS,
+    MAX_DOWNLOAD_BYTES,
+)
 from protogen_delta.services.youtube_download import (
     snapshot_youtube_cookies,
 )
 
+MAX_DOWNLOAD_SECONDS = download_limits.MAX_DOWNLOAD_SECONDS
+
 logger = logging.getLogger(__name__)
 
-MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
-MAX_DOWNLOAD_SECONDS = 600
-DOWNLOAD_TIMEOUT_SECONDS = 240
 _VK_HOSTS = frozenset(
     {
         "vk.com",
@@ -85,6 +89,15 @@ _INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com"})
 
 def is_youtube_url(url: str) -> bool:
     return urlsplit(url).hostname in _YOUTUBE_HOSTS
+
+
+def is_tiktok_url(url: str) -> bool:
+    return urlsplit(url).hostname in {
+        "tiktok.com",
+        "www.tiktok.com",
+        "vm.tiktok.com",
+        "vt.tiktok.com",
+    }
 
 
 def is_instagram_url(url: str) -> bool:
@@ -225,7 +238,7 @@ class MediaDownloader:
                 if result.stat().st_size == 0:
                     raise MediaDownloadError(ERROR_MESSAGES["formats"])
                 if result.stat().st_size > MAX_DOWNLOAD_BYTES:
-                    raise MediaDownloadError("Видео превышает лимит 100 МБ.")
+                    raise MediaDownloadError("Видео превышает лимит 300 МБ.")
                 if result.stat().st_size > MAX_UPLOAD_BYTES:
                     raise MediaDownloadError(
                         "Не удалось сжать видео для отправки в Telegram."
@@ -277,7 +290,7 @@ class MediaDownloader:
                     total = directory_bytes(directory)
                     # Во время remux одновременно существуют исходники и результат.
                     if total > 2 * MAX_DOWNLOAD_BYTES + 1024 * 1024:
-                        raise MediaDownloadError("Видео превышает лимит 100 МБ.")
+                        raise MediaDownloadError("Видео превышает лимит 300 МБ.")
                     try:
                         await asyncio.wait_for(process.wait(), timeout=0.2)
                     except TimeoutError:
@@ -288,7 +301,7 @@ class MediaDownloader:
                     raise MediaDownloadError(ERROR_MESSAGES[code])
         except TimeoutError as error:
             raise MediaDownloadError(
-                "Загрузка или сжатие видео не завершились за четыре минуты."
+                "Загрузка или сжатие видео не завершились за 20 минут."
             ) from error
         finally:
             await finish_operation(_stop_worker(process))

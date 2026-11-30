@@ -439,7 +439,7 @@ def test_too_large_input_is_rejected_before_encoding(
     assert read_failure(tmp_path) == "too_large"
 
 
-@pytest.mark.parametrize("seconds,code", [(601, "too_long"), (5, "too_large")])
+@pytest.mark.parametrize("seconds,code", [(1201, "too_long"), (5, "too_large")])
 def test_limits_are_reported_before_media_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int, code: str
 ) -> None:

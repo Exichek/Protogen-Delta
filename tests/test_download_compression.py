@@ -95,7 +95,7 @@ def test_large_download_is_compressed_and_original_removed(tmp_path: Path) -> No
     source = tmp_path / "video.mp4"
     _mp4(source, True)
     # A valid MP4 free atom creates a large input without expensive footage.
-    size = compression.MAX_UPLOAD_BYTES + 1
+    size = 300 * 1024**2
     with source.open("r+b") as file:
         file.seek(0, os.SEEK_END)
         padding = size - file.tell()
@@ -153,7 +153,7 @@ def test_download_and_upload_size_guards_are_independent(
     monkeypatch.setattr(download, "MAX_UPLOAD_BYTES", 5)
 
     async def scenario() -> None:
-        with pytest.raises(MediaDownloadError, match="100"):
+        with pytest.raises(MediaDownloadError, match="300"):
             async with service.download("https://youtu.be/abc"):
                 pass
         monkeypatch.setattr(download, "MAX_DOWNLOAD_BYTES", 20)
@@ -202,7 +202,7 @@ def test_compressor_checks_metadata_before_decoding(
     video = SimpleNamespace(width=5000 if reason == "dimensions" else 64, height=48)
     incoming = SimpleNamespace(
         streams=SimpleNamespace(video=[] if reason == "no_video" else [video]),
-        duration=601 * av.time_base,
+        duration=1201 * av.time_base,
     )
     context = Mock()
     context.__enter__ = Mock(return_value=incoming)
@@ -239,7 +239,7 @@ def test_compressed_caption_in_command_and_miniapp(tmp_path: Path) -> None:
     assert "Сжато" in bot.send_video.await_args.kwargs["caption"]
 
 
-def test_exact_100_mib_is_accepted_and_larger_input_rejected(
+def test_exact_300_mib_is_accepted_and_larger_input_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "video.mp4"
@@ -250,12 +250,12 @@ def test_exact_100_mib_is_accepted_and_larger_input_rejected(
     compress = Mock(side_effect=write_output)
     monkeypatch.setattr(worker, "compress_download", compress)
     with source.open("wb") as file:
-        file.truncate(100 * 1024 * 1024)
+        file.truncate(300 * 1024 * 1024)
     assert worker.prepare_upload(tmp_path)
     compress.assert_called_once()
     (tmp_path / "telegram.mp4").unlink()
     with source.open("wb") as file:
-        file.truncate(100 * 1024 * 1024 + 1)
+        file.truncate(300 * 1024 * 1024 + 1)
     with pytest.raises(ValueError, match="large"):
         worker.prepare_upload(tmp_path)
     assert compress.call_count == 1
@@ -309,5 +309,5 @@ def test_compression_posix_limits_do_not_modify_test_process(
     monkeypatch.setattr(compression.sys, "platform", "linux")
     compression.limit_compression_process()
     assert limits.setrlimit.call_args_list[0].args == (1, (2 * 1024**3, 2 * 1024**3))
-    assert limits.setrlimit.call_args_list[1].args == (2, (180, 180))
+    assert limits.setrlimit.call_args_list[1].args == (2, (900, 900))
     assert limits.setrlimit.call_args_list[2].args == (3, (0, 0))
