@@ -280,7 +280,7 @@ def test_download_file_lifetime_and_invalid_outputs(
             assert path.exists() and result.title == "Тест"
         assert not path.exists()
         monkeypatch.setattr(module, "MAX_DOWNLOAD_BYTES", 2)
-        with pytest.raises(MediaDownloadError, match="100"):
+        with pytest.raises(MediaDownloadError, match="300"):
             async with service.download("https://youtu.be/abc"):
                 pass
 
@@ -326,7 +326,7 @@ def test_worker_timeout_kills_process(
         module.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
     )
     monkeypatch.setattr(module, "DOWNLOAD_TIMEOUT_SECONDS", 0.01)
-    with pytest.raises(MediaDownloadError, match="минуты"):
+    with pytest.raises(MediaDownloadError, match="20 минут"):
         asyncio.run(MediaDownloader()._run("https://youtu.be/abc", tmp_path))
     process.kill.assert_called_once()
 
@@ -386,4 +386,4 @@ def test_download_handler_sends_file_inside_context(tmp_path: Path) -> None:
     message.answer.assert_awaited_once()
     message.text = "/download"
     asyncio.run(router.message.handlers[0].callback(message))
-    assert "100 МБ" in message.answer.await_args.args[0]
+    assert "300 МБ" in message.answer.await_args.args[0]

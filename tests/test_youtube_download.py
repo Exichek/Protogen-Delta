@@ -331,7 +331,7 @@ def test_v8_limits_are_data_cpu_and_core_not_virtual_address_space(
     youtube.limit_extraction_process()
     assert resource.setrlimit.call_args_list == [
         ((1, (1024**3, 1024**3)),),
-        ((2, (180, 180)),),
+        ((2, (180, 900)),),
         ((3, (0, 0)),),
     ]
 
@@ -439,7 +439,7 @@ def test_too_large_input_is_rejected_before_encoding(
     assert read_failure(tmp_path) == "too_large"
 
 
-@pytest.mark.parametrize("seconds,code", [(601, "too_long"), (5, "too_large")])
+@pytest.mark.parametrize("seconds,code", [(1201, "too_long"), (5, "too_large")])
 def test_limits_are_reported_before_media_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int, code: str
 ) -> None:

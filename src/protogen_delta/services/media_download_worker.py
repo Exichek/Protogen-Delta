@@ -26,6 +26,7 @@ from protogen_delta.services.media_download import (
     MAX_DOWNLOAD_SECONDS,
     directory_bytes,
     is_instagram_url,
+    is_tiktok_url,
     is_youtube_url,
     validate_media_url,
 )
@@ -236,7 +237,7 @@ def download_one(
     options = {
         "outtmpl": str(directory / "video.%(ext)s"),
         "format": (
-            # X и Instagram могут не назвать кодеки прямого MP4 или не иметь
+            # X, TikTok и Instagram могут не назвать кодеки прямого MP4 или не иметь
             # аудио. Реальный контейнер проверяется перед отправкой в Telegram.
             f"best[ext=mp4][protocol=https][filesize<=?{MAX_DOWNLOAD_BYTES}]"
             "[vcodec!=?none]/"
@@ -246,7 +247,7 @@ def download_one(
                 (
                     f"best[ext=mp4][protocol=https][filesize<=?{MAX_DOWNLOAD_BYTES}]"
                     "[vcodec!=?none]/"
-                    if instagram
+                    if instagram or is_tiktok_url(url)
                     else ""
                 )
                 + f"best[ext=mp4][filesize<=?{MAX_DOWNLOAD_BYTES}][vcodec!=none][acodec!=none]/"

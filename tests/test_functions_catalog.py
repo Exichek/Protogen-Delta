@@ -29,7 +29,7 @@ def test_function_commands_match_telegram_menu(mode: ContentMode) -> None:
     assert len(names) == len(set(names))
     assert ("/randomart" in text) == (mode == "adult")
     assert ("только safe-арты" in text) == (mode != "adult")
-    assert "/funcs" in text and "100 МБ" in text
+    assert "/funcs" in text and "300 МБ" in text
     assert "/ownhelp" not in text and "/proactive" not in text
     assert len(text) < 4096
 

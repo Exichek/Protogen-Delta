@@ -78,7 +78,7 @@ def test_instagram_selects_unknown_codec_mp4_and_checks_real_duration(
         (-1, "formats"),
         (float("nan"), "formats"),
         (float("inf"), "too_long"),
-        (601, "too_long"),
+        (1201, "too_long"),
     ],
 )
 def test_invalid_or_long_known_duration_rejected_before_download(
