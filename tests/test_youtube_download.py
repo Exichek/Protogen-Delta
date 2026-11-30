@@ -331,7 +331,7 @@ def test_v8_limits_are_data_cpu_and_core_not_virtual_address_space(
     youtube.limit_extraction_process()
     assert resource.setrlimit.call_args_list == [
         ((1, (1024**3, 1024**3)),),
-        ((2, (180, 180)),),
+        ((2, (180, 900)),),
         ((3, (0, 0)),),
     ]
 
