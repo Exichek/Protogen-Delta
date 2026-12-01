@@ -242,6 +242,7 @@ def test_compressed_caption_in_command_and_miniapp(tmp_path: Path) -> None:
 def test_exact_300_mib_is_accepted_and_larger_input_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(worker, "_write_upload_metadata", Mock())
     source = tmp_path / "video.mp4"
 
     def write_output(source: Path, target: Path) -> None:
