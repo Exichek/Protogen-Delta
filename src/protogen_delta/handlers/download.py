@@ -53,7 +53,15 @@ def create_download_router(
                     await message.answer_animation(file, caption=caption)
                 elif media.path.suffix.lower() == ".mp4":
                     await message.answer_video(
-                        file, caption=caption, supports_streaming=True
+                        file,
+                        caption=caption,
+                        supports_streaming=True,
+                        duration=media.duration,
+                        width=media.width,
+                        height=media.height,
+                        thumbnail=(
+                            FSInputFile(media.thumbnail) if media.thumbnail else None
+                        ),
                     )
                 else:
                     await message.answer_document(file, caption=caption)

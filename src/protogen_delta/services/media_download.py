@@ -162,6 +162,10 @@ class DownloadedMedia:
     title: str
     compressed: bool = False
     animation: bool = False
+    duration: int | None = None
+    width: int | None = None
+    height: int | None = None
+    thumbnail: Path | None = None
 
 
 def validate_media_url(url: str) -> str:
@@ -244,11 +248,40 @@ class MediaDownloader:
                         "Не удалось сжать видео для отправки в Telegram."
                     )
                 metadata = json.loads((path / "result.json").read_text("utf-8"))
+                upload_file = path / "upload.json"
+                upload = (
+                    json.loads(upload_file.read_text("utf-8"))
+                    if upload_file.is_file()
+                    else {}
+                )
+                if not isinstance(upload, dict):
+                    raise MediaDownloadError(ERROR_MESSAGES["formats"])
+                for name, maximum in (
+                    ("duration", MAX_DOWNLOAD_SECONDS),
+                    ("width", 4096),
+                    ("height", 4096),
+                ):
+                    value = upload.get(name)
+                    if value is not None and (
+                        type(value) is not int or not 0 < value <= maximum
+                    ):
+                        raise MediaDownloadError(ERROR_MESSAGES["formats"])
+                thumbnail = path / "thumbnail.jpg"
+                if thumbnail.exists() and (
+                    thumbnail.is_symlink()
+                    or not thumbnail.is_file()
+                    or not 0 < thumbnail.stat().st_size < 200_000
+                ):
+                    raise MediaDownloadError(ERROR_MESSAGES["formats"])
                 yield DownloadedMedia(
                     result,
                     str(metadata["title"])[:150],
                     metadata.get("compressed") is True,
                     metadata.get("animation") is True,
+                    upload.get("duration"),
+                    upload.get("width"),
+                    upload.get("height"),
+                    thumbnail if thumbnail.is_file() else None,
                 )
 
     async def _run(self, url: str, directory: Path) -> None:

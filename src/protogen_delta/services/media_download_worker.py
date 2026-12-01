@@ -391,8 +391,41 @@ def prepare_upload(directory: Path) -> bool:
         compressed = True
     else:
         compressed = prepare_download(source, target)
+    _write_upload_metadata(target)
     source.unlink()
     return compressed
+
+
+def _write_upload_metadata(path: Path) -> None:
+    """Данные Telegram берутся из готового файла в ограниченном worker."""
+    with av.open(str(path), options={"protocol_whitelist": "file"}) as video:
+        duration = (video.duration or 0) / av.time_base
+        stream = video.streams.video[0]
+        if not math.isfinite(duration) or not 0 < duration <= MAX_DOWNLOAD_SECONDS:
+            raise ValueError("upload_duration")
+        if not 0 < stream.width <= 4096 or not 0 < stream.height <= 4096:
+            raise ValueError("upload_dimensions")
+        stream.codec_context.thread_count = 2
+        stream.thread_type = "SLICE"
+        frame = next(video.decode(video=0), None)
+        if frame is None:
+            raise ValueError("upload_no_frames")
+        image = frame.to_image()
+        image.thumbnail((320, 320))
+        thumbnail = path.parent / "thumbnail.jpg"
+        image.save(thumbnail, format="JPEG", quality=85)
+        if thumbnail.stat().st_size >= 200_000:
+            raise ValueError("upload_thumbnail_size")
+        (path.parent / "upload.json").write_text(
+            json.dumps(
+                {
+                    "duration": math.ceil(duration),
+                    "width": stream.width,
+                    "height": stream.height,
+                }
+            ),
+            "utf-8",
+        )
 
 
 def main() -> None:
