@@ -56,6 +56,8 @@ async def receive(
     [
         ("Дельта, не пиши мне до завтра!", 43200),
         ("Не пиши мне до 15:30", 12600),
+        ("До завтра не пиши мне", 43200),
+        ("Не пиши, пожалуйста, до завтра", 43200),
         ("Не беспокой меня до 09:00", 75600),
         ("Не пиши до утра", 75600),
         ("Пожалуйста, не пиши на два часа", 7200),
@@ -121,6 +123,7 @@ def test_settings_are_scoped_and_ignore_forwarded_text(tmp_path: Path) -> None:
         await receive(repo, states, "Не пиши мне", quoted=True)
         assert not (await repo.initiative_preferences(7)).pause_until
         await receive(repo, states, "Давай без игр, у меня совещание.")
+        await repo.note_user_activity(7, NOW + 1)
         prefs = await repo.initiative_preferences(7)
         assert prefs.games == "avoid" and prefs.wait_for_user
         assert not await repo.is_due(

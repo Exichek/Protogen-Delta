@@ -68,11 +68,13 @@ def preferences(text: str, now: float) -> InitiativePreferences:
     pause = None
     games = "neutral"
     wait = False
-    for part in re.split(r"[,;.!?\n]+", unquoted_control_text(text).casefold()):
-        phrase = (
-            " ".join(part.split()).removeprefix("дельта ").removeprefix("пожалуйста ")
+    visible = unquoted_control_text(text).casefold()
+    visible = re.sub(r",? *\bпожалуйста\b,?", " ", visible)
+    for part in re.split(r"[,;.!?\n]+", visible):
+        phrase = " ".join(part.split()).removeprefix("дельта ")
+        phrase = re.sub(
+            r"^(до завтра|до утра|до \d{1,2}:\d\d) (не .+)$", r"\2 \1", phrase
         )
-        phrase = phrase.removesuffix(" пожалуйста")
         if match := _PAUSE.fullmatch(phrase):
             pause = _deadline(match, now)
         elif phrase in {"можешь снова писать", "можешь писать", "пиши снова"}:

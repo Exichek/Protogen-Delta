@@ -122,7 +122,7 @@ class MemoriesRepository:
         user_id: int,
         at: float,
         *,
-        wishes: InitiativePreferences = InitiativePreferences(),
+        wishes: InitiativePreferences | None = None,
     ) -> None:
         """Зафиксировать сообщение пользователя и сбросить счётчик молчания."""
         await finish_operation(
@@ -385,23 +385,17 @@ class MemoriesRepository:
         return [Memory(*row) for row in rows]
 
     def _note_user_activity_sync(
-        self, user_id: int, at: float, wishes: InitiativePreferences
+        self, user_id: int, at: float, wishes: InitiativePreferences | None
     ) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
-                INSERT INTO engagement(user_id, last_user_message_at,last_dialogue_activity_at,activity_version,
-                    initiative_pause,initiative_games,initiative_wait)
-                VALUES (?, ?, ?, 1, COALESCE(?,0), ?, ?)
+                INSERT INTO engagement(user_id, last_user_message_at,last_dialogue_activity_at,activity_version)
+                VALUES (?, ?, ?, 1)
                 ON CONFLICT(user_id) DO UPDATE SET
                     last_user_message_at = MAX(engagement.last_user_message_at,excluded.last_user_message_at),
                     last_dialogue_activity_at = MAX(
                         engagement.last_dialogue_activity_at,excluded.last_dialogue_activity_at),
-                    initiative_pause = COALESCE(?, engagement.initiative_pause),
-                    initiative_games = CASE
-                        WHEN engagement.initiative_games='avoid' AND excluded.initiative_games='neutral'
-                        THEN 'avoid' ELSE excluded.initiative_games END,
-                    initiative_wait = excluded.initiative_wait,
                     unanswered_count = 0,
                     delivery_suspended = 0,
                     next_proactive_at = NULL,
@@ -409,16 +403,28 @@ class MemoriesRepository:
                     proactive_kind = 'text',
                     activity_version = engagement.activity_version+1
                 """,
-                (
-                    user_id,
-                    at,
-                    at,
-                    wishes.pause_until,
-                    wishes.games,
-                    int(wishes.wait_for_user),
-                    wishes.pause_until,
-                ),
+                (user_id, at, at),
             )
+            # Сервис памяти повторно отмечает тот же ход без новых пожеланий.
+            if wishes is not None:
+                connection.execute(
+                    """
+                    UPDATE engagement SET
+                        initiative_pause = COALESCE(?, initiative_pause),
+                        initiative_games = CASE WHEN initiative_games='avoid' AND ?='neutral'
+                            THEN 'avoid' ELSE ? END,
+                        initiative_wait = ?
+                    WHERE user_id=? AND last_user_message_at=?
+                    """,
+                    (
+                        wishes.pause_until,
+                        wishes.games,
+                        wishes.games,
+                        int(wishes.wait_for_user),
+                        user_id,
+                        at,
+                    ),
+                )
 
     async def initiative_preferences(self, user_id: int) -> InitiativePreferences:
         def read() -> InitiativePreferences:
