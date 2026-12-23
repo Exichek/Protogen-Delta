@@ -37,13 +37,26 @@ def _info(duration: Any = None) -> dict[str, Any]:
     }
 
 
+def _mock_instagram(monkeypatch: pytest.MonkeyPatch, info: dict[str, Any]) -> None:
+    import yt_dlp  # type: ignore[import-untyped]
+    from yt_dlp.extractor.instagram import InstagramIE  # type: ignore[import-untyped]
+
+    # До извлечения ролика yt-dlp запрашивает главную страницу для сессии.
+    monkeypatch.setattr(InstagramIE, "_real_initialize", lambda self: None)
+    monkeypatch.setattr(InstagramIE, "_real_extract", lambda self, url: info)
+    monkeypatch.setattr(
+        yt_dlp.YoutubeDL,
+        "urlopen",
+        Mock(side_effect=AssertionError("Тест Instagram вышел в сеть")),
+    )
+
+
 @pytest.mark.parametrize("sound", [False, True])
 @pytest.mark.parametrize("missing", ["absent", "null"])
 def test_instagram_selects_unknown_codec_mp4_and_checks_real_duration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sound: bool, missing: str
 ) -> None:
-    import yt_dlp  # type: ignore[import-untyped]
-    from yt_dlp.extractor.instagram import InstagramIE  # type: ignore[import-untyped]
+    import yt_dlp
 
     source = tmp_path / "source.mp4"
     _video(source, sound=sound)
@@ -52,7 +65,7 @@ def test_instagram_selects_unknown_codec_mp4_and_checks_real_duration(
     info = _info()
     if missing == "absent":
         del info["duration"]
-    monkeypatch.setattr(InstagramIE, "_real_extract", lambda self, url: info)
+    _mock_instagram(monkeypatch, info)
     process = Mock(
         side_effect=lambda selected: shutil.copyfile(source, output / "video.mp4")
     )
@@ -125,7 +138,6 @@ def test_instagram_retains_separate_stream_fallback(
 ) -> None:
     """Если прямого MP4 нет, сохранить загрузку отдельных видео и аудио."""
     import yt_dlp
-    from yt_dlp.extractor.instagram import InstagramIE
 
     video, combined, audio = (
         tmp_path / "video.mp4",
@@ -153,7 +165,7 @@ def test_instagram_retains_separate_stream_fallback(
             "height": 640,
         },
     ]
-    monkeypatch.setattr(InstagramIE, "_real_extract", lambda self, url: info)
+    _mock_instagram(monkeypatch, info)
     output = tmp_path / "download"
     output.mkdir()
 

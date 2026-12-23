@@ -15,7 +15,6 @@ from aiogram.exceptions import (
 )
 from aiogram.types import LinkPreviewOptions
 
-from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.operation_metrics import OperationMetrics, OperationSnapshot
 from protogen_delta.core.reminder_request import ReminderRequest
 from protogen_delta.repositories.reminders import Reminder, RemindersRepository
@@ -115,26 +114,21 @@ class ReminderService:
             async with self._dispatch_lock:
                 measurement.start()
                 jobs = await self._repository.claim_due(self._clock())
-                unfinished = list(jobs)
+                unstarted = list(jobs)
                 delivery_failed = False
                 try:
                     for job in jobs:
                         async with self._owner(job.user_id):
-                            if await self._repository.renew_claim(job, self._clock()):
-                                delivery_failed = (
-                                    not await self._deliver(job) or delivery_failed
-                                )
-                        unfinished.remove(job)
+                            owned = await self._repository.renew_claim(
+                                job, self._clock()
+                            )
+                            unstarted.remove(job)
+                            if owned and not await self._deliver(job):
+                                delivery_failed = True
                     if delivery_failed:
                         measurement.finish(RuntimeError("Напоминание не доставлено"))
                 finally:
-                    # Отмена запуска/остановки не теряет задания, уже взятые из базы.
-                    for job in unfinished:
-                        await finish_operation(
-                            self._repository.finish(
-                                job, self._clock(), retry_at=self._clock() + 30
-                            )
-                        )
+                    await self._repository.release_unstarted(unstarted, self._clock())
 
     async def _deliver(self, job: Reminder) -> bool:
         try:
@@ -148,6 +142,10 @@ class ReminderService:
                 ),
                 timeout=20,
             )
+        except asyncio.CancelledError:
+            now = self._clock()
+            await self._repository.finish(job, now, retry_at=now + 30)
+            raise
         except TelegramRetryAfter as error:
             await self._repository.finish(
                 job,

@@ -54,7 +54,11 @@ libx264/AAC/libmp3lame/PCM/FLAC. Отдельные MoviePy/Pydub и испол�
 не нужны. [Документация PyAV](https://pyav.org/docs/stable/),
 [конвертация FFmpeg](https://ffmpeg.org/ffmpeg.html#Detailed-description).
 
-Проверки: `pytest tests/test_media_conversion.py`; браузерный сценарий
-`node scripts/check_miniapp_converter.cjs` использует синтетические MP4/MP3
-из `.tmp/converter-browser.*`. Он проверяет XHR, настоящий плеер, скачивание,
+Для проверки кодеков выполните `poetry run pytest tests/test_media_conversion.py`.
+Для браузерного сценария нужны Node.js, Playwright и Chromium. Задайте
+`MINIAPP_PYTHON` как абсолютный путь к Python из окружения проекта
+(`poetry env info --executable`). Для Edge укажите `MINIAPP_BROWSER_CHANNEL=msedge`.
+
+Команда `node scripts/check_miniapp_converter.cjs` создаёт синтетические MP4 и MP3
+во временном каталоге. Сценарий проверяет XHR, настоящий плеер, скачивание,
 ошибки, очистку и ширины 320–1280 пикселей с настоящими CSP-заголовками.

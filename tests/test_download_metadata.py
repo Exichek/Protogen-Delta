@@ -103,3 +103,27 @@ def test_invalid_worker_metadata_is_not_sent(
                 pytest.fail("Invalid metadata reached the caller")
 
     asyncio.run(scenario())
+
+
+def test_downloader_reports_busy_and_recovers_after_a_slot_is_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = MediaDownloader()
+    url = "https://instagram.com/reel/Synthetic/"
+
+    async def download(url: str, directory: Path) -> None:
+        (directory / "video.mp4").write_bytes(b"video")
+        (directory / "result.json").write_text('{"title":"Test"}', "utf-8")
+
+    monkeypatch.setattr(service, "_run", download)
+
+    async def scenario() -> None:
+        async with service.download(url):
+            async with service.download(url):
+                with pytest.raises(MediaDownloadError, match="занят"):
+                    async with asyncio.timeout(1), service.download(url):
+                        pytest.fail("Запущена третья одновременная загрузка")
+            async with service.download(url) as media:
+                assert media.title == "Test"
+
+    asyncio.run(scenario())

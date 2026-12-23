@@ -390,3 +390,66 @@ def test_invalid_worker_interval(tmp_path: Path) -> None:
                 RemindersRepository(tmp_path),
                 interval=interval,
             )
+
+
+def test_shutdown_does_not_spend_last_attempt_of_unsent_job(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        repo = RemindersRepository(tmp_path)
+        await add(repo)
+        await add(repo, user=2)
+        for now in range(10, 14):
+            for job in await repo.claim_due(now):
+                await repo.finish(job, now, retry_at=now + 1)
+
+        bot = AsyncMock(spec=Bot)
+        entered = asyncio.Event()
+
+        async def wait(**kwargs: object) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        bot.send_message.side_effect = wait
+        service = ReminderService(cast(Bot, bot), repo, clock=lambda: 14)
+        await service.start()
+        await asyncio.wait_for(entered.wait(), 2)
+        await service.close()
+        assert (await repo.list_user(1))[0].status == "failed"
+        pending = (await repo.list_user(2))[0]
+        assert pending.status == "pending" and pending.attempts == 4
+        bot.send_message.side_effect = None
+        await ReminderService(cast(Bot, bot), repo, clock=lambda: 15).deliver_due()
+        assert bot.send_message.await_args.kwargs["chat_id"] == 2
+        assert not await repo.list_user(2)
+
+    asyncio.run(scenario())
+
+
+def test_cancel_during_claim_returns_new_leases_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        repo = RemindersRepository(tmp_path)
+        await add(repo)
+        entered, release = threading.Event(), threading.Event()
+        original = repo._claim_due
+
+        def slow_claim(now: float) -> list[Reminder]:
+            jobs = original(now)
+            entered.set()
+            assert release.wait(5)
+            return jobs
+
+        monkeypatch.setattr(repo, "_claim_due", slow_claim)
+        claim = asyncio.create_task(repo.claim_due(10))
+        assert await asyncio.to_thread(entered.wait, 5)
+        claim.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await claim
+        assert (await repo.list_user(1))[0].attempts == 0
+        first = await repo.claim_due(10)
+        second = await repo.claim_due(130)
+        await repo.release_unstarted(first, 131)
+        assert await repo.is_claimed(second[0])
+
+    asyncio.run(scenario())

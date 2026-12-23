@@ -11,6 +11,7 @@ from aiogram.types import (
 )
 
 from protogen_delta.core.user_state import UserStateStore
+from protogen_delta.services.download_limits import DOWNLOAD_LIMITS_TEXT
 
 _PREFIX = "delta-menu"
 
@@ -47,7 +48,7 @@ _PAGES = {
     "media": (
         "🖼 Медиа и файлы\n\n"
         "/download <ссылка> — видео из YouTube, Instagram, TikTok, Vimeo, X/Twitter или VK "
-        "до 10 минут и 100 МБ.\n\n"
+        f"{DOWNLOAD_LIMITS_TEXT}.\n\n"
         "/source — ответом на фото арта; отправляет уменьшенную копию "
         "в SauceNAO для поиска похожих публикаций.\n\n"
         "Дельта рассматривает изображения и стикеры, извлекает кадры из GIF и "
