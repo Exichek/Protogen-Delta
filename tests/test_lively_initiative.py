@@ -302,6 +302,9 @@ def test_new_context_cancels_and_roleplay_keeps_its_invitation(
         if change == "roleplay":
             async with states.use_conversation(7) as state:
                 state.roleplay_active = True
+                state.history.append(
+                    ConversationTurn("*Открываю ворота*", "Впереди двор.")
+                )
 
         async def generate(**_: Any) -> str:
             now[0] += 10

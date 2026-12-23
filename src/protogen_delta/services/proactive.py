@@ -18,7 +18,7 @@ from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HOUR
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
 from protogen_delta.core.reply_formatting import format_reply_text
-from protogen_delta.core.roleplay import has_roleplay_action
+from protogen_delta.core.roleplay import has_roleplay_action, has_roleplay_intent
 from protogen_delta.core.user_state import (
     ConversationTurn,
     UserState,
@@ -39,6 +39,7 @@ from protogen_delta.services.initiative_planner import (
     CONVERSATIONAL_KINDS,
     SILENCE,
     InitiativePlan,
+    arbitrary_task,
     choose_initiative,
     complete_message,
     game_invitation,
@@ -198,11 +199,29 @@ class _ConversationSnapshot:
             state.emotions.warmth,
         )
 
+    def user_continued_scene(self) -> bool:
+        """Старый режим RP сам по себе не даёт повода приглашать снова."""
+        if not self.history:
+            return False
+        turn = self.history[-1]
+        return not (
+            turn.context_closed
+            or turn.outside_roleplay
+            or turn.proactive
+            or turn.outgoing_id
+        ) and (
+            has_roleplay_action(turn.user_message)
+            or has_roleplay_intent(turn.user_message)
+        )
+
     def scene_excerpt(self) -> str:
         turns = [
             turn
             for turn in self.history
             if not turn.context_closed
+            and not turn.proactive
+            and not turn.outside_roleplay
+            and not turn.outgoing_id
             and (
                 has_roleplay_action(turn.user_message)
                 or has_roleplay_action(turn.assistant_message)
@@ -418,6 +437,16 @@ class ProactiveMessenger:
                             ),
                         )
                         if not window.ready:
+                            continue
+                        if (
+                            snapshot.roleplay_active
+                            and not snapshot.user_continued_scene()
+                        ):
+                            await self._initiative.defer(
+                                candidate.user_id,
+                                self._clock() + 3600,
+                                candidate.activity_version,
+                            )
                             continue
                     kind = candidate.kind
                     if kind == "undecided":
@@ -640,10 +669,9 @@ class ProactiveMessenger:
                     ).strip()
                 if self._initiative is not None and SILENCE not in text:
                     text = complete_message(text)
-                rejected_game = (
-                    not snapshot.roleplay_active
-                    and candidate.games == "avoid"
-                    and game_invitation(text)
+                rejected_game = not snapshot.roleplay_active and (
+                    (candidate.games == "avoid" and game_invitation(text))
+                    or (candidate.games != "invite" and arbitrary_task(text))
                 )
                 if rejected_game and self._initiative is None:
                     text = invitation

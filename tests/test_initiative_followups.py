@@ -362,6 +362,9 @@ def test_existing_background_guards_do_not_consume_followup(
             await memories.set_proactive(7, False, now[0])
         else:
             states.get(7).roleplay_active = True
+            states.get(7).history.append(
+                ConversationTurn("*Вхожу в башню*", "На стене карта.")
+            )
         await service.run_once()
         assert await repo.due(7, DUE) is not None
         if blocked != "rp":
