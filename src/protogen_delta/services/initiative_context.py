@@ -18,6 +18,17 @@ _MECHANICS = re.compile(
     r"\b(?:через\s+сколько|по\s+какому\s+принципу|какой\s+лимит)\b",
     re.I | re.S,
 )
+_REACTION = re.compile(
+    r"(?:ну\s+)?(?:да|нет|ага|ок(?:ей)?|давай|хочу|не хочу|погнали|"
+    r"интересно|что за игра|во что|слушаю|рассказывай|и что дальше|а дальше)"
+    r"[\s?!.,…]*",
+    re.I,
+)
+_NEW_TASK = re.compile(
+    r"\b(?:помоги|составь|подготовь|объясни|переведи|покажи|распиши|"
+    r"рассчитай|найди|подробно|пошагово|напиши|пришли|сделай|проверь)\b",
+    re.I,
+)
 _SOCIAL = re.compile(
     r"\b(?:ч[еёо]|что|чего|зачем|почему)\b.{0,45}"
     r"\b(?:пишешь|написал\w*|хочешь|хотел\w*|звал\w*|позвал\w*|"
@@ -95,11 +106,14 @@ def initiative_reply_context(message: str, state: UserState) -> str:
         not visible
         or PromptComposer.is_technical(visible)
         or _MECHANICS.search(visible)
+        or _NEW_TASK.search(visible)
     ):
         return ""
     history = [turn for turn in state.history if not turn.context_closed]
     addressed = _SOCIAL.search(visible) is not None
-    if not addressed and (not history or not history[-1].proactive):
+    if not addressed and not (
+        history and history[-1].proactive and _REACTION.fullmatch(visible)
+    ):
         return ""
     evidence = InitiativeEvidence.from_state(state)
     if evidence.messages:

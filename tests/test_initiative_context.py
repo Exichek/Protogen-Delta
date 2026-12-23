@@ -138,8 +138,10 @@ def test_ordinary_new_topic_is_not_forced_back_to_older_initiative() -> None:
     state.history = deque(
         [ConversationTurn("", "Давай обсудим космос", proactive=True)]
     )
-    context = initiative_reply_context("Как приготовить борщ?", state)
-    assert "новую конкретную задачу" in context
+    assert initiative_reply_context("Как приготовить борщ?", state) == ""
+    assert "Продолжение живого разговора" in initiative_reply_context(
+        "Ну давай!", state
+    )
 
 
 def test_closed_and_distant_initiative_are_not_claimed_as_recent() -> None:
