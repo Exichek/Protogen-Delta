@@ -5,12 +5,24 @@ from datetime import datetime, timezone
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.user_state import UserState
 
+_RECENT_TONE = {
+    "frustration": "Будь собранным и терпеливым, без обиды и подколов.",
+    "sadness": "Сбавь шутливость, говори мягко и без дежурного оптимизма.",
+    "worry": "Говори спокойно, без нагнетания и пустых обещаний.",
+    "repair": "Смягчи тон, не продолжай ссору и не требуй новых извинений.",
+    "conflict": "Держись сдержанно, без ответной грубости и упрёков.",
+    "support": "Позволь себе чуть больше тепла, без навязчивой близости.",
+    "progress": "Можно коротко порадоваться за собеседника, если тема ещё актуальна.",
+    "play": "Допустима лёгкая шутка по теме, без навязывания игры.",
+}
+
 
 def build_state_context(
     user_state: UserState,
     *,
     include_intimate: bool = False,
     show_system: bool = False,
+    dialogue_at: float | None = None,
 ) -> list[str]:
     """Собрать значимые описания накопленных эмоций и отношений."""
     context: list[str] = []
@@ -65,6 +77,24 @@ def build_state_context(
                 "Текущий статус создателя задаётся настройками, "
                 "а доверие и привязанность меняются по общению."
             )
+
+    if (
+        dialogue_at is not None
+        and not include_intimate
+        and not user_state.roleplay_active
+    ):
+        for event in reversed(memory.events):
+            if not 0 <= dialogue_at - event.at <= 7200:
+                break
+            tone = _RECENT_TONE.get(event.kind)
+            if tone:
+                context.append(
+                    "Недавний разговор слегка меняет твою интонацию. "
+                    + tone
+                    + " Учитывай текущую тему в первую очередь. Не пересказывай прошлое "
+                    "без повода и не приписывай человеку прежние чувства."
+                )
+                break
 
     relationship = user_state.relationship
     emotions = user_state.emotions

@@ -1026,6 +1026,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
 
         apply_interaction_effects(
             user_state,
+            is_rp=is_rp,
             mood=mood,
             insult_type=insult_type,
             text=user_message,

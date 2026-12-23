@@ -17,6 +17,8 @@ EVENT_LABELS = {
     "play": "дружеская шутка или игра",
     "progress": "пользователь сообщил о результате",
     "question": "новая тема или вопрос",
+    "frustration": "раздражение из-за ситуации",
+    "repair": "извинение после конфликта",
     "conflict": "резкая реплика или конфликт",
     "sadness": "пользователь сообщил о грусти",
     "worry": "пользователь сообщил о тревоге",
@@ -99,6 +101,10 @@ class EmotionalMemory:
                 self.adjust(joy=0.03, confidence=0.04, curiosity=0.015)
             elif kind == "question":
                 self.adjust(curiosity=0.015)
+            elif kind == "frustration":
+                self.adjust(curiosity=0.01, joy=-0.01)
+            elif kind == "repair":
+                self.adjust(anxiety=-0.05, confidence=0.01)
             elif kind == "conflict":
                 self.adjust(joy=-0.025, anxiety=0.07, confidence=-0.015)
             elif kind == "sadness":

@@ -39,13 +39,21 @@ def apply_interaction_effects(
     text: str = "",
     at: float | None = None,
     creator: bool = False,
+    is_rp: bool = False,
 ) -> None:
     """Применить накопительные последствия сообщения."""
     user_state.relationship.adjust(
         familiarity=0.01,
     )
 
-    if mood == "sweet":
+    personal = insult_type in {"direct", "question"}
+    dialogue = not (is_rp or user_state.roleplay_active or mood == "horny")
+    frustrated = dialogue and mood == "angry" and not personal
+    if frustrated:
+        # Не переносим раздражение собеседника на Дельту и его реакции.
+        user_state.mood = "neutral"
+
+    if mood == "sweet" and not (dialogue and personal):
         user_state.emotions.adjust(
             warmth=0.10,
             irritation=-0.03,
@@ -62,13 +70,13 @@ def apply_interaction_effects(
             playfulness=0.02,
         )
 
-    elif mood == "angry":
+    elif mood == "angry" and not frustrated:
         user_state.emotions.adjust(
             irritation=0.08,
             warmth=-0.02,
         )
 
-    elif mood == "playful":
+    elif mood == "playful" and not (dialogue and personal):
         user_state.emotions.adjust(
             playfulness=0.10,
             warmth=0.03,
@@ -105,9 +113,24 @@ def apply_interaction_effects(
             flags=re.S,
         ).casefold()
         kinds: list[str] = []
-        if insult_type in {"direct", "question"} or mood == "angry":
+        if personal or (mood == "angry" and not dialogue):
             kinds.append("conflict")
+        elif frustrated:
+            kinds.append("frustration")
         else:
+            if dialogue and re.search(
+                r"(?:^|[.!]\s*)(?:дельта,\s*)?(?:извини|прости|извиняюсь|я погорячил(?:ся|ась))"
+                r"(?: меня)?(?: за (?:грубость|резкость))?[.!…]*\s*$",
+                plain.strip(),
+            ):
+                for event in reversed(user_state.emotions.memory.events):
+                    if event.kind == "repair" or not 0 <= at - event.at <= 86400:
+                        break
+                    if event.kind == "conflict":
+                        kinds.append("repair")
+                        user_state.emotions.adjust(irritation=-0.08)
+                        user_state.relationship.adjust(resentment=-0.03)
+                        break
             if mood == "sweet" or re.search(
                 r"\b(?:спасибо|благодарю|молодец)\b", plain
             ):

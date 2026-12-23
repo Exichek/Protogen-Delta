@@ -85,6 +85,9 @@ class ReplyContextBuilder(ReplyPrompts):
 
         state_context = build_state_context(
             user_state,
+            dialogue_at=(
+                None if is_rp or mood == "horny" else self._user_states.wall_clock()
+            ),
             include_intimate=adult_allowed
             and not technical_topic
             and (is_rp or mood == "horny"),

@@ -190,7 +190,15 @@ class _ConversationSnapshot:
                 state.roleplay_allow_profanity,
             ),
             state.roleplay_allow_profanity,
-            tuple(build_state_context(state, show_system=True))
+            tuple(
+                build_state_context(
+                    state,
+                    show_system=True,
+                    dialogue_at=(
+                        None if state.mood == "horny" else state.emotions_updated_at
+                    ),
+                )
+            )
             + (initiative_mood_context(state),),
             state.emotions.memory.joy,
             state.emotions.memory.tiredness,
