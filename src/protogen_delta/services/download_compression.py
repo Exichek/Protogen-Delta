@@ -7,12 +7,17 @@ from pathlib import Path
 
 import av
 
+from protogen_delta.services.download_limits import (
+    COMPRESSION_CPU_SECONDS,
+)
+from protogen_delta.services.download_limits import (
+    MAX_DOWNLOAD_BYTES as _MAX_INPUT_BYTES,
+)
+from protogen_delta.services.download_limits import MAX_DOWNLOAD_SECONDS as _MAX_SECONDS
 from protogen_delta.services.media_remux import remux_download
 
 MAX_UPLOAD_BYTES = 49_000_000
 _TARGET_BYTES = 43_000_000
-_MAX_INPUT_BYTES = 100 * 1024 * 1024
-_MAX_SECONDS = 600
 
 
 def prepare_download(source: Path, target: Path) -> bool:
@@ -65,7 +70,9 @@ def limit_compression_process() -> None:
         import resource
 
         resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
-        resource.setrlimit(resource.RLIMIT_CPU, (180, 180))
+        resource.setrlimit(
+            resource.RLIMIT_CPU, (COMPRESSION_CPU_SECONDS, COMPRESSION_CPU_SECONDS)
+        )
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
@@ -124,7 +131,7 @@ def compress_download(source: Path, target: Path) -> None:
                     if not isinstance(frame, (av.VideoFrame, av.AudioFrame)):
                         continue
                     decoded += 1
-                    if decoded > 100000:
+                    if decoded > 200000:
                         raise ValueError("compression_frames")
                     if isinstance(frame, av.VideoFrame):
                         raw_time = frame.time

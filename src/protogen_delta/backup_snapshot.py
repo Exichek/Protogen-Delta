@@ -160,7 +160,8 @@ def restore_snapshot(source: Path, destination: Path) -> dict[str, int]:
 
 
 def pack_snapshot(source: Path, archive: Path) -> str:
-    if verify_snapshot(source)["bytes"] > MAX_ARCHIVE_BYTES:
+    data_size = verify_snapshot(source)["bytes"]
+    if data_size + (source / MANIFEST).stat().st_size > MAX_ARCHIVE_BYTES:
         raise ValueError("Копия превышает предел ZIP-восстановления 2 ГБ")
     with (
         archive.open("xb") as stream,

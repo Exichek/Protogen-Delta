@@ -16,17 +16,21 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.services import download_limits
 from protogen_delta.services.download_compression import MAX_UPLOAD_BYTES
 from protogen_delta.services.download_errors import ERROR_MESSAGES, read_failure
+from protogen_delta.services.download_limits import (
+    DOWNLOAD_TIMEOUT_SECONDS,
+    MAX_DOWNLOAD_BYTES,
+)
 from protogen_delta.services.youtube_download import (
     snapshot_youtube_cookies,
 )
 
+MAX_DOWNLOAD_SECONDS = download_limits.MAX_DOWNLOAD_SECONDS
+
 logger = logging.getLogger(__name__)
 
-MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
-MAX_DOWNLOAD_SECONDS = 600
-DOWNLOAD_TIMEOUT_SECONDS = 240
 _VK_HOSTS = frozenset(
     {
         "vk.com",
@@ -80,10 +84,24 @@ _HOSTS = (
 _YOUTUBE_HOSTS = frozenset(
     {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 )
+_INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com"})
 
 
 def is_youtube_url(url: str) -> bool:
     return urlsplit(url).hostname in _YOUTUBE_HOSTS
+
+
+def is_tiktok_url(url: str) -> bool:
+    return urlsplit(url).hostname in {
+        "tiktok.com",
+        "www.tiktok.com",
+        "vm.tiktok.com",
+        "vt.tiktok.com",
+    }
+
+
+def is_instagram_url(url: str) -> bool:
+    return urlsplit(url).hostname in _INSTAGRAM_HOSTS
 
 
 def directory_bytes(directory: Path) -> int:
@@ -144,6 +162,10 @@ class DownloadedMedia:
     title: str
     compressed: bool = False
     animation: bool = False
+    duration: int | None = None
+    width: int | None = None
+    height: int | None = None
+    thumbnail: Path | None = None
 
 
 def validate_media_url(url: str) -> str:
@@ -190,6 +212,8 @@ class MediaDownloader:
     @asynccontextmanager
     async def download(self, url: str) -> AsyncIterator[DownloadedMedia]:
         url = validate_media_url(url)
+        if self._slots.locked():
+            raise MediaDownloadError("Загрузчик занят. Попробуй через 30 секунд.")
         async with self._slots:
             with TemporaryDirectory(prefix="delta-video-") as directory:
                 path = Path(directory)
@@ -220,17 +244,46 @@ class MediaDownloader:
                 if result.stat().st_size == 0:
                     raise MediaDownloadError(ERROR_MESSAGES["formats"])
                 if result.stat().st_size > MAX_DOWNLOAD_BYTES:
-                    raise MediaDownloadError("Видео превышает лимит 100 МБ.")
+                    raise MediaDownloadError("Видео превышает лимит 300 МБ.")
                 if result.stat().st_size > MAX_UPLOAD_BYTES:
                     raise MediaDownloadError(
                         "Не удалось сжать видео для отправки в Telegram."
                     )
                 metadata = json.loads((path / "result.json").read_text("utf-8"))
+                upload_file = path / "upload.json"
+                upload = (
+                    json.loads(upload_file.read_text("utf-8"))
+                    if upload_file.is_file()
+                    else {}
+                )
+                if not isinstance(upload, dict):
+                    raise MediaDownloadError(ERROR_MESSAGES["formats"])
+                for name, maximum in (
+                    ("duration", MAX_DOWNLOAD_SECONDS),
+                    ("width", 4096),
+                    ("height", 4096),
+                ):
+                    value = upload.get(name)
+                    if value is not None and (
+                        type(value) is not int or not 0 < value <= maximum
+                    ):
+                        raise MediaDownloadError(ERROR_MESSAGES["formats"])
+                thumbnail = path / "thumbnail.jpg"
+                if thumbnail.exists() and (
+                    thumbnail.is_symlink()
+                    or not thumbnail.is_file()
+                    or not 0 < thumbnail.stat().st_size < 200_000
+                ):
+                    raise MediaDownloadError(ERROR_MESSAGES["formats"])
                 yield DownloadedMedia(
                     result,
                     str(metadata["title"])[:150],
                     metadata.get("compressed") is True,
                     metadata.get("animation") is True,
+                    upload.get("duration"),
+                    upload.get("width"),
+                    upload.get("height"),
+                    thumbnail if thumbnail.is_file() else None,
                 )
 
     async def _run(self, url: str, directory: Path) -> None:
@@ -272,7 +325,7 @@ class MediaDownloader:
                     total = directory_bytes(directory)
                     # Во время remux одновременно существуют исходники и результат.
                     if total > 2 * MAX_DOWNLOAD_BYTES + 1024 * 1024:
-                        raise MediaDownloadError("Видео превышает лимит 100 МБ.")
+                        raise MediaDownloadError("Видео превышает лимит 300 МБ.")
                     try:
                         await asyncio.wait_for(process.wait(), timeout=0.2)
                     except TimeoutError:
@@ -283,7 +336,7 @@ class MediaDownloader:
                     raise MediaDownloadError(ERROR_MESSAGES[code])
         except TimeoutError as error:
             raise MediaDownloadError(
-                "Загрузка или сжатие видео не завершились за четыре минуты."
+                "Загрузка или сжатие видео не завершились за 20 минут."
             ) from error
         finally:
             await finish_operation(_stop_worker(process))

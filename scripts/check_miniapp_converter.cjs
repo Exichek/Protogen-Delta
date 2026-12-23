@@ -9,7 +9,40 @@ const root=path.join(__dirname,'../src/protogen_delta/miniapp/static');
 const python=process.env.MINIAPP_PYTHON || path.join(__dirname,'../.venv/Scripts/python.exe');
 const headers=JSON.parse(execFileSync(python,['-c','import asyncio,json; from protogen_delta.miniapp.server import MiniAppServer; from protogen_delta.core.user_state import UserStateStore; r=asyncio.run(MiniAppServer("synthetic",UserStateStore())._index(None)); print(json.dumps(dict(r.headers)))'],{encoding:'utf8',env:{...process.env,PYTHONUTF8:'1'}}));
 const profile={user:{id:42,first_name:'Тест'},content_mode:'soft',roleplay_active:false,roleplay_configuration:'male',roleplay_character:'PRIVATE',roleplay_preferences:'PRIVATE',roleplay_boundaries:'',roleplay_fetishes:[],delta_appearance:'',delta_species:null,delta_appearance_topics:[],appearance_upload_enabled:true,delta_appearance_profile:{personality:'',behavior:'',preferences:'',fetishes:'',boundaries:''}};
+function makeMediaFixtures() {
+  const generate = `
+import base64
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_download_video_format import _video
+from protogen_delta.services.media_conversion_worker import convert_media
+
+with TemporaryDirectory() as temp:
+    video = Path(temp) / "sample.mp4"
+    audio = Path(temp) / "sample.mp3"
+    _video(video)
+    convert_media(video, audio, mode="audio", extension="mp3")
+    print(json.dumps({
+        "video": base64.b64encode(video.read_bytes()).decode("ascii"),
+        "audio": base64.b64encode(audio.read_bytes()).decode("ascii"),
+    }))
+`;
+  const result = execFileSync(python, ['-c', generate], {
+    cwd: path.join(__dirname, '../tests'),
+    encoding: 'utf8',
+    env: {...process.env, PYTHONUTF8: '1'},
+  });
+  const fixtures = JSON.parse(result);
+  return {
+    video: Buffer.from(fixtures.video, 'base64'),
+    audio: Buffer.from(fixtures.audio, 'base64'),
+  };
+}
+
 async function main(){
+  const media = makeMediaFixtures();
   let checks=0,failed=false,requests=[],deletions=0,lastFormat='mp4';
   const server=http.createServer((req,res)=>{
     if(req.url==='/'){res.writeHead(200,headers);res.end(fs.readFileSync(path.join(root,'index.html')));return;}
@@ -28,7 +61,7 @@ async function main(){
     }
     if(req.url.startsWith('/converted-media/')){
       const audio=req.url.includes('mode=audio');
-      const data=fs.readFileSync(path.join(__dirname,'../.tmp/converter-browser.'+(audio?'mp3':'mp4')));
+      const data = audio ? media.audio : media.video;
       const range=/bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
       if(req.url.includes('/download')) res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent('пример.'+lastFormat));
       res.setHeader('Content-Type',audio?'audio/mpeg':'video/mp4');
@@ -49,7 +82,7 @@ async function main(){
     await page.locator('#tab-tools').click();
     assert(await page.locator('#conversion-submit').isDisabled());
     assert.deepEqual(await page.locator('#conversion-format option').evaluateAll(nodes=>nodes.map(n=>n.value)),['mp4','avi','mov','mkv']);checks++;
-    await page.locator('#conversion-file').setInputFiles({name:'пример.mp4',mimeType:'video/mp4',buffer:fs.readFileSync(path.join(__dirname,'../.tmp/converter-browser.mp4'))});
+    await page.locator('#conversion-file').setInputFiles({name:'пример.mp4',mimeType:'video/mp4',buffer:media.video});
     assert(await page.locator('#conversion-submit').isEnabled());checks++;
     await page.locator('#conversion-format').selectOption('mkv');
     await page.locator('#conversion-submit').click();
@@ -61,7 +94,9 @@ async function main(){
     await page.locator('#conversion-video').evaluate(async element=>{element.muted=true;await element.play();});
     await page.waitForFunction(()=>document.querySelector('#conversion-video').currentTime>0);checks++;
     const downloadPromise=page.waitForEvent('download');await page.locator('#conversion-save').click();const download=await downloadPromise;
-    assert.equal(download.suggestedFilename(),'пример.mkv');await download.saveAs(path.join(__dirname,'../.tmp/converter-browser-saved.mkv'));checks++;
+    assert.equal(download.suggestedFilename(), 'пример.mkv');
+    assert.deepEqual(fs.readFileSync(await download.path()), media.video);
+    checks++;
     const screenshots=path.join(__dirname,'../.tmp/converter-preview');fs.mkdirSync(screenshots,{recursive:true});
     for(const width of [320,430,720,1280]){
       await page.setViewportSize({width,height:800});

@@ -11,6 +11,7 @@ from protogen_delta.services.tools.base import Tool, ToolExecutor, ToolRegistry
 if TYPE_CHECKING:
     from protogen_delta.services.public_github import PublicGithubReader
     from protogen_delta.services.web_search import WebSearchService
+    from protogen_delta.services.web_images import WebImages
 from protogen_delta.services.tools.calculator import calculate_expression
 from protogen_delta.services.tools.live_data import (
     get_current_time,
@@ -41,6 +42,7 @@ def default_registry(
     source_access: SourceAccess | None = None,
     favorites: FavoritesService | None = None,
     github_reader: PublicGithubReader | None = None,
+    web_images: WebImages | None = None,
 ) -> ToolRegistry:
     """Создать стандартный набор доступных DeepSeek инструментов."""
     tools = [
@@ -63,11 +65,12 @@ def default_registry(
         ),
         Tool(
             "get_weather",
-            "Погода сейчас и прогноз на сегодня/завтра. Город обязателен.",
+            "Погода сейчас, почасовые осадки на ближайшие 24 часа и прогноз на сегодня/завтра. Город обязателен.",
             {
                 "city": "Название города",
                 "country_code": "ISO-код страны: RU, DE и т.д.",
                 "region": "Регион из списка кандидатов при неоднозначном городе",
+                "location_id": "ID города из списка кандидатов после выбора пользователем",
             },
             ("city",),
             partial(get_weather, proxy_url=proxy_url),
@@ -93,6 +96,27 @@ def default_registry(
             partial(fetch_web_page, proxy_url=proxy_url),
         ),
     ]
+    if web_images is not None:
+        tools.append(
+            Tool(
+                "send_web_image",
+                "Прислать реальное изображение в текущий личный чат по явной просьбе пользователя. "
+                "Передай URL найденной страницы со скриншотом/картинкой или прямой URL изображения. "
+                "Извлекается основная картинка страницы, файл проверяется и отправляется. "
+                "При сбое пробует другие страницы текущей выдачи. "
+                "Только status=sent подтверждает отправку. Не выдумывай URL и содержимое фото. "
+                "В description дай короткое русское описание по теме найденной страницы: "
+                "например, «Скриншот Cyberpunk 2077 — Найт-Сити». Без ссылок, заголовков статей, "
+                "дат публикации и неподтверждённых визуальных подробностей.",
+                {
+                    "url": "Полный публичный URL страницы из поиска или изображения",
+                    "description": "Краткое описание картинки по-русски, без ссылок; до 200 символов",
+                },
+                ("url", "description"),
+                web_images.send_tool,
+                timeout=36,
+            )
+        )
     if source_access is not None and source_access.owners:
         tools.extend(
             [

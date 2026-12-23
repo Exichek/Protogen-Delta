@@ -51,6 +51,7 @@ from protogen_delta.handlers.llm_budget import LlmUserMiddleware
 from protogen_delta.handlers.media import create_media_router
 from protogen_delta.handlers.memory import create_memory_router
 from protogen_delta.handlers.menu import create_menu_router
+from protogen_delta.handlers.outgoing_context import OutgoingContextMiddleware
 from protogen_delta.handlers.proactive_activity import (
     ProactiveIncomingMiddleware,
     ProactiveOutgoingMiddleware,
@@ -81,6 +82,7 @@ from protogen_delta.repositories.initiative_followups import (
 )
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
 from protogen_delta.repositories.reminders import RemindersRepository
 from protogen_delta.repositories.reply_supplements import ReplySupplementLimits
 from protogen_delta.repositories.stickers import StickersRepository
@@ -127,6 +129,7 @@ from protogen_delta.services.stickers import ContextualStickerService
 from protogen_delta.services.tools import ToolExecutor, default_registry
 from protogen_delta.services.translation import TranslationService
 from protogen_delta.services.user_facts import UserFactsService
+from protogen_delta.services.web_images import WebImages
 from protogen_delta.services.web_search import WebSearchService
 
 logger = logging.getLogger(__name__)
@@ -273,6 +276,8 @@ async def main() -> None:
         bot.session.middleware.register(
             ProactiveOutgoingMiddleware(memories_repository)
         )
+        outgoing_messages = OutgoingMessagesRepository(settings.data_dir)
+        bot.session.middleware.register(OutgoingContextMiddleware(outgoing_messages))
         reminders = ReminderService(bot, RemindersRepository(settings.data_dir))
         health.add_diagnostics("reminders", reminders.snapshot)
         creator_messages_repository = CreatorMessagesRepository(settings.data_dir)
@@ -364,6 +369,7 @@ async def main() -> None:
             brave_key=settings.brave_search_api_key,
             proxy_url=settings.telegram_proxy_url,
         )
+        web_images = WebImages(bot, proxy_url=settings.telegram_proxy_url)
         deepseek = DeepSeekService(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
@@ -376,6 +382,7 @@ async def main() -> None:
             tools=ToolExecutor(
                 default_registry(
                     github_reader=github_reader,
+                    web_images=web_images,
                     source_access=source_access,
                     favorites=favorites if settings.favorites_user_ids else None,
                     proxy_url=settings.telegram_proxy_url,
@@ -445,6 +452,7 @@ async def main() -> None:
             if market_advisor is not None:
                 await market_advisor.clear(user_id)
             await github_reader.clear_user(user_id)
+            await outgoing_messages.delete_user(user_id)
             if code_reviews is not None:
                 await code_reviews.repository.clear_delivery(user_id)
 
@@ -473,7 +481,9 @@ async def main() -> None:
         )
         dispatcher.workflow_data.update({"sticker_service": sticker_service})
         response_engine = ResponseEngine(
+            web_images=web_images,
             code_reviews=code_reviews,
+            outgoing_messages=outgoing_messages,
             github_reader=github_reader,
             deepseek=deepseek,
             appearance_model=(
@@ -745,6 +755,8 @@ async def main() -> None:
                 fetish_triggers=fetish_triggers,
                 fetish_names=fetish_names,
                 market_advisor=market_advisor,
+                weather_proxy_url=settings.telegram_proxy_url,
+                foreca_api_key=settings.foreca_api_key,
             )
             await mini_app_server.start()
 

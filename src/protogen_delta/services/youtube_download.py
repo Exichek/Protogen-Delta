@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from protogen_delta.services.download_errors import DownloadFailure
+from protogen_delta.services.download_limits import COMPRESSION_CPU_SECONDS
 
 _COOKIE_BYTES = 256 * 1024
 DENO_HEAP_FLAG = "--v8-flags=--max-old-space-size=256"
@@ -86,7 +87,7 @@ def limit_extraction_process() -> None:
         import resource
 
         resource.setrlimit(resource.RLIMIT_DATA, (1024**3, 1024**3))
-        resource.setrlimit(resource.RLIMIT_CPU, (180, 180))
+        resource.setrlimit(resource.RLIMIT_CPU, (180, COMPRESSION_CPU_SECONDS))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 

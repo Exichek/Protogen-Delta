@@ -13,6 +13,7 @@ from protogen_delta.config.settings import Settings
 from protogen_delta.core.telegram_commands import commands_for_mode
 from protogen_delta.core.user_state import ContentMode, UserStateStore
 from protogen_delta.handlers.help import create_help_router
+from protogen_delta.handlers.menu import _PAGES
 from protogen_delta.handlers.start import (
     FIRST_START_FALLBACK_BODY,
     REPEAT_START_FALLBACK,
@@ -29,7 +30,7 @@ def test_function_commands_match_telegram_menu(mode: ContentMode) -> None:
     assert len(names) == len(set(names))
     assert ("/randomart" in text) == (mode == "adult")
     assert ("только safe-арты" in text) == (mode != "adult")
-    assert "/funcs" in text and "100 МБ" in text
+    assert "/funcs" in text and "300 МБ" in text
     assert "/ownhelp" not in text and "/proactive" not in text
     assert len(text) < 4096
 
@@ -102,3 +103,15 @@ def test_greetings_use_short_inventory_instead_of_generic_tool_advertising() -> 
     ):
         assert "/funcs" in text
         assert all(word not in text.lower() for word in ("погод", "курс", "/e6"))
+
+
+def test_download_limits_match_in_menu_catalog_and_model_context() -> None:
+    settings = Settings(
+        telegram_token="synthetic", deepseek_api_key="synthetic", art_chat_id=1
+    )
+    for text in (
+        _PAGES["media"],
+        functions_text(),
+        build_capabilities(settings).summary,
+    ):
+        assert "до 20 минут и 300 МБ" in text

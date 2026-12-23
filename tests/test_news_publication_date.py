@@ -65,7 +65,12 @@ def test_news_can_be_disabled_without_disabling_discussions(
 def test_related_publication_does_not_replace_the_page_publication_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    html = b'<head><meta property="article:published_time" content="2026-10-20T10:00:00Z"></head><body>Article<aside><meta itemprop="datePublished" content="2026-10-23T10:00:00Z">Related story</aside></body>'
+    html = (
+        b'<head><meta property="article:published_time" content="2026-10-20T10:00:00Z">'
+        b'</head><body>Article<aside>'
+        b'<meta itemprop="datePublished" content="2026-10-23T10:00:00Z">'
+        b'Related story</aside></body>'
+    )
     monkeypatch.setattr(
         web_module,
         "fetch_public_page",

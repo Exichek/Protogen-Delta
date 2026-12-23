@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import math
+import re
 import signal
 import socket
 import sys
@@ -24,6 +25,8 @@ from protogen_delta.services.media_download import (
     MAX_DOWNLOAD_BYTES,
     MAX_DOWNLOAD_SECONDS,
     directory_bytes,
+    is_instagram_url,
+    is_tiktok_url,
     is_youtube_url,
     validate_media_url,
 )
@@ -101,6 +104,68 @@ def _twitter_gif(info: dict[str, Any]) -> bool:
     return False
 
 
+def _twitter_public_video(downloader: Any, url: str) -> dict[str, Any] | None:
+    """Получить первый публичный MP4 по ID поста, если X не вернул потоки."""
+    from yt_dlp.networking import exceptions  # type: ignore[import-untyped]
+
+    match = re.search(r"/(?:status|statuses)/([0-9]{1,25})/?$", urlsplit(url).path)
+    if not match:
+        return None
+    post_id = match[1]
+    try:
+        with downloader.urlopen(
+            f"https://api.fxtwitter.com/2/status/{post_id}"
+        ) as response:
+            body = response.read(1_048_577)
+        if len(body) > 1_048_576:
+            return None
+        payload = json.loads(body)
+    except exceptions.RequestError, OSError, ValueError:
+        return None
+
+    post = payload.get("status") if isinstance(payload, dict) else None
+    if (
+        not isinstance(post, dict)
+        or post.get("type") != "status"
+        or post.get("id") != post_id
+    ):
+        return None
+    media = post.get("media")
+    videos = media.get("videos") if isinstance(media, dict) else None
+    if not isinstance(videos, list) or not videos or not isinstance(videos[0], dict):
+        return None
+    video = videos[0]
+    source = video.get("url")
+    if video.get("type") not in ("video", "gif") or not isinstance(source, str):
+        return None
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "video.twimg.com"
+        or not parsed.path.endswith(".mp4")
+    ):
+        return None
+    duration = video.get("duration")
+    if type(duration) not in (int, float):
+        duration = None
+    info = downloader.process_ie_result(
+        {
+            "id": post_id,
+            "title": "Видео из X",
+            "duration": duration,
+            "webpage_url": url,
+            "extractor": "twitter",
+            "extractor_key": "Twitter",
+            "formats": [{"url": source, "ext": "mp4", "protocol": "https"}],
+        },
+        download=False,
+    )
+    return info if isinstance(info, dict) else None
+
+
 def _check_animation(directory: Path) -> None:
     """Проверить неизвестную длительность видео X по локальному файлу перед отправкой."""
     paths = [p for p in directory.glob("*.mp4") if p.is_file() and not p.is_symlink()]
@@ -121,6 +186,30 @@ def _check_animation(directory: Path) -> None:
             raise ValueError("Unsupported animation format")
 
 
+def _check_instagram_duration(directory: Path) -> None:
+    """Instagram может не отдавать длительность анонимно: проверить локальный файл."""
+    paths = [
+        path
+        for path in directory.iterdir()
+        if path.suffix.lower() in {".mp4", ".webm", ".mov", ".mkv"}
+        and path.is_file()
+        and not path.is_symlink()
+    ]
+    if len(paths) != 1 or paths[0].stat().st_size == 0:
+        raise DownloadFailure("formats")
+    if paths[0].stat().st_size > MAX_DOWNLOAD_BYTES:
+        raise DownloadFailure("too_large")
+    try:
+        with av.open(str(paths[0]), options={"protocol_whitelist": "file"}) as video:
+            duration = (video.duration or 0) / av.time_base
+            if not video.streams.video or not math.isfinite(duration) or duration <= 0:
+                raise DownloadFailure("formats")
+            if duration > MAX_DOWNLOAD_SECONDS:
+                raise DownloadFailure("too_long")
+    except av.FFmpegError:
+        raise DownloadFailure("formats") from None
+
+
 def download_one(
     directory: Path,
     url: str,
@@ -134,6 +223,7 @@ def download_one(
     url = validate_media_url(url)
     twitter = urlsplit(url).hostname in _TWITTER_HOSTS
     youtube = is_youtube_url(url)
+    instagram = is_instagram_url(url)
 
     def progress(status: dict[str, Any]) -> None:
         total = directory_bytes(directory)
@@ -147,14 +237,20 @@ def download_one(
     options = {
         "outtmpl": str(directory / "video.%(ext)s"),
         "format": (
-            # X's direct MP4 variants often omit codec metadata. Strict
-            # acodec/vcodec filters reject these files and silent videos.
+            # X, TikTok и Instagram могут не назвать кодеки прямого MP4 или не иметь
+            # аудио. Реальный контейнер проверяется перед отправкой в Telegram.
             f"best[ext=mp4][protocol=https][filesize<=?{MAX_DOWNLOAD_BYTES}]"
             "[vcodec!=?none]/"
             f"best[ext=mp4][filesize<=?{MAX_DOWNLOAD_BYTES}][vcodec!=?none]"
             if twitter
             else (
-                f"best[ext=mp4][filesize<=?{MAX_DOWNLOAD_BYTES}][vcodec!=none][acodec!=none]/"
+                (
+                    f"best[ext=mp4][protocol=https][filesize<=?{MAX_DOWNLOAD_BYTES}]"
+                    "[vcodec!=?none]/"
+                    if instagram or is_tiktok_url(url)
+                    else ""
+                )
+                + f"best[ext=mp4][filesize<=?{MAX_DOWNLOAD_BYTES}][vcodec!=none][acodec!=none]/"
                 f"bestvideo[ext=mp4][height<=720][filesize<=?{MAX_DOWNLOAD_BYTES}]"
                 f"+bestaudio[ext=m4a][filesize<=?{MAX_DOWNLOAD_BYTES}]/"
                 f"best[filesize<=?{MAX_DOWNLOAD_BYTES}][vcodec!=none][acodec!=none]"
@@ -192,12 +288,22 @@ def download_one(
             if not isinstance(entries, (list, tuple)) or len(entries) != 1:
                 raise ValueError("Expected one selected video from the X post")
             info = entries[0]
+        if (
+            twitter
+            and info
+            and info.get("formats") == []
+            and not info.get("url")
+            and not info.get("requested_formats")
+            and diagnostics.failure_code in {None, "formats"}
+        ):
+            info = _twitter_public_video(downloader, url) or info
         if not info or info.get("_type", "video") != "video" or info.get("is_live"):
             raise ValueError("Not one recorded video")
         animation = twitter and _twitter_gif(info)
         duration = float(info.get("duration") or 0)
         missing_gif_duration = animation and info.get("duration") is None
-        if not missing_gif_duration and (
+        missing_instagram_duration = instagram and info.get("duration") is None
+        if not (missing_gif_duration or missing_instagram_duration) and (
             not math.isfinite(duration) or not 0 < duration <= MAX_DOWNLOAD_SECONDS
         ):
             raise DownloadFailure(
@@ -248,6 +354,8 @@ def download_one(
             downloader.process_info(info)
         if animation:
             _check_animation(directory)
+        if missing_instagram_duration:
+            _check_instagram_duration(directory)
         (directory / "result.json").write_text(
             json.dumps(
                 {
@@ -283,8 +391,41 @@ def prepare_upload(directory: Path) -> bool:
         compressed = True
     else:
         compressed = prepare_download(source, target)
+    _write_upload_metadata(target)
     source.unlink()
     return compressed
+
+
+def _write_upload_metadata(path: Path) -> None:
+    """Данные Telegram берутся из готового файла в ограниченном worker."""
+    with av.open(str(path), options={"protocol_whitelist": "file"}) as video:
+        duration = (video.duration or 0) / av.time_base
+        stream = video.streams.video[0]
+        if not math.isfinite(duration) or not 0 < duration <= MAX_DOWNLOAD_SECONDS:
+            raise ValueError("upload_duration")
+        if not 0 < stream.width <= 4096 or not 0 < stream.height <= 4096:
+            raise ValueError("upload_dimensions")
+        stream.codec_context.thread_count = 2
+        stream.thread_type = "SLICE"
+        frame = next(video.decode(video=0), None)
+        if frame is None:
+            raise ValueError("upload_no_frames")
+        image = frame.to_image()
+        image.thumbnail((320, 320))
+        thumbnail = path.parent / "thumbnail.jpg"
+        image.save(thumbnail, format="JPEG", quality=85)
+        if thumbnail.stat().st_size >= 200_000:
+            raise ValueError("upload_thumbnail_size")
+        (path.parent / "upload.json").write_text(
+            json.dumps(
+                {
+                    "duration": math.ceil(duration),
+                    "width": stream.width,
+                    "height": stream.height,
+                }
+            ),
+            "utf-8",
+        )
 
 
 def main() -> None:

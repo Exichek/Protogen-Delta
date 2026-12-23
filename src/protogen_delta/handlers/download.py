@@ -8,6 +8,7 @@ from aiogram.types import FSInputFile, Message
 from protogen_delta.core.rate_limiter import UserRateLimiter
 from protogen_delta.handlers.failure_reply import send_failure_reply
 from protogen_delta.handlers.text import RATE_LIMIT_REPLY
+from protogen_delta.services.download_limits import DOWNLOAD_LIMITS_TEXT
 from protogen_delta.services.media_download import MediaDownloader, MediaDownloadError
 from protogen_delta.services.stickers import ContextualStickerService
 
@@ -31,8 +32,8 @@ def create_download_router(
                 "YouTube, Instagram, TikTok, Vimeo, VK и VK Видео (включая клипы), X/Twitter. "
                 "GIF из X тоже поддерживаются, включая ссылки fixupx/fxtwitter. "
                 "Одно публичное видео или GIF "
-                "до 10 минут и 100 МБ. Крупные файлы сжимаются для Telegram; "
-                "обработка — до четырёх минут. Доступ зависит от ограничений сайта."
+                f"{DOWNLOAD_LIMITS_TEXT}. Крупные файлы сжимаются для Telegram. "
+                "Обработка — до 20 минут. Доступ зависит от ограничений сайта."
             )
             return
         user_id = message.from_user.id
@@ -53,7 +54,15 @@ def create_download_router(
                     await message.answer_animation(file, caption=caption)
                 elif media.path.suffix.lower() == ".mp4":
                     await message.answer_video(
-                        file, caption=caption, supports_streaming=True
+                        file,
+                        caption=caption,
+                        supports_streaming=True,
+                        duration=media.duration,
+                        width=media.width,
+                        height=media.height,
+                        thumbnail=(
+                            FSInputFile(media.thumbnail) if media.thumbnail else None
+                        ),
                     )
                 else:
                     await message.answer_document(file, caption=caption)

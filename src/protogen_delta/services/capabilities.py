@@ -5,6 +5,7 @@ import sys
 from dataclasses import dataclass
 
 from protogen_delta.config.settings import Settings
+from protogen_delta.services.download_limits import DOWNLOAD_LIMITS_TEXT
 
 _OVERVIEW = re.compile(
     r"(?:(?:привет|приве|прив|йоу|здравствуй(?:те)?|хай)[\s,!?.…]*)?"
@@ -107,7 +108,8 @@ def build_capabilities(settings: Settings) -> ApplicationCapabilities:
             "Чтение ZIP: список и текст поддерживаемых файлов; в чате до 20 МБ, через Mini App до 50 МБ. "
             "Вложенные архивы, скрытые и секретные файлы не раскрываются; большие архивы читаются частично.",
             "Изображения: анализ фото, артов и альбомов; стикеры/GIF/TGS/MP4/WebM — выбранные кадры. "
-            "Звук видео автоматически не анализируется. Сервиса генерации или редактирования картинок нет.",
+            "Звук видео автоматически не анализируется. По просьбе могу найти и прислать в личку "
+            "готовую картинку с публичной страницы. Сервиса генерации или редактирования картинок нет.",
             ocr,
             web,
             audio,
@@ -117,7 +119,7 @@ def build_capabilities(settings: Settings) -> ApplicationCapabilities:
             "это в обычном ответе: при неподдержанной формулировке объясни команды /remind и /reminders.",
             "Память текущего чата, личный профиль в личке; RP и сохранённые облики. "
             "/memory и /reset управляют памятью.",
-            "Арты: /e6. Видео: /download, до 10 минут/100 МБ, сжатие для Telegram. "
+            f"Арты: /e6. Видео: /download, {DOWNLOAD_LIMITS_TEXT}, сжатие для Telegram. "
             + source,
             "Настройки: /menu; готовые стикеры зависят от текущей доступности и настроек пользователя.",
         )

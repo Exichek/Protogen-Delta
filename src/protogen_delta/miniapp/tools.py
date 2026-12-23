@@ -196,7 +196,18 @@ class MiniAppTools:
                         await self._bot.send_animation(user_id, file, caption=caption)
                     elif media.path.suffix.lower() == ".mp4":
                         await self._bot.send_video(
-                            user_id, file, caption=caption, supports_streaming=True
+                            user_id,
+                            file,
+                            caption=caption,
+                            supports_streaming=True,
+                            duration=media.duration,
+                            width=media.width,
+                            height=media.height,
+                            thumbnail=(
+                                FSInputFile(media.thumbnail)
+                                if media.thumbnail
+                                else None
+                            ),
                         )
                     else:
                         await self._bot.send_document(user_id, file, caption=caption)
