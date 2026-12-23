@@ -15,6 +15,20 @@ TOPICS = {
     "release": r"релиз\w*",
     "competition": r"турнир\w*|соревновани\w*",
 }
+# Только явно отложенная беседа. Не извлекаем произвольные личные темы.
+_DISCUSSION = re.compile(
+    r"(?:давай\s+)?(?:верн[её]мся\s+(?P<day>завтра|послезавтра)\s+к\s+"
+    r"|(?P<when>завтра|послезавтра)\s+верн[её]мся\s+к\s+)"
+    r"(?P<topic>книге|книгам|фильму|фильмам|музыке|проекту|дизайну|рисунку|рассказу)[.!]?",
+    re.I,
+)
+
+
+def discussion_topic(text: str) -> str:
+    match = _DISCUSSION.fullmatch(text.strip())
+    return match["topic"].casefold() if match else ""
+
+
 _DAY = re.compile(r"\b(?:сегодня|завтра|послезавтра|\d{4}-\d{2}-\d{2})\b", re.I)
 _OWN = re.compile(
     r"\b(?:у\s+меня|мне\s+предстоит|пойду|поеду|буду|иду|сдаю|сдам|выступаю|"
@@ -107,6 +121,13 @@ def closed_followup_topics(text: str) -> tuple[str, ...]:
             r"\b(?:отмен\w*|перен[её]с\w*|передумал\w*)\b", text, re.I
         )
     )
+    if re.search(
+        r"\b(?:не (?:возвращайся|возвращаемся|будем возвращаться)|"
+        r"не надо возвращаться|давай не будем продолжать|мы уже обсудили|тему закрыли)\b",
+        text,
+        re.I,
+    ):
+        return ("discussion",)
     return followup_topics(text) if completed or rejected or cancelled else ()
 
 
@@ -159,6 +180,20 @@ def closed_followup_days(text: str, now: float) -> tuple[str, ...] | None:
 def extract_followup_plan(text: str, now: float) -> FollowupPlan | None:
     """Не угадывать срок; спросить после указанного дня, а не в разгар события."""
     visible = visible_plan_text(text)
+    discussion = _DISCUSSION.fullmatch(text.strip())
+    if discussion:
+        offset = (
+            1 if (discussion["day"] or discussion["when"]).casefold() == "завтра" else 2
+        )
+        date = datetime.fromtimestamp(now, MSK).date() + timedelta(days=offset)
+        start = datetime.combine(date, datetime.min.time(), MSK)
+        return FollowupPlan(
+            "discussion",
+            visible,
+            date.isoformat(),
+            (start + timedelta(hours=12)).timestamp(),
+            (start + timedelta(days=1)).timestamp(),
+        )
     topics = followup_topics(visible)
     days = list(_DAY.finditer(visible))
     if (

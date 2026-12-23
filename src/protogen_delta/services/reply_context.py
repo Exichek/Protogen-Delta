@@ -14,6 +14,7 @@ from protogen_delta.services.appearance_profile_context import (
 )
 from protogen_delta.services.conversation_grounding import (
     current_time_context,
+    opinion_context,
     recall_grounding_context,
     self_status_context,
 )
@@ -99,6 +100,9 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
             ),
         )
+        if not is_rp and mood != "horny" and not user_state.roleplay_active:
+            if opinion := opinion_context(user_message):
+                state_context.append(opinion)
         sender = current_sender.get()
         state_context.insert(
             0,
