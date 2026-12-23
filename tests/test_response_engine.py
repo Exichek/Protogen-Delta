@@ -1298,6 +1298,11 @@ def test_response_engine_keeps_user_state_separate() -> None:
 
     assert engine._user_states.get(111).mood == "sweet"
     assert engine._user_states.get(222).mood == "angry"
+    assert engine._user_states.get(222).emotions.irritation == 0
+    assert "Сообщение вызывает у Дельты раздражение" not in str(
+        deepseek_mock.chat.call_args
+    )
+    assert "терпеливым" in str(deepseek_mock.chat.call_args)
 
     assert engine._user_states.get(111).reply_count == 1
     assert engine._user_states.get(222).reply_count == 1

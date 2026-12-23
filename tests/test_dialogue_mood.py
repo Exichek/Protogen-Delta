@@ -18,7 +18,7 @@ def test_frustration_is_not_a_personal_attack() -> None:
         text="Опять сломался этот сервер!",
         at=100,
     )
-    assert state.mood == "neutral"
+    assert state.mood == "angry"
     assert state.emotions.irritation == state.relationship.resentment == 0
     assert state.emotions.memory.events[-1].kind == "frustration"
     assert state.emotions.memory.curiosity > 0

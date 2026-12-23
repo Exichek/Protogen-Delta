@@ -447,7 +447,15 @@ class ReplyContextBuilder(ReplyPrompts):
                 current_fetishes if adult_allowed and not technical_topic else []
             ),
             role=role,
-            mood=user_state.mood,
+            # Классификатор описывает собеседника. Дельте не нужно зеркалить его злость.
+            mood=(
+                "neutral"
+                if not is_rp
+                and not user_state.roleplay_active
+                and user_state.mood == "angry"
+                and insult_type not in {"direct", "question"}
+                else user_state.mood
+            ),
             insult_type=insult_type,
             state_context=state_context,
             memory_context=memory_context,

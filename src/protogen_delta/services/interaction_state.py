@@ -49,9 +49,6 @@ def apply_interaction_effects(
     personal = insult_type in {"direct", "question"}
     dialogue = not (is_rp or user_state.roleplay_active or mood == "horny")
     frustrated = dialogue and mood == "angry" and not personal
-    if frustrated:
-        # Не переносим раздражение собеседника на Дельту и его реакции.
-        user_state.mood = "neutral"
 
     if mood == "sweet" and not (dialogue and personal):
         user_state.emotions.adjust(
