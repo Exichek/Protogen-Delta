@@ -134,6 +134,16 @@ poetry build
 
 Порог покрытия — 95%. Результаты по веткам и PR доступны в [GitHub Actions](https://github.com/Exichek/Protogen-Delta/actions/workflows/tests.yml).
 
+## Выпуски
+
+Номер пакета хранится в [pyproject.toml](pyproject.toml). Для исправлений
+увеличиваем PATCH, для совместимых возможностей MINOR, для несовместимых
+изменений MAJOR. Перед выпуском обновляем [журнал сборки](docs/release-journal.md).
+CI проверяет формат номера и требует его увеличения в PR в `main`.
+
+После принятия релизного PR ставим тег `vMAJOR.MINOR.PATCH` на проверенный
+коммит `main`. При отправке тега CI сверяет его с версией пакета.
+
 ## Внутреннее устройство
 
 Точка входа — [main.py](src/protogen_delta/main.py). Telegram-обработчики находятся
