@@ -277,24 +277,14 @@ def test_group_reply_is_counted_without_adding_private_history() -> None:
 def test_stopping_proactive_generation_prevents_new_delivery() -> None:
     from datetime import datetime
 
+    from protogen_delta.repositories.memories import ProactiveCandidate
+
     async def scenario() -> None:
         bot = AsyncMock()
         repo = AsyncMock()
         repo.due_candidates.return_value = [
-            SimpleNamespace(
-                user_id=42,
-                unanswered_count=0,
-                activity_version=0,
-                kind="text",
-                force_text=False,
-            ),
-            SimpleNamespace(
-                user_id=43,
-                unanswered_count=0,
-                activity_version=0,
-                kind="text",
-                force_text=False,
-            ),
+            ProactiveCandidate(user_id=42, unanswered_count=0),
+            ProactiveCandidate(user_id=43, unanswered_count=0),
         ]
         repo.recent.return_value = []
         model = AsyncMock()
