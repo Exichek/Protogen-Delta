@@ -189,3 +189,19 @@ def test_cli_requires_new_destination(
     monkeypatch.setattr(sys, "argv", ["snapshot", "create", "--source", str(tmp_path)])
     with pytest.raises(SystemExit):
         module.main()
+
+
+def test_pack_and_restore_apply_same_limit_including_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = tmp_path / "backup"
+    counts = create_online_snapshot(source_data(tmp_path), backup)
+    total = counts["bytes"] + (backup / module.MANIFEST).stat().st_size
+    archive = tmp_path / "copy.zip"
+    monkeypatch.setattr(module, "MAX_ARCHIVE_BYTES", total - 1)
+    with pytest.raises(ValueError, match="предел"):
+        pack_snapshot(backup, archive)
+    assert not archive.exists()
+    monkeypatch.setattr(module, "MAX_ARCHIVE_BYTES", total)
+    pack_snapshot(backup, archive)
+    assert restore_archive(archive, tmp_path / "restored") == counts
