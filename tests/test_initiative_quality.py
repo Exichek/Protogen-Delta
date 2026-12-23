@@ -129,3 +129,57 @@ def test_new_request_has_no_limit_from_old_invitation(message: str) -> None:
         assert any(t.proactive for t in data["history"])
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Выбери два случайных цвета, я придумаю эмблему.",
+        "Назови число от пяти до десяти!",
+        "Скажи любое слово про космос.",
+        "Выбери предмет на полке.",
+    ],
+)
+def test_no_arbitrary_assignments_disguised_as_thought(
+    tmp_path: Path, reply: str
+) -> None:
+    async def run() -> None:
+        repo, _, _, _, bot, model, service = build(tmp_path, [NOW + 14400], reply)
+        await repo.note_user_activity(7, NOW)
+        assert not await service.run_once()
+        model.chat.assert_awaited_once()
+        bot.send_message.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        None,
+        ConversationTurn("", "Продолжим поход?", proactive=True),
+        ConversationTurn("Проверяю звук", "Слышно."),
+        ConversationTurn("Какой прогноз?", "*Поднимаю голову*"),
+        ConversationTurn("*Поднимаю карту*", "Хорошо", context_closed=True),
+    ],
+)
+def test_active_mode_alone_does_not_restart_scene(
+    tmp_path: Path, last: ConversationTurn | None
+) -> None:
+    async def run() -> None:
+        repo, _, _, states, bot, model, service = build(
+            tmp_path, [NOW + 14400], "Пора вернуться в поход?"
+        )
+        state = states.get(7)
+        state.roleplay_active = True
+        if last:
+            state.history.extend(
+                [ConversationTurn("*Беру рюкзак*", "На улице светло."), last]
+            )
+        await repo.note_user_activity(7, NOW)
+        assert not await service.run_once()
+        model.chat.assert_not_awaited()
+        bot.send_message.assert_not_awaited()
+        assert state.roleplay_active
+
+    asyncio.run(run())

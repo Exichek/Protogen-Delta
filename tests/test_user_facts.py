@@ -166,6 +166,12 @@ def test_service_preserves_profile_on_bad_json_and_provider_failure(
         assert (await service.observe(1, "Меня зовут Илья")).changed == 1
         sent = json.loads(model.extract_user_facts.await_args.args[1])
         assert sent == {"profile": [], "message": "Меня зовут Илья"}
+        model.extract_user_facts.return_value = _json(
+            "name", "", "забудь моё имя", "forget"
+        )
+        assert (await service.observe(1, "Не забудь моё имя")).failed
+        assert (await repo.all(1))[0].value == "Илья"
+        assert "поправка пользователя" in (await service.context(1))[0]
         for response in ("bad JSON", '{"changes":[]}'):
             model.extract_user_facts.return_value = response
             await service.observe(1, "Меня зовут Петя")
@@ -290,3 +296,60 @@ def test_memory_command_never_discloses_another_user_profile(tmp_path: Path) -> 
         await callback(message)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "field", "value", "action"),
+    [
+        ("Не забудь моё имя", "забудь моё имя", "name", "", "forget"),
+        (
+            "Не удаляй ничего. Не удали из памяти моё имя",
+            "удали из памяти моё имя",
+            "name",
+            "",
+            "forget",
+        ),
+        ("Don't forget my name", "forget my name", "name", "", "forget"),
+        ("Я не люблю джаз", "люблю джаз", "music", "джаз", "add"),
+        ("Разлюблю джаз", "люблю джаз", "music", "джаз", "add"),
+        (
+            "Я люблю чай.\n> Меня зовут Илья",
+            "Меня зовут Илья",
+            "name",
+            "Илья",
+            "replace",
+        ),
+        (
+            "Я люблю чай. `Меня зовут Илья`",
+            "Меня зовут Илья",
+            "name",
+            "Илья",
+            "replace",
+        ),
+        (
+            "«Меня зовут Илья». Меня зовут Илья?",
+            "Меня зовут Илья",
+            "name",
+            "Илья",
+            "replace",
+        ),
+        ("На неделю я живу в Казани", "я живу в Казани", "city", "Казани", "replace"),
+        ("Я живу в Казани временно", "Я живу в Казани", "city", "Казани", "replace"),
+        ("Меня зовут Илья, шучу", "Меня зовут Илья", "name", "Илья", "replace"),
+    ],
+)
+def test_truncated_evidence_is_not_a_fact(
+    text: str, quote: str, field: str, value: str, action: str
+) -> None:
+    with pytest.raises(ValueError):
+        parse_fact_changes(_json(field, value, quote, action), text)
+
+
+def test_current_statement_after_correction_is_valid() -> None:
+    text = "Я не люблю джаз, но люблю блюз."
+    assert (
+        parse_fact_changes(_json("music", "блюз", "люблю блюз", "add"), text)[0].value
+        == "блюз"
+    )
+    text = "Меня зовут Илья? Нет. Меня зовут Илья."
+    assert parse_fact_changes(_json("name", "Илья", "Меня зовут Илья"), text)

@@ -301,3 +301,52 @@ def test_clamps_and_recent_event_window_are_bounded() -> None:
     assert len(memory.events) == 8 and memory.curiosity <= 1
     context = "\n".join(build_state_context(UserState(), show_system=True))
     assert "радость=0.000" in context
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Не получилось",
+        "Не заработало",
+        "Я ещё не сделал",
+        "Тесты не прошли",
+        "Тесты прошли?",
+        "Получилось?",
+        "Если бы получилось, было бы отлично",
+        "Я сделал это?",
+        "Ещё не всё готово",
+    ],
+)
+def test_failed_attempt_does_not_reward_progress(text: str) -> None:
+    state = UserState()
+    before = state.relationship.trust
+    apply_interaction_effects(
+        state, mood="neutral", insult_type="none", text=text, at=1000, creator=True
+    )
+    assert "progress" not in [event.kind for event in state.emotions.memory.events]
+    assert state.relationship.trust == before
+    apply_interaction_effects(
+        state,
+        mood="neutral",
+        insult_type="none",
+        text="Теперь получилось!",
+        at=1001,
+        creator=True,
+    )
+    assert state.emotions.memory.events[-1].kind == "progress"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Сначала не получилось, но потом заработало!",
+        "Исправил. Что дальше?",
+        "Все тесты успешно прошли!",
+    ],
+)
+def test_confirmed_result_is_recognized_separately(text: str) -> None:
+    state = UserState()
+    apply_interaction_effects(
+        state, mood="neutral", insult_type="none", text=text, at=1000
+    )
+    assert "progress" in [event.kind for event in state.emotions.memory.events]

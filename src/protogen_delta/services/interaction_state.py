@@ -6,6 +6,30 @@ from protogen_delta.core.user_state import UserState
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
 
+_RESULT = re.compile(
+    r"\b(?:получилось|заработало|исправил[аи]?|сделал[аи]?|готово|"
+    r"тесты\s+(?:успешно\s+)?прошли)\b"
+)
+
+
+def _reported_progress(text: str) -> bool:
+    """Отличать сообщение о результате от вопроса, условия и неудачи."""
+    for sentence in re.finditer(r"[^.!?\n]+[.!?]*", text):
+        fragment = sentence.group()
+        if "?" in fragment:
+            continue
+        for match in _RESULT.finditer(fragment):
+            start, end = match.span()
+            prefix = fragment[:start]
+            if re.search(r"\b(?:если|чтобы|вдруг|надеюсь)\b", prefix):
+                continue
+            if re.search(r"\bне\s+(?:(?:вс[её]|совсем|очень|до конца)\s+)?$", prefix):
+                continue
+            if re.match(r"\s+(?:бы|ли)\b", fragment[end:]):
+                continue
+            return True
+    return False
+
 
 def apply_interaction_effects(
     user_state: UserState,
@@ -90,10 +114,7 @@ def apply_interaction_effects(
                 kinds.append("support")
             if mood == "playful":
                 kinds.append("play")
-            if re.search(
-                r"\b(?:получилось|заработало|исправил|исправили|сделал|готово)\b|тесты.{0,30}прошли",
-                plain,
-            ):
+            if _reported_progress(plain):
                 kinds.append("progress")
             if "?" in plain or re.search(
                 r"\b(?:объясни|проверь|интересно|почему|как работает)\b", plain
