@@ -1,0 +1,122 @@
+"""Данные этапов подготовки ответа и общие ошибки движка."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from protogen_delta.core.favorite_messages import FavoriteReason
+from protogen_delta.core.reply_capture import ReplySource
+from protogen_delta.core.user_state import UserState
+from protogen_delta.repositories.outgoing_messages import OutgoingMessage
+from protogen_delta.repositories.user_facts import FactsUpdate
+from protogen_delta.services.deepseek import ImageInput
+from protogen_delta.services.fetishes import FetishTriggers
+from protogen_delta.services.insults import InsultType
+from protogen_delta.services.mood import MoodType
+from protogen_delta.services.prompt_composer import HistorySelection
+
+FetishNames = dict[str, str]
+
+
+class ResponseBusyError(Exception):
+    """Предыдущий ответ пользователя ещё обрабатывается или отправляется."""
+
+
+class AppearanceAnalysisError(Exception):
+    """Не удалось извлечь описание; прежний облик сохранён."""
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedReply:
+    """Ответ и исходный текст для записи только после успешной доставки."""
+
+    text: str
+    user_message: str | None = None
+    forgotten: bool = False
+    remember_history: bool = True
+    error: bool = False
+    outside_roleplay: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseEngineConfig:
+    """Статические данные, необходимые движку ответов."""
+
+    fetish_triggers: FetishTriggers
+    fetish_names: FetishNames
+    system_prompt: str
+    rp_prompt: str
+    protogen_lore_prompt: str = ""
+    body_prompt: str = ""
+    species_prompt: str = ""
+    dynamic_state_chars: int = 4000
+    memory_chars: int = 2000
+    profile_chars: int = 7000
+    history_chars: int = 8000
+    history_live_turns: int = 4
+    capabilities_context: str = ""
+    capabilities_overview_context: str = ""
+    implementation_context: str = ""
+    adult_conversation_prompt: str = ""
+    female_body_prompt: str = ""
+    adult_body_male_prompt: str = ""
+    adult_body_female_prompt: str = ""
+    adult_rp_prompt: str = ""
+    technical_prompt: str = ""
+    visual_prompt: str = ""
+    voice_prompt: str = ""
+    scene_voice_prompt: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _ReplyInput:
+    user_id: int
+    user_message: str
+    user_state: UserState
+    images: Sequence[ImageInput]
+    attachment_text: str | None
+    attachment_name: str | None
+    model_message_override: str | None
+    trusted_input_context: str | None
+    use_personal_facts: bool
+    remember_history: bool
+    sources: tuple[ReplySource, ...]
+    delivery_context_present: bool = False
+    pending_review: str = ""
+    outgoing: tuple[OutgoingMessage, ...] = ()
+
+    @property
+    def controls(self) -> tuple[str, ...]:
+        """Разбирать команды только в собственных исходных репликах."""
+        return tuple(source.text for source in self.sources if source.allow_controls)
+
+    @property
+    def fact_messages(self) -> tuple[str, ...]:
+        """Сохранять и забывать факты по текстам владельца, без цитат и вложений."""
+        return tuple(source.text for source in self.sources if source.allow_facts)
+
+
+@dataclass(frozen=True, slots=True)
+class _ReplyGates:
+    user_message: str
+    capability_overview: bool
+    technical_topic: bool
+    is_rp: bool
+    is_new_rp: bool
+    appearance_change: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _MessageAnalysis:
+    insult_type: InsultType
+    mood: MoodType | None
+    fact_context: list[str]
+    fact_update: FactsUpdate
+    favorite: FavoriteReason | None = None
+    reasoning: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _ReplyContext:
+    prompt: str
+    history: HistorySelection
+    github_active: bool = False
