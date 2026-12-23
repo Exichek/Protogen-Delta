@@ -126,7 +126,23 @@ poetry run pytest --cov=src/protogen_delta --cov-fail-under=95
 poetry build
 ```
 
+В обязательном задании `tests` также запускаются сценарии `scripts/check_miniapp_*.cjs`
+с Playwright и Google Chrome. Для локального запуска установите Playwright 1.62.1,
+задайте `MINIAPP_PYTHON` из `poetry env info --executable` и выберите
+`MINIAPP_BROWSER_CHANNEL=chrome` или `msedge`. Например, выполните
+`node scripts/check_miniapp_converter.cjs`.
+
 Порог покрытия — 95%. Результаты по веткам и PR доступны в [GitHub Actions](https://github.com/Exichek/Protogen-Delta/actions/workflows/tests.yml).
+
+## Выпуски
+
+Номер пакета хранится в [pyproject.toml](pyproject.toml). Для исправлений
+увеличиваем PATCH, для совместимых возможностей MINOR, для несовместимых
+изменений MAJOR. Перед выпуском обновляем [журнал сборки](docs/release-journal.md).
+CI проверяет формат номера и требует его увеличения в PR в `main`.
+
+После принятия релизного PR ставим тег `vMAJOR.MINOR.PATCH` на проверенный
+коммит `main`. При отправке тега CI сверяет его с версией пакета.
 
 ## Внутреннее устройство
 

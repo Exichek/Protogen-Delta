@@ -1,6 +1,6 @@
 [project]
 name = "protogen-delta"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI assistant Protogen Delta with personality, memory, roleplay and tools"
 authors = [
     { name = "Exi", email = "rey93sinkler@gmail.com" }

@@ -256,7 +256,7 @@ def test_miniapp_rejects_invalid_archives_before_model(kind: str, status: int) -
             )
             assert response.status == status
             engine.respond.assert_not_awaited()
-            assert not server._archive_pending
+            assert not server._archives._archive_pending
 
     asyncio.run(run())
 
@@ -287,7 +287,7 @@ def test_archive_upload_is_visible_to_health_until_work_finishes() -> None:
             )
             await asyncio.wait_for(entered.wait(), 2)
             assert health.snapshot()["diagnostics"]["archives"]["active"] == 1
-            assert 42 in server._archive_pending
+            assert 42 in server._archives._archive_pending
             repeat = await client.post(
                 "/api/tools/archive", data=b"unused", headers=_headers()
             )
@@ -296,6 +296,6 @@ def test_archive_upload_is_visible_to_health_until_work_finishes() -> None:
             result = await task
             assert result.status == 200
             assert health.snapshot()["diagnostics"]["archives"]["active"] == 0
-            assert not server._archive_pending and pool.run.await_count == 1
+            assert not server._archives._archive_pending and pool.run.await_count == 1
 
     asyncio.run(run())

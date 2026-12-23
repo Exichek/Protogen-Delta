@@ -121,7 +121,7 @@ def test_species_edit_rejects_invalid_payloads_and_stale_metadata() -> None:
                 assert (
                     await client.patch(path, headers=headers, json=bad)
                 ).status == 400
-                assert not server._appearance_pending
+                assert not server._profiles._appearance_pending
             assert (
                 await client.patch(
                     path,
@@ -143,11 +143,11 @@ def test_species_edit_rejects_invalid_payloads_and_stale_metadata() -> None:
                 await client.patch(path, headers=headers, json=payload)
             ).status == 409
             engine._delivering_users.remove(42)
-            server._appearance_pending.add(42)
+            server._profiles._appearance_pending.add(42)
             assert (
                 await client.patch(path, headers=headers, json=payload)
             ).status == 409
-            server._appearance_pending.remove(42)
+            server._profiles._appearance_pending.remove(42)
             state.delta_appearance = ""
             assert (
                 await client.patch(path, headers=headers, json=payload)

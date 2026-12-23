@@ -2,6 +2,8 @@ name: Проверка проекта
 
 on:
   push:
+    tags:
+      - "v*"
     branches:
       - develop
       - main
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Получение исходного кода
@@ -31,6 +33,16 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.14"
+
+      - name: Проверка номера выпуска
+        env:
+          RELEASE_BASE_SHA: ${{ github.base_ref == 'main' && github.event.pull_request.base.sha || '' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if [ -n "$RELEASE_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$RELEASE_BASE_SHA"
+          fi
+          python scripts/check_release_version.py
 
       - name: Установка Poetry
         run: pip install poetry==2.4.1
@@ -55,6 +67,20 @@ jobs:
 
       - name: Запуск тестов
         run: poetry run pytest --cov=src/protogen_delta --cov-report=term-missing --cov-fail-under=95
+
+      - name: Установка зависимостей браузерных проверок
+        run: npm install --prefix "$RUNNER_TEMP/miniapp" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+
+      - name: Проверка Mini App в Chrome
+        env:
+          MINIAPP_BROWSER_CHANNEL: chrome
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/miniapp/node_modules"
+          export MINIAPP_PYTHON="$(poetry env info --executable)"
+          for check in scripts/check_miniapp_*.cjs; do
+            echo "Проверка $check"
+            timeout 90s node "$check"
+          done
 
       - name: Сборка пакета
         run: poetry build
