@@ -15,6 +15,7 @@ from aiogram.methods import Response, TelegramMethod
 from aiogram.methods.base import TelegramType
 from aiogram.types import Message, TelegramObject
 
+from protogen_delta.core.initiative_preferences import preferences
 from protogen_delta.core.input_operations import InputOperations, input_ticket
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.memories import MemoriesRepository
@@ -57,8 +58,17 @@ class ProactiveIncomingMiddleware(BaseMiddleware):
                     ticket = input_ticket(data)
                     if ticket is not None and not self._operations.is_current(ticket):
                         return None
+                    now = self._clock()
+                    text = event.text or event.caption or ""
+                    entities = event.entities or event.caption_entities or ()
+                    if event.forward_origin is not None or any(
+                        entity.type
+                        in {"blockquote", "expandable_blockquote", "code", "pre"}
+                        for entity in entities
+                    ):
+                        text = ""
                     await self._repository.note_user_activity(
-                        event.from_user.id, self._clock()
+                        event.from_user.id, now, wishes=preferences(text, now)
                     )
             except Exception:
                 logger.error("Не удалось учесть активность личного диалога")

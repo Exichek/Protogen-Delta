@@ -18,6 +18,24 @@ _MECHANICS = re.compile(
     r"\b(?:через\s+сколько|по\s+какому\s+принципу|какой\s+лимит)\b",
     re.I | re.S,
 )
+_MANAGE = re.compile(
+    r"\b(?:как|где)\b.{0,30}\b(?:отключить|выключить|включить|приостановить|"
+    r"вернуть|остановить|запретить|настроить)\b.{0,35}"
+    r"\b(?:инициатив\w*|самостоятельн\w* сообщени\w*|проактивн\w* сообщени\w*|"
+    r"фонов\w* сообщени\w*|предложени\w* игр)\b",
+    re.I,
+)
+_REACTION = re.compile(
+    r"(?:ну\s+)?(?:да|нет|ага|ок(?:ей)?|давай|хочу|не хочу|погнали|"
+    r"интересно|что за игра|во что|слушаю|рассказывай|и что дальше|а дальше)"
+    r"[\s?!.,…]*",
+    re.I,
+)
+_NEW_TASK = re.compile(
+    r"\b(?:помоги|составь|подготовь|объясни|переведи|покажи|распиши|"
+    r"рассчитай|найди|подробно|пошагово|напиши|пришли|сделай|проверь)\b",
+    re.I,
+)
 _SOCIAL = re.compile(
     r"\b(?:ч[еёо]|что|чего|зачем|почему)\b.{0,45}"
     r"\b(?:пишешь|написал\w*|хочешь|хотел\w*|звал\w*|позвал\w*|"
@@ -91,15 +109,26 @@ def initiative_mood_context(state: UserState) -> str:
 def initiative_reply_context(message: str, state: UserState) -> str:
     """Подсказать живой ответ на собственную инициативу, сохранив технические вопросы."""
     visible = _QUOTED.sub(" ", message).strip()
+    if _MANAGE.search(visible):
+        return (
+            "Управление инициативой в личном чате. /proactive status показывает настройку, "
+            "/proactive off отключает инициативу, /proactive on включает её и снимает паузу. "
+            "«Не пиши мне до завтра» ставит на паузу и текст, и стикеры по Москве. "
+            "«Давай без игр» исключает предложения игр, «можешь снова предлагать игры» возвращает их. "
+            "Напоминания работают отдельно. Подскажи подходящий вариант, не утверждай, что изменил настройку."
+        )
     if (
         not visible
         or PromptComposer.is_technical(visible)
         or _MECHANICS.search(visible)
+        or _NEW_TASK.search(visible)
     ):
         return ""
     history = [turn for turn in state.history if not turn.context_closed]
     addressed = _SOCIAL.search(visible) is not None
-    if not addressed and (not history or not history[-1].proactive):
+    if not addressed and not (
+        history and history[-1].proactive and _REACTION.fullmatch(visible)
+    ):
         return ""
     evidence = InitiativeEvidence.from_state(state)
     if evidence.messages:

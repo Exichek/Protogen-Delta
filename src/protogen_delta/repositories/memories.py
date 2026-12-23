@@ -16,6 +16,7 @@ from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
     QUIET_RESUME_MIN_SECONDS,
 )
+from protogen_delta.core.initiative_preferences import InitiativePreferences
 from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
     memory_index_text,
@@ -49,6 +50,7 @@ class ProactiveCandidate:
     activity_version: int = 0
     kind: str = "text"
     force_text: bool = False
+    games: str = "neutral"
 
 
 class MemoriesRepository:
@@ -115,10 +117,16 @@ class MemoriesRepository:
             ).fetchall()
         return [Memory(*row) for row in rows]
 
-    async def note_user_activity(self, user_id: int, at: float) -> None:
+    async def note_user_activity(
+        self,
+        user_id: int,
+        at: float,
+        *,
+        wishes: InitiativePreferences | None = None,
+    ) -> None:
         """Зафиксировать сообщение пользователя и сбросить счётчик молчания."""
         await finish_operation(
-            asyncio.to_thread(self._note_user_activity_sync, user_id, at)
+            asyncio.to_thread(self._note_user_activity_sync, user_id, at, wishes)
         )
 
     async def note_dialogue_activity(self, user_id: int, at: float) -> None:
@@ -376,7 +384,9 @@ class MemoriesRepository:
             ).fetchall()
         return [Memory(*row) for row in rows]
 
-    def _note_user_activity_sync(self, user_id: int, at: float) -> None:
+    def _note_user_activity_sync(
+        self, user_id: int, at: float, wishes: InitiativePreferences | None
+    ) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
@@ -395,6 +405,41 @@ class MemoriesRepository:
                 """,
                 (user_id, at, at),
             )
+            # Сервис памяти повторно отмечает тот же ход без новых пожеланий.
+            if wishes is not None:
+                connection.execute(
+                    """
+                    UPDATE engagement SET
+                        initiative_pause = COALESCE(?, initiative_pause),
+                        initiative_games = CASE WHEN initiative_games='avoid' AND ?='neutral'
+                            THEN 'avoid' ELSE ? END,
+                        initiative_wait = ?
+                    WHERE user_id=? AND last_user_message_at=?
+                    """,
+                    (
+                        wishes.pause_until,
+                        wishes.games,
+                        wishes.games,
+                        int(wishes.wait_for_user),
+                        user_id,
+                        at,
+                    ),
+                )
+
+    async def initiative_preferences(self, user_id: int) -> InitiativePreferences:
+        def read() -> InitiativePreferences:
+            with closing(self._connect()) as db:
+                row = db.execute(
+                    "SELECT initiative_pause,initiative_games,initiative_wait FROM engagement WHERE user_id=?",
+                    (user_id,),
+                ).fetchone()
+                return (
+                    InitiativePreferences(row[0], row[1], bool(row[2]))
+                    if row
+                    else InitiativePreferences()
+                )
+
+        return await asyncio.to_thread(read)
 
     def _set_proactive_sync(self, user_id: int, enabled: bool, at: float) -> None:
         with closing(self._connect()) as connection, connection:
@@ -404,6 +449,8 @@ class MemoriesRepository:
                 VALUES (?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     proactive_enabled = excluded.proactive_enabled,
+                    initiative_pause = CASE WHEN excluded.proactive_enabled=1 THEN 0 ELSE initiative_pause END,
+                    activity_version = activity_version+1,
                     delivery_suspended = CASE WHEN excluded.proactive_enabled = 1
                         THEN 0 ELSE engagement.delivery_suspended END
                 """,
@@ -530,9 +577,11 @@ class MemoriesRepository:
                 )
             rows = connection.execute(
                 f"""
-                SELECT user_id, unanswered_count, activity_version, proactive_kind, force_proactive_text FROM engagement
+                SELECT user_id, unanswered_count, activity_version, proactive_kind,
+                       force_proactive_text, initiative_games FROM engagement
                 WHERE proactive_enabled = 1
                   AND delivery_suspended = 0
+                  AND initiative_pause >= 0 AND initiative_pause <= ? AND initiative_wait = 0
                   AND (? IS NULL OR user_id = ?)
                   AND last_user_message_at > 0
                   AND unanswered_count < 2
@@ -550,6 +599,7 @@ class MemoriesRepository:
                 LIMIT ?
                 """,
                 (
+                    now,
                     user_id,
                     user_id,
                     *gate_args,
@@ -568,6 +618,7 @@ class MemoriesRepository:
                 activity_version=row[2],
                 kind=row[3],
                 force_text=bool(row[4]),
+                games=row[5],
             )
             for row in rows
         ]
@@ -631,6 +682,9 @@ class MemoriesRepository:
                 ("next_sticker_at", "REAL"),
                 ("proactive_kind", "TEXT NOT NULL DEFAULT 'text'"),
                 ("force_proactive_text", "INTEGER NOT NULL DEFAULT 0"),
+                ("initiative_pause", "REAL NOT NULL DEFAULT 0"),
+                ("initiative_wait", "INTEGER NOT NULL DEFAULT 0"),
+                ("initiative_games", "TEXT NOT NULL DEFAULT 'neutral'"),
             ):
                 if name not in columns:
                     connection.execute(
