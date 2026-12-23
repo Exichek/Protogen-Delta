@@ -572,7 +572,11 @@ def test_main_builds_application_and_starts_polling(
         user_states, ANY, restrict_minor=ANY
     )
 
-    assert dispatcher_mock.include_router.call_count == 23
+    assert dispatcher_mock.include_router.call_count == 24
+    assert any(
+        getattr(call.args[0], "name", None) == "protogen_delta.handlers.proactive"
+        for call in dispatcher_mock.include_router.call_args_list
+    )
     assert isinstance(
         reset_router_call.kwargs["reminders"], main_module.ReminderService
     )

@@ -46,6 +46,8 @@ from protogen_delta.services.initiative_planner import (
     SILENCE,
     InitiativePlan,
     choose_initiative,
+    complete_message,
+    game_invitation,
     initiative_drive,
     repeats_initiative,
 )
@@ -78,7 +80,9 @@ _PROACTIVE_RULES = (
 _PRESSURE_PATTERN = re.compile(
     r"скучаю|соскучил\w*|ты\s+(?:опять\s+)?без настроения|наши\w* вечер\w*|"
     r"(?:почему|зачем)\s+(?:ты\s+)?(?:молч\w*|не отвеча\w*)|"
-    r"(?:опять|снова)\s+(?:пропал\w*|игнор\w*)|"
+    r"(?:опять|снова|куда)\s+(?:ты\s+)?(?:пропал\w*|игнор\w*)|"
+    r"\b(?:заждал\w*|жду\s+(?:(?:от\s+тебя|твоего|твой)\s+)?ответ\w*|"
+    r"одиноко\s+без\s+тебя|ты\s+про\s+меня\s+забыл\w*)\b|"
     r"(?:найд[её]шь|найди)\s*,?\s*чем себя занять",
     re.IGNORECASE,
 )
@@ -540,6 +544,7 @@ class ProactiveMessenger:
                         and self._news is not None
                         and self._news.enabled
                     ),
+                    games=candidate.games,
                 )
                 if plan.kind == "silence":
                     await self._initiative.defer(
@@ -602,6 +607,14 @@ class ProactiveMessenger:
                 request = plan.request()
                 if not snapshot.roleplay_active and plan.kind in CONVERSATIONAL_KINDS:
                     request += _previous_initiatives(snapshot.history)
+                if plan.kind != "play":
+                    request += "\nПридерживайся выбранного повода. Не предлагай игру или загадку."
+            if candidate.games == "avoid":
+                request += "\nПользователь отказался от игр. Исключи игры, загадки и игровые задания."
+            elif (
+                candidate.games == "invite" and plan is not None and plan.kind == "play"
+            ):
+                request += "\nПользователь выразил интерес к игре. Не считай это согласием начать."
             if snapshot.roleplay_active:
                 if plan is not None:
                     plan = InitiativePlan(
@@ -650,9 +663,19 @@ class ProactiveMessenger:
                     emotional_context += "\n" + await self._release_journal.context(
                         candidate.user_id, initiative=True
                     )
-                emotional_context += "\n" + PromptComposer.recent_reply_style(
-                    snapshot.history, is_roleplay=False
-                )
+                # Не возвращаем личные темы через образцы прежних ответов.
+                recent_replies = [t for t in snapshot.history if not t.context_closed][
+                    -8:
+                ]
+                if recent_replies:
+                    questions = sum(
+                        t.assistant_message.rstrip().endswith("?")
+                        for t in recent_replies
+                    )
+                    emotional_context += (
+                        f"\nИз последних {len(recent_replies)} ответов {questions} закончились вопросом. "
+                        "Вопрос нужен только по смыслу. Не повторяй одно и то же приглашение."
+                    )
                 emotional_context += "\n" + current_time_context(
                     now, is_roleplay=snapshot.roleplay_active
                 )
@@ -713,9 +736,25 @@ class ProactiveMessenger:
                                 tool_names=(),
                             )
                         ).strip()
+                if (
+                    self._initiative is not None
+                    and SILENCE not in text
+                    and plan is not None
+                    and plan.kind != "news"
+                    and plan.kind not in DISCUSSION_KINDS
+                ):
+                    text = complete_message(text)
+                rejected_game = (
+                    not snapshot.roleplay_active
+                    and candidate.games == "avoid"
+                    and game_invitation(text)
+                )
+                if rejected_game and self._initiative is None:
+                    text = invitation
                 if self._initiative is not None and (
                     not text
                     or SILENCE in text
+                    or rejected_game
                     or repeats_initiative(text, snapshot.history)
                 ):
                     await self._initiative.defer(

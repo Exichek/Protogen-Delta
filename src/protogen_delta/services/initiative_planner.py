@@ -15,6 +15,7 @@ from protogen_delta.core.initiative_topics import (
     DISCUSSION_KINDS,
     TOPIC_LABELS,
 )
+from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.repositories.initiative_followups import DueFollowup
 from protogen_delta.repositories.memories import Memory
@@ -35,7 +36,9 @@ class InitiativePlan:
 
     def request(self) -> str:
         return (
-            "Напиши одно короткое самостоятельное сообщение в своей обычной манере. "
+            "Сначала реши, есть ли уместный повод написать сейчас. "
+            f"Если это только попытка заполнить паузу, верни {SILENCE}. "
+            "Иначе напиши одно короткое самостоятельное сообщение в своей обычной манере. "
             + self.instruction
             + " Это мысль или предложение сейчас, а не воспоминание о занятиях вне чата. "
             "Не утверждай, что что-то прочитал, посмотрел или нашёл в интернете. "
@@ -82,6 +85,7 @@ def choose_initiative(
     followup: DueFollowup | None = None,
     discussion_topics: Sequence[str] = (),
     news_available: bool = False,
+    games: str = "neutral",
 ) -> InitiativePlan:
     """Чередовать поводы; сохранённая реплика подтверждает текст, а не его истинность."""
     if not 0 <= value < 1:
@@ -99,7 +103,7 @@ def choose_initiative(
             ),
         ),
         (
-            0.7 + 2 * playfulness,
+            0.06 + 0.12 * playfulness,
             InitiativePlan(
                 "play",
                 "Предложить маленькую словесную игру",
@@ -197,12 +201,68 @@ def choose_initiative(
     choices = different or choices
     if not choices:
         return InitiativePlan("silence", "Нет подходящей темы", "")
+    # При явном интересе можно предложить игру. Иначе на неё приходится
+    # не больше десятой части веса даже после исключения предыдущего повода.
+    other_weight = sum(weight for weight, plan in choices if plan.kind != "play")
+    if games == "invite":
+        for _, plan in choices:
+            if plan.kind == "play":
+                return plan
+    choices = [
+        (min(weight, other_weight / 9) if plan.kind == "play" else weight, plan)
+        for weight, plan in choices
+        if games != "avoid" or plan.kind != "play"
+    ]
     remaining = value * sum(weight for weight, _ in choices)
     for weight, plan in choices:
         remaining -= weight
         if remaining < 0:
             return plan
     return choices[-1][1]
+
+
+_GAME_INVITE = re.compile(
+    r"\b(?:(?:по)?игра(?:ем|ть|й|ешь|емте)|сыгра(?:ем|ть|й|ешь)|"
+    r"игр(?:а|у|ы|ой|е)|загадк\w*|угадай\w*|викторин\w*|"
+    r"(?:давай|хочешь|может)\s+в\s+(?:слова|города|ассоциации)|"
+    r"(?:давай|хочешь)\s+придума(?:ем|ть))\b",
+    re.I,
+)
+_GAME_TOPIC = re.compile(
+    r"\bв\s+(слова|города|ассоциации|загадки|шахматы|шашки|прятки)\b", re.I
+)
+_FILLER = frozenset(
+    memory_terms(
+        "хочешь давайте может предлагаю предлагаешь сыграем поиграем играть сыграть "
+        "играть немного попробуем придумать придумаем вместе попробуй давай"
+    )
+)
+
+
+def game_invitation(text: str) -> bool:
+    """Распознать предложение игры даже при другом выбранном поводе."""
+    return bool(_GAME_INVITE.search(text) or _GAME_TOPIC.search(text))
+
+
+def _same_offer(left: str, right: str) -> bool:
+    left_game, right_game = _GAME_TOPIC.search(left), _GAME_TOPIC.search(right)
+    if left_game and right_game:
+        return left_game[1].casefold() == right_game[1].casefold()
+    a = set(memory_terms(left)) - _FILLER
+    b = set(memory_terms(right)) - _FILLER
+    common = len(a & b)
+    return common >= 2 and common / len(a | b) >= 0.7
+
+
+def complete_message(text: str) -> str:
+    """Сохранить законченную мысль или отказаться от оборванного текста."""
+    text = " ".join(text.split())
+    if len(text) <= 240:
+        return text
+    ends = list(re.finditer(r'[.!?…]+[»”"]?(?=\s)', text[:241]))
+    if not ends:
+        return ""
+    return text[: ends[-1].end()].strip()
 
 
 def repeats_initiative(text: str, history: Sequence[ConversationTurn]) -> bool:
@@ -212,11 +272,14 @@ def repeats_initiative(text: str, history: Sequence[ConversationTurn]) -> bool:
         return " ".join(re.findall(r"\w+", value.casefold()))
 
     current = key(text)
-    previous = [turn for turn in history if turn.proactive and not turn.context_closed][
-        -3:
-    ]
+    previous = [
+        turn
+        for turn in history
+        if turn.proactive and not turn.context_closed and not turn.outgoing_id
+    ][-5:]
     return any(
         current == key(turn.assistant_message)
+        or _same_offer(text, turn.assistant_message)
         or len(current) > 30
         and SequenceMatcher(None, current, key(turn.assistant_message)).ratio() >= 0.9
         for turn in previous

@@ -126,6 +126,15 @@ def test_neutral_state_does_not_invent_boredom_or_longing() -> None:
     assert "Твои подтверждённые" not in context
 
 
+def test_management_help_only_on_direct_request() -> None:
+    state = UserState()
+    assert "/proactive off" in initiative_reply_context(
+        "Как отключить инициативу?", state
+    )
+    assert not initiative_reply_context("«Как отключить инициативу?»", state)
+    assert not initiative_reply_context("Как отключить уведомления на телефоне?", state)
+
+
 def test_ordinary_new_topic_is_not_forced_back_to_older_initiative() -> None:
     state = UserState()
     state.history.extend(
@@ -138,8 +147,10 @@ def test_ordinary_new_topic_is_not_forced_back_to_older_initiative() -> None:
     state.history = deque(
         [ConversationTurn("", "Давай обсудим космос", proactive=True)]
     )
-    context = initiative_reply_context("Как приготовить борщ?", state)
-    assert "новую конкретную задачу" in context
+    assert initiative_reply_context("Как приготовить борщ?", state) == ""
+    assert "Продолжение живого разговора" in initiative_reply_context(
+        "Ну давай!", state
+    )
 
 
 def test_closed_and_distant_initiative_are_not_claimed_as_recent() -> None:

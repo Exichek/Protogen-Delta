@@ -52,6 +52,7 @@ from protogen_delta.handlers.media import create_media_router
 from protogen_delta.handlers.memory import create_memory_router
 from protogen_delta.handlers.menu import create_menu_router
 from protogen_delta.handlers.outgoing_context import OutgoingContextMiddleware
+from protogen_delta.handlers.proactive import create_proactive_router
 from protogen_delta.handlers.proactive_activity import (
     ProactiveIncomingMiddleware,
     ProactiveOutgoingMiddleware,
@@ -712,6 +713,7 @@ async def main() -> None:
         dispatcher.include_router(e621_router)
         dispatcher.include_router(reset_router)
         dispatcher.include_router(create_memory_router(memory, user_states))
+        dispatcher.include_router(create_proactive_router(memories_repository))
         dispatcher.include_router(create_favorites_router(favorites, user_states))
         dispatcher.include_router(rp_router)
         downloader = MediaDownloader(settings.youtube_cookies_file)
