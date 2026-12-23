@@ -121,7 +121,7 @@ def test_reset_cancels_appearance_upload_before_it_can_restore_profile(
             assert "очищена" in await response.text()
             setter.assert_not_awaited()
             model.chat.assert_not_awaited()
-            assert cleaned.is_set() and not server._appearance_pending
+            assert cleaned.is_set() and not server._profiles._appearance_pending
             assert not operations._users
             restored = UserStateStore(persistence=UserStateRepository(tmp_path))
             async with restored.use(42) as state:
@@ -463,14 +463,16 @@ def test_appearance_shutdown_cancellation_is_not_misreported_as_reset(
             await asyncio.Event().wait()
 
         monkeypatch.setattr(
-            server, "_read_appearance_upload", AsyncMock(side_effect=upload)
+            server._profiles, "_read_appearance_upload", AsyncMock(side_effect=upload)
         )
         request = make_mocked_request(
             "POST",
             "/api/profile/appearance",
             headers={"X-Telegram-Init-Data": _signed_init_data()},
         )
-        task = asyncio.create_task(server._upload_appearance(request, target="delta"))
+        task = asyncio.create_task(
+            server._profiles._upload_appearance(request, target="delta")
+        )
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

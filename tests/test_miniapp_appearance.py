@@ -261,7 +261,7 @@ def test_appearance_api_rejects_bad_files_without_model(data: bytes) -> None:
                 data=BytesIO(data),
             )
             assert response.status == (413 if len(data) > MAX_APPEARANCE_BYTES else 400)
-            assert not server._appearance_pending
+            assert not server._profiles._appearance_pending
 
     asyncio.run(scenario())
     model.chat.assert_not_awaited()
@@ -291,7 +291,7 @@ def test_appearance_api_maps_failures_and_cleans_pending(
                 if isinstance(error, ResponseBusyError)
                 else 504 if isinstance(error, TimeoutError) else 502
             )
-            assert not server._appearance_pending
+            assert not server._profiles._appearance_pending
 
     asyncio.run(scenario())
 
@@ -376,6 +376,6 @@ def test_concurrent_uploads_and_rate_limit_are_bounded(
             )
             assert retry.status == 429
             assert calls == 2
-            assert not server._appearance_pending
+            assert not server._profiles._appearance_pending
 
     asyncio.run(scenario())

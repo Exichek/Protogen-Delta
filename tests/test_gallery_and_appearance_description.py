@@ -276,7 +276,7 @@ def test_text_appearance_api_isolates_profile_and_persists_without_model(
                 )
             ).status == 409
             engine._delivering_users.remove(42)
-            server._appearance_pending.add(42)
+            server._profiles._appearance_pending.add(42)
             assert (
                 await client.put(
                     "/api/profile/appearance",
@@ -284,7 +284,7 @@ def test_text_appearance_api_isolates_profile_and_persists_without_model(
                     json={"appearance": "pending"},
                 )
             ).status == 409
-            server._appearance_pending.clear()
+            server._profiles._appearance_pending.clear()
             for mode in ("adult", "soft"):
                 assert (
                     await client.patch(
