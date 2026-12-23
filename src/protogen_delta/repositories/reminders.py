@@ -192,7 +192,29 @@ class RemindersRepository:
             db.execute("DELETE FROM reminders WHERE user_id=?", (user_id,))
 
     async def claim_due(self, now: float) -> list[Reminder]:
-        return await finish_operation(asyncio.to_thread(self._claim_due, now))
+        claim = asyncio.create_task(asyncio.to_thread(self._claim_due, now))
+        try:
+            return await finish_operation(claim)
+        except asyncio.CancelledError:
+            if not claim.cancelled() and claim.exception() is None:
+                await self.release_unstarted(claim.result(), now)
+            raise
+
+    async def release_unstarted(self, jobs: list[Reminder], now: float) -> None:
+        """Вернуть в очередь задания, до отправки которых дело не дошло."""
+        if jobs:
+            await finish_operation(
+                asyncio.to_thread(self._release_unstarted, jobs, now)
+            )
+
+    def _release_unstarted(self, jobs: list[Reminder], now: float) -> None:
+        with closing(self._connect()) as db, db:
+            db.executemany(
+                "UPDATE reminders SET status='pending',attempts=attempts-1,"
+                "updated_at=?,lease=NULL,lease_until=NULL "
+                "WHERE id=? AND user_id=? AND status='sending' AND lease=?",
+                [(now, job.id, job.user_id, job.lease) for job in jobs],
+            )
 
     def _claim_due(self, now: float) -> list[Reminder]:
         with closing(self._connect()) as db, db:
