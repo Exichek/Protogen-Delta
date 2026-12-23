@@ -490,7 +490,9 @@ def test_translation_api_authentication_files_export_and_profile_isolation() -> 
                     json={"text": "Hello"},
                 )
             ).status == 429
-            server._translation_export_limiter = Mock(allow=Mock(return_value=True))
+            server._tool_routes._translation_export_limiter = Mock(
+                allow=Mock(return_value=True)
+            )
             bad_exports: list[object] = [
                 {},
                 {"text": []},

@@ -124,7 +124,7 @@ def test_delta_profile_rejects_invalid_stale_or_busy_writes() -> None:
                 assert (
                     await client.patch(path, headers=headers, json=bad)
                 ).status == 400
-                assert not server._appearance_pending
+                assert not server._profiles._appearance_pending
             state.delta_appearance = "changed"
             assert (
                 await client.patch(path, headers=headers, json=payload)
@@ -135,11 +135,11 @@ def test_delta_profile_rejects_invalid_stale_or_busy_writes() -> None:
                 await client.patch(path, headers=headers, json=payload)
             ).status == 409
             engine._delivering_users.remove(42)
-            server._appearance_pending.add(42)
+            server._profiles._appearance_pending.add(42)
             assert (
                 await client.patch(path, headers=headers, json=payload)
             ).status == 409
-            server._appearance_pending.clear()
+            server._profiles._appearance_pending.clear()
             state.delta_appearance = ""
             assert (
                 await client.patch(path, headers=headers, json=payload)
