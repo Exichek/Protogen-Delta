@@ -67,9 +67,9 @@ def test_related_publication_does_not_replace_the_page_publication_date(
 ) -> None:
     html = (
         b'<head><meta property="article:published_time" content="2026-10-20T10:00:00Z">'
-        b'</head><body>Article<aside>'
+        b"</head><body>Article<aside>"
         b'<meta itemprop="datePublished" content="2026-10-23T10:00:00Z">'
-        b'Related story</aside></body>'
+        b"Related story</aside></body>"
     )
     monkeypatch.setattr(
         web_module,
