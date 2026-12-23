@@ -3,6 +3,7 @@
 from protogen_delta.config.settings import Settings
 from protogen_delta.core.telegram_commands import commands_for_mode
 from protogen_delta.core.user_state import ContentMode
+from protogen_delta.services.download_limits import DOWNLOAD_LIMITS_TEXT
 from protogen_delta.services.privacy_notice import DATA_NOTICE
 
 
@@ -20,7 +21,7 @@ def functions_text(
         "randomart": "случайный арт из сохранённой коллекции, только в режиме 18+",
         "download": (
             "скачать публичное видео или GIF по ссылке: YouTube, Instagram, "
-            "TikTok, Vimeo, VK, X/Twitter; до 20 минут и 300 МБ"
+            f"TikTok, Vimeo, VK, X/Twitter. Лимит {DOWNLOAD_LIMITS_TEXT}"
         ),
         "source": "ответом на фото — поиск похожих публикаций через SauceNAO; сервису отправляется уменьшенная копия",
         "rp": "/rp off — закончить сцену, сохранив профиль",

@@ -212,6 +212,8 @@ class MediaDownloader:
     @asynccontextmanager
     async def download(self, url: str) -> AsyncIterator[DownloadedMedia]:
         url = validate_media_url(url)
+        if self._slots.locked():
+            raise MediaDownloadError("Загрузчик занят. Попробуй через 30 секунд.")
         async with self._slots:
             with TemporaryDirectory(prefix="delta-video-") as directory:
                 path = Path(directory)
