@@ -7,8 +7,10 @@ from difflib import SequenceMatcher
 
 from protogen_delta.core.initiative_followup import (
     closes_followups,
+    discussion_topic,
     extract_followup_plan,
     followup_preference,
+    followup_topics,
 )
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.user_state import ConversationTurn
@@ -151,6 +153,14 @@ def choose_initiative(
     if followup is not None and not (
         technical_closed and PromptComposer.is_technical(followup.source)
     ):
+        if discussion_topic(followup.source):
+            return InitiativePlan(
+                "followup",
+                "Вернуться к отложенному разговору по просьбе пользователя",
+                "Сегодня пользователь хотел вернуться к теме. Назови её и одним вопросом предложи продолжить "
+                "разговор именно о ней. Не придумывай подробности, срок или результат.",
+                followup.source,
+            )
         choices.append(
             (
                 1.2,
@@ -158,7 +168,7 @@ def choose_initiative(
                     "followup",
                     "Поинтересоваться рассказанным пользователем планом",
                     f"Пользователь называл план на {followup.event_day}. Этот день уже прошёл. "
-                    "Один раз мягко спроси, состоялось ли задуманное или как получилось. "
+                    "Назови тему и одним вопросом мягко спроси, состоялось ли задуманное или как получилось. "
                     "Прошедший срок не доказывает, что событие состоялось или было успешным. "
                     "Не проверяй выполнение, не оценивай результат и не требуй отчёта.",
                     followup.source,
@@ -232,6 +242,47 @@ def _same_offer(left: str, right: str) -> bool:
     b = set(memory_terms(right)) - _FILLER
     common = len(a & b)
     return common >= 2 and common / len(a | b) >= 0.7
+
+
+_UNSUPPORTED = re.compile(
+    r"\b(?:я\s+(?:(?:тут|только что|сегодня|недавно|вчера)\s+)?"
+    r"(?:гулял|сходил|посмотрел|прочитал|наш[её]л в сети|видел твой|проверил твой)|"
+    r"пока ты (?:спал|отсутствовал|был занят)|"
+    r"(?:помнишь,?\s+)?как мы с тобой|мы с тобой (?:вчера|вместе)|"
+    r"ты (?:мне )?(?:обещал[а]?|точно хочешь|наверняка устал[а]?|опять грустишь)|"
+    r"(?:план ответа|системный промпт|эмоциональный фон|причина инициативы)\s*:)"
+    r"|https?://|<[/]?think>|\[\[",
+    re.I,
+)
+_RESULT_CLAIM = re.compile(
+    r"\b(?:поздравляю|горжусь тобой|уверен[а]?,? что|знаю,? что|"
+    r"рад[а]?,? что|раз ты|после успешн\w*|с победой)\b",
+    re.I,
+)
+
+
+def unsuitable_initiative(text: str, plan: InitiativePlan) -> bool:
+    """Отсеивать неподтверждённые утверждения до отправки без второго вызова модели."""
+    if plan.kind == "roleplay":
+        return False
+    if not re.search(r"[а-яёa-z]{2}", text, re.I) or _UNSUPPORTED.search(text):
+        return True
+    if text.count("?") > 1 or re.search(r"\b(\w+)(?:\s+\1){2,}\b", text, re.I):
+        return True
+    if plan.kind != "followup":
+        return bool(followup_topics(text) and plan.kind != "callback")
+    if _RESULT_CLAIM.search(text) or "?" not in text:
+        return True
+    topic = discussion_topic(plan.source)
+    if topic:
+        return not re.search(
+            r"\b"
+            + (topic.removesuffix("ам") if topic.endswith("ам") else topic[:-1])
+            + r"\w*\b",
+            text,
+            re.I,
+        )
+    return not set(followup_topics(text)).intersection(followup_topics(plan.source))
 
 
 def complete_message(text: str) -> str:

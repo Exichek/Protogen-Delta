@@ -45,6 +45,7 @@ from protogen_delta.services.initiative_planner import (
     game_invitation,
     initiative_drive,
     repeats_initiative,
+    unsuitable_initiative,
 )
 from protogen_delta.services.prompt_composer import PromptComposer
 from protogen_delta.services.release_journal import ReleaseJournal
@@ -194,6 +195,7 @@ class _ConversationSnapshot:
                 build_state_context(
                     state,
                     show_system=True,
+                    include_sources=False,
                     dialogue_at=(
                         None if state.mood == "horny" else state.emotions_updated_at
                     ),
@@ -687,6 +689,7 @@ class ProactiveMessenger:
                     not text
                     or SILENCE in text
                     or rejected_game
+                    or (plan is not None and unsuitable_initiative(text, plan))
                     or repeats_initiative(text, snapshot.history)
                 ):
                     await self._initiative.defer(
