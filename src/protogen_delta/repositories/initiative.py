@@ -37,6 +37,31 @@ class InitiativeRepository:
                 "deferred_until REAL NOT NULL DEFAULT 0)"
             )
 
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS discovery_attempts ("
+                "user_id INTEGER PRIMARY KEY REFERENCES engagement(user_id) ON DELETE CASCADE,"
+                "attempted REAL NOT NULL)"
+            )
+
+    async def reserve_discovery(self, user_id: int, at: float, version: int) -> bool:
+        """Не чаще одного поиска за сутки даже после перезапуска или ошибки."""
+
+        def reserve() -> bool:
+            with closing(self._connect()) as db, db:
+                return (
+                    db.execute(
+                        "INSERT INTO discovery_attempts(user_id,attempted) "
+                        "SELECT user_id,? FROM engagement WHERE user_id=? AND activity_version=? "
+                        "AND proactive_enabled=1 AND unanswered_count=0 "
+                        "ON CONFLICT(user_id) DO UPDATE SET attempted=excluded.attempted "
+                        "WHERE attempted<=?",
+                        (at, user_id, version, at - 86400),
+                    ).rowcount
+                    == 1
+                )
+
+        return await asyncio.to_thread(reserve)
+
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)
         db.execute("PRAGMA foreign_keys=ON")

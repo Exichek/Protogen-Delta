@@ -774,6 +774,7 @@ async def main() -> None:
             repository=memories_repository,
             user_states=user_states,
             creator_ids=settings.recognized_creator_ids,
+            discovery_web=web_search_service,
             system_prompt=core_prompt,
             stickers=sticker_service,
             release_journal=release_journal,

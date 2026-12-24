@@ -19,7 +19,7 @@ from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HO
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import has_roleplay_action, has_roleplay_intent
-from protogen_delta.core.shared_memories import interest_for_initiative
+from protogen_delta.core.shared_memories import select_interest
 from protogen_delta.core.user_state import (
     ConversationTurn,
     UserState,
@@ -39,6 +39,7 @@ from protogen_delta.services.appearance_profile_context import (
 from protogen_delta.services.conversation_grounding import current_time_context
 from protogen_delta.services.deepseek import DeepSeekError, DeepSeekService
 from protogen_delta.services.dialogue_quality import review_initiative
+from protogen_delta.services.discovery import Discovery, discover
 from protogen_delta.services.initiative_context import initiative_mood_context
 from protogen_delta.services.initiative_planner import (
     CONVERSATIONAL_KINDS,
@@ -58,6 +59,7 @@ from protogen_delta.services.rp_speech_style import roleplay_speech_style
 from protogen_delta.services.state_context import build_state_context
 from protogen_delta.services.stickers import ContextualStickerService
 from protogen_delta.services.turn_contract import turn_contract_context
+from protogen_delta.services.web_search import WebSearchService
 
 logger = logging.getLogger(__name__)
 
@@ -176,9 +178,19 @@ class _ConversationSnapshot:
     playfulness: float = field(default=0.0, compare=False)
     warmth: float = field(default=0.0, compare=False)
     interest: str = field(default="", compare=False)
+    topic: str = ""
 
     @classmethod
     def from_state(cls, state: UserState) -> "_ConversationSnapshot":
+        topic, interest = (
+            ("", "")
+            if (
+                state.roleplay_active
+                or state.mood == "horny"
+                or appearance_profile_context(state, conversation=True)
+            )
+            else select_interest(tuple(state.history))
+        )
         return cls(
             state.roleplay_active,
             tuple(state.history),
@@ -214,13 +226,8 @@ class _ConversationSnapshot:
             state.emotions.memory.curiosity,
             state.emotions.playfulness,
             state.emotions.warmth,
-            (
-                ""
-                if state.roleplay_active
-                or state.mood == "horny"
-                or appearance_profile_context(state, conversation=True)
-                else interest_for_initiative(tuple(state.history))
-            ),
+            interest,
+            "" if state.age_restricted else topic,
         )
 
     def user_continued_scene(self) -> bool:
@@ -284,6 +291,7 @@ class ProactiveMessenger:
         release_journal: ReleaseJournal | None = None,
         initiative: InitiativeRepository | None = None,
         followups: InitiativeFollowupsRepository | None = None,
+        discovery_web: WebSearchService | None = None,
     ) -> None:
         self._bot = bot
         self._deepseek = deepseek
@@ -301,6 +309,7 @@ class ProactiveMessenger:
         self._release_journal = release_journal
         self._initiative = initiative
         self._followups = followups
+        self._discovery_web = discovery_web
 
     def _sticker_delay(self) -> tuple[float, float] | None:
         if (
@@ -633,6 +642,40 @@ class ProactiveMessenger:
                         f"\nЕсли сейчас неуместно писать, верни только {SILENCE}."
                     )
             try:
+                finding: Discovery | None = None
+                if (
+                    self._discovery_web is not None
+                    and self._config.review_enabled
+                    and candidate.user_id in self._creator_ids
+                    and self._initiative is not None
+                    and plan is not None
+                    and plan.kind == "thought"
+                    and snapshot.topic
+                    and not candidate.unanswered_count
+                    and self._discovery_web.enabled
+                    and self._random_value() < min(0.65, 0.12 + snapshot.curiosity)
+                    and await self._initiative.reserve_discovery(
+                        candidate.user_id, now, candidate.activity_version
+                    )
+                ):
+                    seen = " ".join(
+                        t.assistant_message for t in snapshot.history if t.proactive
+                    )
+                    finding = await discover(self._discovery_web, snapshot.topic, seen)
+                    if finding is None:
+                        await self._initiative.defer(
+                            candidate.user_id,
+                            self._clock() + 3600,
+                            candidate.activity_version,
+                        )
+                        continue
+                    plan = InitiativePlan(
+                        "discovery",
+                        "Поделиться прочитанной статьёй",
+                        "",
+                        finding.excerpt,
+                    )
+                    request = finding.request()
                 if candidate.unanswered_count:
                     previous = next(
                         (
@@ -705,6 +748,7 @@ class ProactiveMessenger:
                     not text
                     or SILENCE in text
                     or rejected_game
+                    or (finding is not None and not finding.accepts(text))
                     or (plan is not None and unsuitable_initiative(text, plan))
                     or repeats_initiative(text, snapshot.history)
                 ):
@@ -766,6 +810,8 @@ class ProactiveMessenger:
                         )
                         logger.info("Proactive generation outcome=review_skipped")
                         continue
+                if finding is not None:
+                    text += "\n" + finding.url
                 async with self._conversation(candidate.user_id) as current:
                     still_due = await self._repository.is_due(
                         candidate.user_id,
