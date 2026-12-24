@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from importlib.resources import files
+from pathlib import Path
 
 from aiohttp import web
 
@@ -109,6 +110,7 @@ class MiniAppServer:
         application.add_routes(
             [
                 web.get("/", self._index),
+                web.get("/static/delta-hello.mp3", self._voice_greeting),
                 web.get("/static/app.js", self._javascript),
                 web.get("/static/markets.js", self._market_javascript),
                 web.get("/api/usage", self._get_usage),
@@ -202,6 +204,10 @@ class MiniAppServer:
                 ),
             },
         )
+
+    async def _voice_greeting(self, request: web.Request) -> web.StreamResponse:
+        clip = files("protogen_delta.miniapp.static").joinpath("delta-hello.mp3")
+        return web.FileResponse(Path(str(clip)), headers={"Content-Type": "audio/mpeg"})
 
     async def _javascript(self, request: web.Request) -> web.Response:
         del request

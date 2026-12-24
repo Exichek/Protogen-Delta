@@ -225,6 +225,7 @@
     #weather-status { min-height:22px; margin:10px 2px; }
     .weather-empty { padding:36px 20px; text-align:center; }
     @media(max-width:640px) { #weather-search { grid-template-columns:minmax(0,1fr) 100px; } #weather-search button { grid-column:1/-1; } .weather-current { grid-template-columns:1fr; gap:14px; } .weather-details { gap:6px; } .weather-details div { padding:10px 8px; font-size:13px; } }
+    #delta-voice {width:min(100%,24rem)}
     .delta-face { width:92px;height:53px;border-radius:22px 26px 30px 19px;background:linear-gradient(145deg,#172e44,#08101c);border:2px solid #36768a;display:flex;align-items:center;justify-content:center;gap:14px;box-shadow:inset 0 -4px 10px #143744 }
     .delta-face i { width:15px;height:9px;border-radius:50%;background:#79edfc;box-shadow:0 0 8px #2aacbf;animation:delta-blink 6s infinite }
     .delta-face[data-look="quiet"] i {height:4px;transform:rotate(8deg)}
@@ -252,6 +253,9 @@
   <div id="memory-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
     <h2>Память и настроение</h2>
     <section class="card"><div class="delta-face" aria-hidden="true"><i></i><i></i></div>
+      <h3>Голос Дельты</h3>
+      <audio id="delta-voice" aria-label="Приветствие Дельты" controls preload="none" src="/static/delta-hello.mp3"></audio>
+      <details><summary>Текст приветствия</summary><p>Привет, это Дельта. Помнишь, мы хотели кое-что сохранить? Вот здесь и живут наши воспоминания.</p></details>
       <h3 id="delta-feeling">Настроение</h3><div id="delta-levels"></div>
       <h3>Последние события</h3><ul id="delta-events"></ul>
     </section>

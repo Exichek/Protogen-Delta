@@ -444,6 +444,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
   const panels=["rp","tools","translate","markets","weather","memory"];
   for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
     if(name==="memory")loadMemory();
+    else document.querySelector("#delta-voice").pause();
     for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }
     document.body.classList.toggle("translation-view", name === "translate");
     document.body.classList.toggle("markets-view", name === "markets");
