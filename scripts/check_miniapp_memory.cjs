@@ -19,6 +19,9 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     await page.locator("#tab-memory").click();
     await page.getByText("Общий момент — Маяк").waitFor();
     assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
+    const player=page.locator("#delta-voice");
+    assert.equal(await player.getAttribute("preload"),"none");
+    assert.equal(await player.evaluate(el=>el.paused && el.controls && !el.autoplay),true);
     await page.locator("#delta-articles").uncheck();
     await page.getByText("Сохранено.",{exact:true}).waitFor();
   }finally{await browser.close();}
