@@ -81,6 +81,7 @@ class Settings:
     user_state_retention_seconds: float = 86400.0
     proactive_check_seconds: float = 30.0
     proactive_lively_enabled: bool = True
+    proactive_news_enabled: bool = True
     proactive_idle_seconds: float = 5400.0
     proactive_idle_max_seconds: float = 10800.0
     proactive_cooldown_seconds: float = 72000.0
@@ -600,6 +601,9 @@ def load_settings() -> Settings:
         proactive_check_seconds=proactive_check_seconds,
         proactive_lively_enabled=_parse_bool(
             os.getenv("PROACTIVE_LIVELY_ENABLED", "true"), "PROACTIVE_LIVELY_ENABLED"
+        ),
+        proactive_news_enabled=_parse_bool(
+            os.getenv("PROACTIVE_NEWS_ENABLED", "true"), "PROACTIVE_NEWS_ENABLED"
         ),
         proactive_idle_seconds=proactive_idle_seconds,
         proactive_idle_max_seconds=proactive_idle_max_seconds,

@@ -151,6 +151,7 @@ CI проверяет формат номера и требует его уве�
 [miniapp](src/protogen_delta/miniapp), работа с данными в
 [repositories](src/protogen_delta/repositories).
 
+- [Темы для обсуждения и проверенные новости](docs/initiative-news.md)
 - [Сборка промптов](docs/prompt-modules.md) и [проверка поведения](docs/behavior-evaluation.md)
 - [Поиск в памяти](docs/memory-search.md) и [восстановление диалога](docs/dialogue-recovery.md)
 - [Публичные репозитории GitHub](docs/public-github.md) и [чтение ZIP](docs/zip-archives.md)
