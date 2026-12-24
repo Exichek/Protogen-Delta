@@ -1159,6 +1159,16 @@ class DeepSeekService:
         return _final_chat_reply(result)
 
     async def classify_interaction(self, system_prompt: str, user_message: str) -> str:
+        return await self._classify_json(system_prompt, user_message, "interaction")
+
+    async def classify_initiative(self, system_prompt: str, user_message: str) -> str:
+        return await self._classify_json(
+            system_prompt, user_message, "initiative_review"
+        )
+
+    async def _classify_json(
+        self, system_prompt: str, user_message: str, metric: str
+    ) -> str:
         """Короткий JSON без истории, медиа, инструментов и повторных попыток."""
         client = self._client.with_options(timeout=_CLASSIFY_TIMEOUT, max_retries=0)
         started_at = perf_counter()
@@ -1178,7 +1188,7 @@ class DeepSeekService:
         except OpenAIError as error:
             raise _translate_openai_error(error) from error
         _log_request_metrics(
-            request_type="interaction",
+            request_type=metric,
             started_at=started_at,
             response=response,
             system_prompt=system_prompt,

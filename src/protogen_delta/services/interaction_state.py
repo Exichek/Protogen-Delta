@@ -3,6 +3,7 @@
 import re
 
 from protogen_delta.core.user_state import UserState
+from protogen_delta.services.dialogue_quality import possible_irony
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
 
@@ -48,6 +49,10 @@ def apply_interaction_effects(
 
     personal = insult_type in {"direct", "question"}
     dialogue = not (is_rp or user_state.roleplay_active or mood == "horny")
+    ironic = dialogue and possible_irony(text)
+    if ironic:
+        mood = "neutral"
+        user_state.mood = "neutral"
     frustrated = dialogue and mood == "angry" and not personal
 
     if mood == "sweet" and not (dialogue and personal):
@@ -114,7 +119,7 @@ def apply_interaction_effects(
             kinds.append("conflict")
         elif frustrated:
             kinds.append("frustration")
-        else:
+        elif not ironic:
             if dialogue and re.search(
                 r"(?:^|[.!]\s*)(?:дельта,\s*)?(?:извини|прости|извиняюсь|я погорячил(?:ся|ась))"
                 r"(?: меня)?(?: за (?:грубость|резкость))?[.!…]*\s*$",

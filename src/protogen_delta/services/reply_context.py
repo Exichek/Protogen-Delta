@@ -19,6 +19,7 @@ from protogen_delta.services.conversation_grounding import (
     self_status_context,
 )
 from protogen_delta.services.delivery_ledger import recovery_context
+from protogen_delta.services.dialogue_quality import dialogue_cues, promise_evidence
 from protogen_delta.services.fetishes import (
     FetishRole,
     FetishRoleClassifier,
@@ -101,8 +102,27 @@ class ReplyContextBuilder(ReplyPrompts):
             ),
         )
         if not is_rp and mood != "horny" and not user_state.roleplay_active:
-            if opinion := opinion_context(user_message):
+            own_message = "\n".join(request.controls)
+            if opinion := opinion_context(own_message):
                 state_context.append(opinion)
+            if (
+                own_message
+                and not capability_overview
+                and not request.images
+                and attachment_text is None
+            ):
+                cues = dialogue_cues(
+                    own_message,
+                    (
+                        tuple(user_state.history)
+                        if remember_history
+                        and use_personal_facts
+                        and not analysis.fact_update.forgotten
+                        else ()
+                    ),
+                    user_id,
+                )
+                state_context[:0] = cues
         sender = current_sender.get()
         state_context.insert(
             0,
@@ -192,6 +212,25 @@ class ReplyContextBuilder(ReplyPrompts):
                         user_id, user_message
                     )
                     memory_context = archived_context + memory_context
+                    if (
+                        archive_enabled
+                        and remember_history
+                        and not is_rp
+                        and not user_state.roleplay_active
+                        and mood != "horny"
+                        and not fact_update.forgotten
+                        and not fact_update.removed_sources
+                        and not request.images
+                        and attachment_text is None
+                        and not any(turn.context_closed for turn in user_state.history)
+                    ):
+                        evidence = await promise_evidence(
+                            self._memory.dialogue_archive.repository,
+                            user_id,
+                            "\n".join(request.controls),
+                        )
+                        if evidence:
+                            memory_context.insert(0, evidence)
                     ledger = getattr(self._memory, "delivery_ledger", None)
                     if ledger is not None:
                         memory_context = (
