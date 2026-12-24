@@ -50,7 +50,13 @@ def _profile(
     state: UserState, user: MiniAppUser, *, appearance_upload_enabled: bool = False
 ) -> dict[str, Any]:
     """Собрать публичное представление собственного профиля пользователя."""
+    levels = {
+        label: round(100 * getattr(state.emotions.memory, key))
+        for key, label in EMOTION_LABELS.items()
+    }
+    dominant = max(levels, key=lambda label: levels[label])
     return {
+        "dominant_emotion": dominant if levels[dominant] else "спокойствие",
         "user": {
             "id": user.id,
             "first_name": user.first_name,
