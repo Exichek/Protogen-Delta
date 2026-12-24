@@ -785,6 +785,7 @@ async def main() -> None:
             followups=initiative_followups,
             config=ProactiveConfig(
                 check_interval_seconds=settings.proactive_check_seconds,
+                review_enabled=settings.proactive_lively_enabled,
                 idle_seconds=settings.proactive_idle_seconds,
                 idle_max_seconds=settings.proactive_idle_max_seconds,
                 cooldown_seconds=settings.proactive_cooldown_seconds,

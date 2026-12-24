@@ -34,6 +34,7 @@ from protogen_delta.repositories.initiative_followups import (
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.services.conversation_grounding import current_time_context
 from protogen_delta.services.deepseek import DeepSeekError, DeepSeekService
+from protogen_delta.services.dialogue_quality import review_initiative
 from protogen_delta.services.initiative_context import initiative_mood_context
 from protogen_delta.services.initiative_planner import (
     CONVERSATIONAL_KINDS,
@@ -153,6 +154,7 @@ class ProactiveConfig:
     batch_size: int = 10
     sticker_idle_seconds: float | None = None
     sticker_idle_max_seconds: float = 7200.0
+    review_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -721,6 +723,35 @@ class ProactiveMessenger:
                 text = " ".join(text.split())
                 if len(text) > 240:
                     text = text[:239].rsplit(" ", 1)[0] + "…"
+                if (
+                    self._config.review_enabled
+                    and self._initiative is not None
+                    and plan is not None
+                    and not snapshot.roleplay_active
+                ):
+                    previous_text = next(
+                        (
+                            t.assistant_message
+                            for t in reversed(snapshot.history)
+                            if t.proactive
+                            and not t.context_closed
+                            and not t.outgoing_id
+                            and not _PERSONAL_TOPIC_PATTERN.search(t.assistant_message)
+                        ),
+                        "",
+                    )
+                    with llm_user(candidate.user_id):
+                        approved = await review_initiative(
+                            self._deepseek, plan, text, previous_text
+                        )
+                    if not approved:
+                        await self._initiative.defer(
+                            candidate.user_id,
+                            self._clock() + 3600,
+                            candidate.activity_version,
+                        )
+                        logger.info("Proactive generation outcome=review_skipped")
+                        continue
                 async with self._conversation(candidate.user_id) as current:
                     still_due = await self._repository.is_due(
                         candidate.user_id,
