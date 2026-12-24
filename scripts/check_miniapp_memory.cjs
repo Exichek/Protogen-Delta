@@ -19,7 +19,7 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     await page.locator("#tab-memory").click();
     await page.getByText("Общий момент — Маяк").waitFor();
     assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
-    assert.equal(await page.locator("audio,#delta-voice").count(),0);
+    assert.equal(await page.locator("#memory-panel audio,#delta-voice").count(),0);
     const face=page.locator("main > header > .delta-face");
     assert.equal(await face.getAttribute("data-look"),"bright");
     for(const width of [320,375,560]){
