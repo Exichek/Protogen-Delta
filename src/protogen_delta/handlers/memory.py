@@ -5,7 +5,7 @@ from aiogram.filters import Command
 from aiogram.types import Message
 
 from protogen_delta.core.message_utils import split_message
-from protogen_delta.core.shared_memories import LABELS
+from protogen_delta.core.shared_memories import memory_label
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.user_facts import FACT_LABELS
 from protogen_delta.services.memory import MemoryService
@@ -62,9 +62,9 @@ def create_memory_router(memory: MemoryService, states: UserStateStore) -> Route
             if decisions:
                 lines.append("Наши договорённости и стиль общения")
                 lines.extend(
-                    f"• {LABELS[key]} — {value}"
+                    f"• {memory_label(key)} — {value}"
                     for key, value in decisions.items()
-                    if key in LABELS
+                    if memory_label(key)
                 )
                 lines.append("Удалить договорённости и стиль — /memory forget shared")
             if not facts and not decisions:

@@ -28,6 +28,7 @@ from protogen_delta.services.blocking_work import WorkRunner
 from protogen_delta.services.fetishes import FetishTriggers
 from protogen_delta.services.market_advisor import MarketAdvisor
 from protogen_delta.services.media_conversion import MediaConversionService
+from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.native_work import NativeWorkPool
 from protogen_delta.services.response_engine import ResponseEngine
 
@@ -43,6 +44,7 @@ class MiniAppServer:
         host: str = "127.0.0.1",
         port: int = 8080,
         auth_max_age_seconds: int = 3600,
+        memory: MemoryService | None = None,
         response_engine: ResponseEngine | None = None,
         input_operations: InputOperations | None = None,
         on_mode_change: ModeChange | None = None,
@@ -81,6 +83,7 @@ class MiniAppServer:
             self._authenticate,
             user_states,
             worker,
+            memory=memory,
             response_engine=response_engine,
             input_operations=input_operations,
             on_mode_change=on_mode_change,

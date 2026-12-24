@@ -1,0 +1,25 @@
+const assert=require("node:assert/strict");
+const {chromium}=require("playwright");
+const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
+(async()=>{
+  const browser=await chromium.launch({channel:process.env.MINIAPP_BROWSER_CHANNEL||undefined});
+  try {
+    const page=await browser.newPage({viewport:{width:375,height:700}});
+    await page.route("https://delta.test/**",async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==="/")return route.fulfill({contentType:"text/html",body:readMiniAppHtml()});
+      if(path==="/api/memory")return route.fulfill({json:{entries:[{label:"Общий момент",value:"Маяк"}],levels:{"интерес":45},events:[],articles:true}});
+      if(path==="/api/memory/articles"){
+        assert.deepEqual(route.request().postDataJSON(),{enabled:false});
+        return route.fulfill({json:{enabled:false}});
+      }
+      return route.fulfill({status:404,body:""});
+    });
+    await page.goto("https://delta.test/");
+    await page.locator("#tab-memory").click();
+    await page.getByText("Общий момент — Маяк").waitFor();
+    assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
+    await page.locator("#delta-articles").uncheck();
+    await page.getByText("Сохранено.",{exact:true}).waitFor();
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -742,6 +742,7 @@ async def main() -> None:
             mini_app_server = MiniAppServer(
                 settings.telegram_token,
                 user_states,
+                memory=memory,
                 host=settings.mini_app_host,
                 port=settings.mini_app_port,
                 auth_max_age_seconds=settings.mini_app_auth_max_age_seconds,

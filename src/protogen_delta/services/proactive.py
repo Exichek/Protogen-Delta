@@ -14,12 +14,13 @@ from time import time
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
+from protogen_delta.core.appearance_profile import active_appearance_profile
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HOUR
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import has_roleplay_action, has_roleplay_intent
-from protogen_delta.core.shared_memories import select_interest
+from protogen_delta.core.shared_memories import profile_topic, select_interest
 from protogen_delta.core.user_state import (
     ConversationTurn,
     UserState,
@@ -191,6 +192,14 @@ class _ConversationSnapshot:
             )
             else select_interest(tuple(state.history))
         )
+        profile = active_appearance_profile(state)
+        if (
+            profile
+            and not state.roleplay_active
+            and state.mood != "horny"
+            and not profile.boundaries
+        ):
+            topic = profile_topic(profile.preferences) or topic
         return cls(
             state.roleplay_active,
             tuple(state.history),
@@ -654,6 +663,10 @@ class ProactiveMessenger:
                     and not candidate.unanswered_count
                     and self._discovery_web.enabled
                     and self._random_value() < min(0.65, 0.12 + snapshot.curiosity)
+                    and (await self._repository.shared_values(candidate.user_id)).get(
+                        "news"
+                    )
+                    != "Отключены"
                     and await self._initiative.reserve_discovery(
                         candidate.user_id, now, candidate.activity_version
                     )
@@ -826,6 +839,13 @@ class ProactiveMessenger:
                     if (
                         self._stop.is_set()
                         or not still_due
+                        or (
+                            finding is not None
+                            and (
+                                await self._repository.shared_values(candidate.user_id)
+                            ).get("news")
+                            == "Отключены"
+                        )
                         or current != snapshot
                         or self._is_quiet_hour(self._local_datetime().hour)
                     ):

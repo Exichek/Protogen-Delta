@@ -72,6 +72,22 @@ async def review_initiative(
         return False
 
 
+def clean_repeated_paragraphs(reply: str) -> str:
+    """Убрать подряд продублированный абзац в обычной прозе."""
+    if any(mark in reply for mark in ("`", "~~~", "|", "\n>", "\n-", "\n    ")):
+        return reply
+    result: list[str] = []
+    for paragraph in reply.split("\n\n"):
+        if (
+            result
+            and len(paragraph.strip()) >= 50
+            and result[-1].strip() == paragraph.strip()
+        ):
+            continue
+        result.append(paragraph)
+    return "\n\n".join(result)
+
+
 _IRONY = re.compile(
     r"\b(?:ну да,? конечно|это (?:был[ао]? )?(?:сарказм|ирония)|"
     r"(?:ну |ага,? )?(?:спасибо|класс|супер|отлично|гениально|молодец|шикарно)"
