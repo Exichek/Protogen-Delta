@@ -47,7 +47,7 @@
     #appearance-file-name, #character-file-name { overflow-wrap:anywhere; font-size:13px; }
     button.small-action { width:auto; padding:8px 12px; font-size:13px; margin-top:8px; }
     .app-navigation { position:sticky; top:0; z-index:10; padding-top:var(--miniapp-safe-top); background:var(--tg-theme-bg-color,#0c1420); box-shadow:0 1px 0 #ffffff12; }
-    .tabs { display:grid; grid-template-columns:repeat(5,minmax(78px,1fr)); overflow-x:auto; gap:6px; width:min(100%,720px); margin:0 auto; padding:12px max(16px,env(safe-area-inset-right),calc(var(--tg-safe-area-inset-right,0px) + var(--tg-content-safe-area-inset-right,0px))) 12px max(16px,env(safe-area-inset-left),calc(var(--tg-safe-area-inset-left,0px) + var(--tg-content-safe-area-inset-left,0px))); }
+    .tabs { display:grid; grid-template-columns:repeat(6,minmax(78px,1fr)); overflow-x:auto; gap:6px; width:min(100%,720px); margin:0 auto; padding:12px max(16px,env(safe-area-inset-right),calc(var(--tg-safe-area-inset-right,0px) + var(--tg-content-safe-area-inset-right,0px))) 12px max(16px,env(safe-area-inset-left),calc(var(--tg-safe-area-inset-left,0px) + var(--tg-content-safe-area-inset-left,0px))); }
     body.translation-view .tabs { width:min(100%,1160px); }
     body.markets-view .tabs { width:100%; }
     .tabs button { padding:11px 4px; font-size:13px; }
@@ -225,6 +225,14 @@
     #weather-status { min-height:22px; margin:10px 2px; }
     .weather-empty { padding:36px 20px; text-align:center; }
     @media(max-width:640px) { #weather-search { grid-template-columns:minmax(0,1fr) 100px; } #weather-search button { grid-column:1/-1; } .weather-current { grid-template-columns:1fr; gap:14px; } .weather-details { gap:6px; } .weather-details div { padding:10px 8px; font-size:13px; } }
+    .delta-face { width:92px;height:53px;border-radius:22px 26px 30px 19px;background:linear-gradient(145deg,#172e44,#08101c);border:2px solid #36768a;display:flex;align-items:center;justify-content:center;gap:14px;box-shadow:inset 0 -4px 10px #143744 }
+    .delta-face i { width:15px;height:9px;border-radius:50%;background:#79edfc;box-shadow:0 0 8px #2aacbf;animation:delta-blink 6s infinite }
+    .delta-face[data-look="quiet"] i {height:4px;transform:rotate(8deg)}
+    .delta-face[data-look="bright"] i {height:13px;border-radius:70% 70% 30% 30%}
+    @keyframes delta-blink {0%,93%,97%,100% {scale:1 1} 95% {scale:1 .15}}
+    @media(prefers-reduced-motion:reduce){.delta-face i{animation:none}}
+    #delta-levels label {display:grid;grid-template-columns:6em 1fr;align-items:center;gap:.6em}
+    #delta-levels meter {width:100%} #memory-panel li {margin:.45em 0;overflow-wrap:anywhere}
   </style>
 </head>
 <body>
@@ -235,11 +243,24 @@
     <button id="tab-translate" role="tab" aria-controls="translate-panel" aria-selected="false">Перевод</button>
     <button id="tab-markets" role="tab" aria-controls="markets-panel" aria-selected="false">Рынки</button>
     <button id="tab-weather" role="tab" aria-controls="weather-panel" aria-selected="false">Погода</button>
+    <button id="tab-memory" role="tab" aria-controls="memory-panel" aria-selected="false">Память</button>
   </nav>
 </div>
 <main>
   <header><div class="visor">Δ</div><div><h1>Протоген Дельта</h1><p class="muted">ИИ-ассистент</p><p class="muted" id="hello">Профиль и настройки</p></div></header>
 
+  <div id="memory-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
+    <h2>Память и настроение</h2>
+    <section class="card"><div class="delta-face" aria-hidden="true"><i></i><i></i></div>
+      <h3 id="delta-feeling">Настроение</h3><div id="delta-levels"></div>
+      <h3>Последние события</h3><ul id="delta-events"></ul>
+    </section>
+    <section class="card"><h3>Наши воспоминания</h3><ul id="delta-entries"></ul>
+      <p class="muted">Чтобы сохранить эпизод, напиши в личном чате <code>Запомни наш момент: «Мы придумали имя для робота»</code>. Список можно открыть фразой «Покажи наши общие моменты».</p>
+      <label><input id="delta-articles" type="checkbox" disabled> Разрешить статьи, когда Дельта пишет сам</label>
+      <button id="delta-refresh" type="button">Обновить</button><p id="delta-memory-status" role="status"></p>
+    </section>
+  </div>
   <div id="rp-panel" role="tabpanel" aria-labelledby="tab-rp">
   <section class="card">
     <p class="muted">RP и облик для личного чата. В группах сцены и персонажи отдельные. Возрастной режим общий.</p>

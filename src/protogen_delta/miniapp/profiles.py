@@ -18,8 +18,10 @@ from protogen_delta.core.conversation_safety import (
     reference_is_child,
     validate_stopword,
 )
+from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.rate_limiter import UserRateLimiter
+from protogen_delta.core.shared_memories import memory_label
 from protogen_delta.core.telegram_commands import ModeChange
 from protogen_delta.core.user_state import ContentMode, UserState, UserStateStore
 from protogen_delta.miniapp.auth import MiniAppUser
@@ -34,6 +36,7 @@ from protogen_delta.services.appearance_image import (
 )
 from protogen_delta.services.blocking_work import WorkRunner
 from protogen_delta.services.fetishes import FetishTriggers, detect_fetishes
+from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.response_engine import (
     AppearanceAnalysisError,
     ResponseBusyError,
@@ -91,12 +94,14 @@ class ProfileRoutes:
         user_states: UserStateStore,
         native_work: WorkRunner,
         *,
+        memory: MemoryService | None = None,
         response_engine: ResponseEngine | None,
         input_operations: InputOperations | None,
         on_mode_change: ModeChange | None,
         fetish_triggers: FetishTriggers | None,
         fetish_names: dict[str, str] | None,
     ) -> None:
+        self._memory = memory
         self._authenticate = authenticate
         self._user_states = user_states
         self._response_engine = response_engine
@@ -111,6 +116,8 @@ class ProfileRoutes:
 
     def routes(self) -> list[web.RouteDef]:
         return [
+            web.get("/api/memory", self._memory_view),
+            web.put("/api/memory/articles", self._articles),
             web.get("/api/profile", self._get_profile),
             web.patch("/api/profile", self._update_profile),
             web.delete("/api/profile/roleplay", self._delete_roleplay_profile),
@@ -125,6 +132,58 @@ class ProfileRoutes:
                 self._upload_character_appearance,
             ),
         ]
+
+    async def _articles(self, request: web.Request) -> web.Response:
+        user = self._authenticate(request)
+        if self._memory is None:
+            raise web.HTTPServiceUnavailable(text="Память временно недоступна")
+        try:
+            body = await request.json()
+        except ValueError as error:
+            raise web.HTTPBadRequest(text="Нужен JSON") from error
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"enabled"}
+            or type(body["enabled"]) is not bool
+        ):
+            raise web.HTTPBadRequest(text="Укажи настройку статей")
+        async with self._user_states.use_conversation(user.id):
+            await self._memory.decisions(
+                user.id, ("news", "Разрешены" if body["enabled"] else "Отключены")
+            )
+        return web.json_response(
+            {"enabled": body["enabled"]}, headers={"Cache-Control": "no-store"}
+        )
+
+    async def _memory_view(self, request: web.Request) -> web.Response:
+        user = self._authenticate(request)
+        if self._memory is None:
+            raise web.HTTPServiceUnavailable(text="Память временно недоступна")
+        async with self._user_states.use(user.id) as state:
+            emotions = state.emotions.memory
+            levels = {
+                label: round(100 * getattr(emotions, key))
+                for key, label in EMOTION_LABELS.items()
+            }
+            events = [
+                {"label": EVENT_LABELS[e.kind], "at": e.at}
+                for e in reversed(emotions.events[-6:])
+                if e.kind in EVENT_LABELS
+            ]
+        decisions = await self._memory.decisions(user.id)
+        return web.json_response(
+            {
+                "levels": levels,
+                "events": events,
+                "entries": [
+                    {"label": memory_label(k), "value": v}
+                    for k, v in decisions.items()
+                    if memory_label(k) and k != "news"
+                ],
+                "articles": decisions.get("news") != "Отключены",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def _get_profile(self, request: web.Request) -> web.Response:
         user = self._authenticate(request)

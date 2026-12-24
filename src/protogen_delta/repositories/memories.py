@@ -88,9 +88,15 @@ class MemoriesRepository:
                     "ON CONFLICT(user_id,field) DO UPDATE SET value=excluded.value",
                     (user_id, key, value),
                 )
+                if key.startswith("moment:"):
+                    db.execute(
+                        "DELETE FROM shared_decisions WHERE rowid IN (SELECT rowid FROM shared_decisions "
+                        "WHERE user_id=? AND field LIKE 'moment:%' ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
+                        (user_id,),
+                    )
             return dict(
                 db.execute(
-                    "SELECT field,value FROM shared_decisions WHERE user_id=? ORDER BY field",
+                    "SELECT field,value FROM shared_decisions WHERE user_id=? ORDER BY rowid",
                     (user_id,),
                 )
             )

@@ -70,6 +70,7 @@ from protogen_delta.services.deepseek import (
 )
 from protogen_delta.services.delivery_ledger import current_delivery
 from protogen_delta.services.dialogue_archive import dialogue_owner
+from protogen_delta.services.dialogue_quality import clean_repeated_paragraphs
 from protogen_delta.services.fetishes import FetishRoleClassifier
 from protogen_delta.services.insults import InsultClassifier, InsultType
 from protogen_delta.services.interaction_classification import InteractionClassifier
@@ -798,6 +799,38 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 )
             except Exception:
                 logger.warning("Не удалось обновить поводы инициативы")
+        if (
+            self._memory is not None
+            and request.remember_history
+            and request.use_personal_facts
+            and not gates.is_rp
+            and not request.user_state.roleplay_active
+            and not request.pending_review
+            and not request.user_state.age_restricted
+            and not request.outgoing
+            and not request.images
+            and request.attachment_text is None
+            and request.model_message_override is None
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+            and request.sources[0].allow_facts
+            and not request.sources[0].reply_target_present
+            and request.sources[0].text.strip().casefold().rstrip("?!.")
+            == "покажи наши общие моменты"
+        ):
+            try:
+                values = await self._memory.decisions(request.user_id)
+            except Exception:
+                logger.warning("Не удалось прочитать совместные воспоминания")
+                return PreparedReply(
+                    "Сейчас не получается открыть наши записи. Попробуй чуть позже.",
+                    error=True,
+                )
+            moments = [v for k, v in values.items() if k.startswith("moment:")]
+            return PreparedReply(
+                "\n".join("• " + v for v in moments)
+                or "Мы пока не сохранили общих моментов."
+            )
         analysis = await self._classify_and_load_facts(request, gates)
         context = await self._collect_reply_context(request, gates, analysis)
         result = await self._call_reply_model(
@@ -1296,6 +1329,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         use_personal_facts = request.use_personal_facts
         remember_history = request.remember_history
         user_message = gates.user_message
+        if (
+            not gates.is_rp
+            and not request.user_state.roleplay_active
+            and analysis.mood != "horny"
+            and not gates.technical_topic
+        ):
+            reply = clean_repeated_paragraphs(reply)
         insult_type, mood = analysis.insult_type, analysis.mood
         fact_update = analysis.fact_update
         if (

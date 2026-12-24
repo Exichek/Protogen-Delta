@@ -408,8 +408,43 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     } catch(error) { appearanceFail(error); }
     finally { appearanceBusy=false; updateAppearanceButtons(); }
   });
-  for (const name of ["rp", "tools", "translate", "markets", "weather"]) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
-    for (const tab of ["rp", "tools", "translate", "markets", "weather"]) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }
+  const memoryStatus=document.querySelector("#delta-memory-status"), articles=document.querySelector("#delta-articles");
+  let memoryBusy=false;
+  function showList(id,items,empty) {
+    const list=document.querySelector(id);
+    list.replaceChildren(...(items.length?items:[empty]).map(item=>{
+      const li=document.createElement("li");li.textContent=item;return li;
+    }));
+  }
+  async function loadMemory(){
+    if(memoryBusy)return;
+    memoryBusy=true; articles.disabled=true; memoryStatus.textContent="Загружаю…";
+    try{
+      const data=await api("GET",null,"/api/memory");
+      const levels=Object.entries(data.levels).sort((a,b)=>b[1]-a[1]);
+      const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
+      document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
+      document.querySelector(".delta-face").dataset.look=["грусть","усталость","тревога"].includes(dominant)?"quiet":dominant==="спокойствие"?"calm":"bright";
+      document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{
+        const label=document.createElement("label"),meter=document.createElement("meter");
+        meter.max=100;meter.value=value;meter.textContent=value+"%";label.append(name,meter);return label;
+      }));
+      showList("#delta-events",data.events.map(e=>new Date(e.at*1000).toLocaleString("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})+" МСК · "+e.label),"Пока нет событий.");
+      showList("#delta-entries",data.entries.map(e=>e.label+" — "+e.value),"Пока нет записей.");
+      articles.checked=data.articles; articles.disabled=false;memoryStatus.textContent="";
+    }catch(error){memoryStatus.textContent=error.message;}finally{memoryBusy=false;}
+  }
+  document.querySelector("#delta-refresh").addEventListener("click",loadMemory);
+  articles.addEventListener("change",async()=>{
+    memoryBusy=true;articles.disabled=true;
+    try{await api("PUT",{enabled:articles.checked},"/api/memory/articles");memoryStatus.textContent="Сохранено.";}
+    catch(error){articles.checked=!articles.checked;memoryStatus.textContent=error.message;}
+    finally{articles.disabled=false;memoryBusy=false;}
+  });
+  const panels=["rp","tools","translate","markets","weather","memory"];
+  for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
+    if(name==="memory")loadMemory();
+    for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }
     document.body.classList.toggle("translation-view", name === "translate");
     document.body.classList.toggle("markets-view", name === "markets");
     document.body.classList.toggle("weather-view", name === "weather");
