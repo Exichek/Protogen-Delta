@@ -12,7 +12,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     }
     return response.json();
   };
+  const setFace = mood => { document.querySelector(".delta-face").dataset.look=["грусть","усталость","тревога"].includes(mood)?"quiet":mood && mood!=="спокойствие"?"bright":"calm"; };
   const render = p => {
+    setFace(p.dominant_emotion);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
     document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
     document.querySelector('#content-mode option[value="adult"]').disabled = Boolean(p.age_restricted);
@@ -424,7 +426,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const levels=Object.entries(data.levels).sort((a,b)=>b[1]-a[1]);
       const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
-      document.querySelector(".delta-face").dataset.look=["грусть","усталость","тревога"].includes(dominant)?"quiet":dominant==="спокойствие"?"calm":"bright";
+      setFace(dominant);
       document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{
         const label=document.createElement("label"),meter=document.createElement("meter");
         meter.max=100;meter.value=value;meter.textContent=value+"%";label.append(name,meter);return label;
@@ -444,7 +446,6 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
   const panels=["rp","tools","translate","markets","weather","memory"];
   for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
     if(name==="memory")loadMemory();
-    else document.querySelector("#delta-voice").pause();
     for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }
     document.body.classList.toggle("translation-view", name === "translate");
     document.body.classList.toggle("markets-view", name === "markets");

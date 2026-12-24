@@ -19,9 +19,14 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     await page.locator("#tab-memory").click();
     await page.getByText("Общий момент — Маяк").waitFor();
     assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
-    const player=page.locator("#delta-voice");
-    assert.equal(await player.getAttribute("preload"),"none");
-    assert.equal(await player.evaluate(el=>el.paused && el.controls && !el.autoplay),true);
+    assert.equal(await page.locator("#memory-panel audio,#delta-voice").count(),0);
+    const face=page.locator("main > header > .delta-face");
+    assert.equal(await face.getAttribute("data-look"),"bright");
+    for(const width of [320,375,560]){
+      await page.setViewportSize({width,height:700});
+      const box=await face.boundingBox(), title=await page.locator("header h1").boundingBox();
+      assert.ok(box && title && box.x>=title.x+title.width && box.x+box.width<=width);
+    }
     await page.locator("#delta-articles").uncheck();
     await page.getByText("Сохранено.",{exact:true}).waitFor();
   }finally{await browser.close();}
