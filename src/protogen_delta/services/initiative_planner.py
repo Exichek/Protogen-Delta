@@ -265,7 +265,12 @@ def unsuitable_initiative(text: str, plan: InitiativePlan) -> bool:
     """Отсеивать неподтверждённые утверждения до отправки без второго вызова модели."""
     if plan.kind == "roleplay":
         return False
-    if not re.search(r"[а-яёa-z]{2}", text, re.I) or _UNSUPPORTED.search(text):
+    checked = (
+        re.sub(r"\bя (?:только что )?прочитал\b", "читал", text, flags=re.I)
+        if plan.kind == "discovery" and plan.source
+        else text
+    )
+    if not re.search(r"[а-яёa-z]{2}", text, re.I) or _UNSUPPORTED.search(checked):
         return True
     if text.count("?") > 1 or re.search(r"\b(\w+)(?:\s+\1){2,}\b", text, re.I):
         return True

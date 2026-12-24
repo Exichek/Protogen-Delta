@@ -64,6 +64,10 @@ def character_cue(message: str) -> str:
 
 
 def interest_for_initiative(previous: Sequence[ConversationTurn]) -> str:
+    return select_interest(previous)[1]
+
+
+def select_interest(previous: Sequence[ConversationTurn]) -> tuple[str, str]:
     """Выбирать другой ракурс без цитат из личной переписки."""
     last = " ".join(
         t.assistant_message
@@ -97,12 +101,12 @@ def interest_for_initiative(previous: Sequence[ConversationTurn]) -> str:
             continue
         pattern, detail = _INTERESTS[index]
         if not re.search(r"\b(?:" + pattern + r")\b", last, re.I):
-            return (
+            return ("music", "fiction", "tech")[index], (
                 "Если подходит, оттолкнись от своего интереса. "
                 + detail
                 + " Не считай его общим и не устраивай опрос."
             )
-    return ""
+    return "", ""
 
 
 LABELS = {
