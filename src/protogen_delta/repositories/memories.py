@@ -71,6 +71,37 @@ class MemoriesRepository:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
+    async def shared_values(
+        self, user_id: int, update: tuple[str, str] | None = None
+    ) -> dict[str, str]:
+        """Атомарно заменить одно решение и получить текущие значения владельца."""
+        return await asyncio.to_thread(self._shared_values_sync, user_id, update)
+
+    def _shared_values_sync(
+        self, user_id: int, update: tuple[str, str] | None
+    ) -> dict[str, str]:
+        with closing(self._connect()) as db, db:
+            if update is not None:
+                key, value = update
+                db.execute(
+                    "INSERT INTO shared_decisions(user_id,field,value) VALUES(?,?,?) "
+                    "ON CONFLICT(user_id,field) DO UPDATE SET value=excluded.value",
+                    (user_id, key, value),
+                )
+            return dict(
+                db.execute(
+                    "SELECT field,value FROM shared_decisions WHERE user_id=? ORDER BY field",
+                    (user_id,),
+                )
+            )
+
+    async def clear_decisions(self, user_id: int) -> None:
+        def clear() -> None:
+            with closing(self._connect()) as db, db:
+                db.execute("DELETE FROM shared_decisions WHERE user_id=?", (user_id,))
+
+        await asyncio.to_thread(clear)
+
     async def remember(
         self,
         user_id: int,
@@ -312,6 +343,17 @@ class MemoriesRepository:
         with closing(self._connect()) as connection, connection:
             needles = tuple(source.casefold() for source in sources if source)
             term_sets = tuple(set(memory_terms(source)) for source in sources if source)
+            for field, value in connection.execute(
+                "SELECT field,value FROM shared_decisions WHERE user_id=?", (user_id,)
+            ).fetchall():
+                if any(
+                    source in value.casefold() or value.casefold() in source
+                    for source in needles
+                ):
+                    connection.execute(
+                        "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                        (user_id, field),
+                    )
             rows = connection.execute(
                 "SELECT id,text FROM memories WHERE user_id=?", (user_id,)
             ).fetchall()
@@ -654,10 +696,17 @@ class MemoriesRepository:
         with closing(self._connect()) as connection, connection:
             connection.execute("DELETE FROM engagement WHERE user_id = ?", (user_id,))
             connection.execute("DELETE FROM memories WHERE user_id = ?", (user_id,))
+            connection.execute(
+                "DELETE FROM shared_decisions WHERE user_id = ?", (user_id,)
+            )
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS shared_decisions ("
+                "user_id INTEGER NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(user_id,field))"
+            )
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS engagement (
                     user_id INTEGER PRIMARY KEY,

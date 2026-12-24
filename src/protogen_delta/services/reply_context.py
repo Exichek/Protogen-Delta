@@ -6,6 +6,7 @@ import re
 from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
+from protogen_delta.core.shared_memories import character_cue, decision, shared_context
 from protogen_delta.core.user_state import ConversationTurn, UserStateStore
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.services.appearance_profile_context import (
@@ -328,6 +329,53 @@ class ReplyContextBuilder(ReplyPrompts):
             self._config.fetish_triggers,
         )
 
+        if (
+            not is_rp
+            and not user_state.roleplay_active
+            and mood != "horny"
+            and not current_fetishes
+            and not capability_overview
+            and not images
+            and attachment_text is None
+            and not request.model_message_override
+            and not request.pending_review
+            and not fact_update.forgotten
+            and not fact_update.failed
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+        ):
+            own = request.sources[0].text
+            if not appearance_profile_context(user_state, conversation=True):
+                if cue := character_cue(own):
+                    state_context.insert(1, cue)
+            if (
+                self._memory is not None
+                and use_personal_facts
+                and remember_history
+                and request.sources[0].allow_facts
+                and not request.sources[0].reply_target_present
+                and not request.outgoing
+                and not user_state.age_restricted
+            ):
+                previous = user_state.history[-1] if user_state.history else None
+                change = decision(own, previous, user_id)
+                try:
+                    values = await self._memory.decisions(user_id, change)
+                    if isinstance(values, dict):
+                        saved = shared_context(own, values)
+                        if change:
+                            saved = (
+                                "Запись этого решения подтверждена хранилищем. " + saved
+                            )
+                        if saved:
+                            state_context.insert(1, saved)
+                except Exception:
+                    logger.warning("Недоступны договорённости диалога")
+                    if change:
+                        state_context.insert(
+                            1,
+                            "Сохранить договорённость не удалось. Не подтверждай запись.",
+                        )
         if is_rp and adult_allowed and current_fetishes:
             user_state.roleplay_fetishes = tuple(
                 dict.fromkeys((*user_state.roleplay_fetishes, *current_fetishes))

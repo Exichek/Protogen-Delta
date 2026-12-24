@@ -19,6 +19,7 @@ from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HO
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import has_roleplay_action, has_roleplay_intent
+from protogen_delta.core.shared_memories import interest_for_initiative
 from protogen_delta.core.user_state import (
     ConversationTurn,
     UserState,
@@ -32,6 +33,9 @@ from protogen_delta.repositories.initiative_followups import (
     InitiativeFollowupsRepository,
 )
 from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.services.appearance_profile_context import (
+    appearance_profile_context,
+)
 from protogen_delta.services.conversation_grounding import current_time_context
 from protogen_delta.services.deepseek import DeepSeekError, DeepSeekService
 from protogen_delta.services.dialogue_quality import review_initiative
@@ -171,6 +175,7 @@ class _ConversationSnapshot:
     curiosity: float = field(default=0.0, compare=False)
     playfulness: float = field(default=0.0, compare=False)
     warmth: float = field(default=0.0, compare=False)
+    interest: str = field(default="", compare=False)
 
     @classmethod
     def from_state(cls, state: UserState) -> "_ConversationSnapshot":
@@ -209,6 +214,13 @@ class _ConversationSnapshot:
             state.emotions.memory.curiosity,
             state.emotions.playfulness,
             state.emotions.warmth,
+            (
+                ""
+                if state.roleplay_active
+                or state.mood == "horny"
+                or appearance_profile_context(state, conversation=True)
+                else interest_for_initiative(tuple(state.history))
+            ),
         )
 
     def user_continued_scene(self) -> bool:
@@ -585,6 +597,8 @@ class ProactiveMessenger:
             invitation = _NEUTRAL_INVITATION
             if plan is not None:
                 request = plan.request()
+                if plan.kind == "thought" and snapshot.interest:
+                    request += "\n" + snapshot.interest
                 if not snapshot.roleplay_active and plan.kind in CONVERSATIONAL_KINDS:
                     request += _previous_initiatives(snapshot.history)
                 if plan.kind != "play":

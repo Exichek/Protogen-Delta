@@ -13,6 +13,7 @@ from protogen_delta.core.initiative_followup import (
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
+from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
@@ -59,8 +60,16 @@ class MemoryService:
         self.followups = followups
         self.extra_cleanup: Callable[[int], Awaitable[None]] | None = None
 
+    async def decisions(
+        self, user_id: int, update: tuple[str, str] | None = None
+    ) -> dict[str, str]:
+        return await self._repository.shared_values(user_id, update)
+
+    async def clear_decisions(self, user_id: int) -> None:
+        await self._repository.clear_decisions(user_id)
+
     async def observe_facts(self, user_id: int, text: str) -> FactsUpdate:
-        if self.facts is None:
+        if self.facts is None or decision(text, None, user_id):
             return FactsUpdate()
         result = await self.facts.observe(user_id, text)
         if result.removed_sources or result.forgotten:
@@ -115,6 +124,8 @@ class MemoryService:
         self, user_id: int, sources: tuple[str, ...], *, forget_all: bool = False
     ) -> None:
         for owner in self.dialogue_members(user_id):
+            if forget_all:
+                await self.clear_decisions(owner)
             if self.followups is not None and (sources or forget_all):
                 # Пустая выборка одного поля не означает просьбу удалить все планы.
                 await self.followups.forget_sources(
@@ -145,6 +156,9 @@ class MemoryService:
         """Сохранить активность и один наиболее значимый тип эпизода."""
         now = self._clock()
         await self._repository.note_user_activity(user_id, now)
+        # Договорённости имеют своё хранилище, устаревшие варианты не нужны в эпизодах.
+        if decision(text, None, user_id):
+            return
         kind: MemoryKind = "topic"
         if insult_type in {"direct", "question"}:
             kind = "grievance"
