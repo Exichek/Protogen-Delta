@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-ACTIVITY_INTERVAL = 6 * 3600
-ACTIVITY_DAILY_LIMIT = 2
+ACTIVITY_INTERVAL = 24 * 3600
+ACTIVITY_DAILY_LIMIT = 1
 MSK = timezone(timedelta(hours=3))
 
 
@@ -17,6 +17,7 @@ class CompanionActivityRepository:
         data_dir.mkdir(parents=True, exist_ok=True)
         self.path = data_dir / "memories.db"
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS companion_activity_settings "
                 "(user_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, next_at REAL NOT NULL, "
@@ -34,6 +35,27 @@ class CompanionActivityRepository:
                 "(user_id INTEGER PRIMARY KEY, source_index INTEGER NOT NULL, "
                 "position INTEGER NOT NULL, revision TEXT NOT NULL)"
             )
+            columns = {
+                row[1]
+                for row in db.execute("PRAGMA table_info(companion_activity_settings)")
+            }
+            if "last_attempt_at" not in columns:
+                db.execute(
+                    "ALTER TABLE companion_activity_settings "
+                    "ADD COLUMN last_attempt_at REAL NOT NULL DEFAULT 0"
+                )
+                # Прежняя версия назначала next_at через шесть часов после попытки.
+                # Перенос или переключение могли только отдалить это время.
+                db.execute(
+                    "UPDATE companion_activity_settings SET last_attempt_at=MAX(0,next_at-?) "
+                    "WHERE attempts>0",
+                    (6 * 3600,),
+                )
+                db.execute(
+                    "UPDATE companion_activity_settings SET next_at=MAX(next_at,last_attempt_at+?) "
+                    "WHERE last_attempt_at>0",
+                    (ACTIVITY_INTERVAL,),
+                )
 
     async def cursor(self, user_id: int) -> tuple[int, int, str]:
         def read() -> tuple[int, int, str]:
@@ -128,10 +150,17 @@ class CompanionActivityRepository:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 row = db.execute(
-                    "SELECT enabled,next_at,generation,day,attempts FROM companion_activity_settings WHERE user_id=?",
+                    "SELECT enabled,next_at,generation,day,attempts,last_attempt_at "
+                    "FROM companion_activity_settings WHERE user_id=?",
                     (user_id,),
                 ).fetchone()
                 if row is None or not row[0] or row[1] > now:
+                    return None
+                if row[5] > 0 and now < row[5] + ACTIVITY_INTERVAL:
+                    db.execute(
+                        "UPDATE companion_activity_settings SET next_at=? WHERE user_id=?",
+                        (row[5] + ACTIVITY_INTERVAL, user_id),
+                    )
                     return None
                 attempts = row[4] if row[3] == day else 0
                 db.execute(
@@ -142,8 +171,9 @@ class CompanionActivityRepository:
                     return None
                 claim = uuid4().hex
                 db.execute(
-                    "UPDATE companion_activity_settings SET day=?,attempts=?,claim=? WHERE user_id=?",
-                    (day, attempts + 1, claim, user_id),
+                    "UPDATE companion_activity_settings SET day=?,attempts=?,claim=?,last_attempt_at=? "
+                    "WHERE user_id=?",
+                    (day, attempts + 1, claim, now, user_id),
                 )
                 return row[2], claim
 

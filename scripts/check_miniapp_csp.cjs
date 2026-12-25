@@ -28,7 +28,7 @@ async function main() {
       response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({entries:[],generation:0,limit:200,max_file_bytes:20971520}));
     } else if(request.url === '/api/activity') {
       assert.equal(request.headers['x-telegram-init-data'],'synthetic');
-      response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({enabled:false,entries:[],attempts_today:0,daily_limit:2}));
+      response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({enabled:false,entries:[],attempts_today:0,daily_limit:1}));
     } else {
       response.writeHead(404);response.end();
     }

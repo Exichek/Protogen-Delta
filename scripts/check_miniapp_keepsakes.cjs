@@ -41,7 +41,7 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
       if(path==='/api/activity'){
         if(method==='PUT') enabled=request.postDataJSON().enabled;
         if(method==='DELETE') enabled=false;
-        return route.fulfill({json:{enabled,attempts_today:0,daily_limit:2,next_at:1800000000,entries:[]}});
+        return route.fulfill({json:{enabled,attempts_today:0,daily_limit:1,next_at:1800000000,entries:[]}});
       }
       if(path==='/api/memory')return route.fulfill({json:{entries:[],levels:{'интерес':25},arousal:null,events:[],articles:false}});
       return route.fulfill({status:404,body:''});

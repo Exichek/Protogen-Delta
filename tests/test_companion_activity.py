@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -53,7 +55,8 @@ def test_daily_limit_survives_restart_and_toggles(tmp_path: Path) -> None:
         assert states.get(42).emotions.memory.creator_contacts == 0
         assert states.get(42).emotions.arousal == 0
         assert await service.context(42)
-        now[0] += ACTIVITY_INTERVAL + 1
+        first_attempt = now[0]
+        now[0] += 3600
         restored = CompanionActivityService(
             CompanionActivityRepository(tmp_path),
             model,
@@ -62,16 +65,49 @@ def test_daily_limit_survives_restart_and_toggles(tmp_path: Path) -> None:
             clock=lambda: now[0],
         )
         await restored.check_once()
-        assert model.draft_supplement.await_count == 2
-        now[0] += ACTIVITY_INTERVAL + 1
+        assert model.draft_supplement.await_count == 1
         await repo.set_enabled(42, False, now[0])
         await repo.set_enabled(42, True, now[0])
         now[0] += 1801
         await restored.check_once()
+        assert model.draft_supplement.await_count == 1
+        data = await repo.status(42, now[0])
+        assert data["daily_limit"] == data["attempts_today"] == 1
+        # Наступила новая календарная дата, но полные 24 часа ещё не прошли.
+        now[0] = first_attempt + ACTIVITY_INTERVAL - 900
+        await restored.check_once()
+        assert model.draft_supplement.await_count == 1
+        now[0] = first_attempt + ACTIVITY_INTERVAL + 1
+        await restored.check_once()
         assert model.draft_supplement.await_count == 2
         data = await repo.status(42, now[0])
-        assert data["attempts_today"] == 2 and len(data["entries"]) == 2
+        assert data["attempts_today"] == 1 and len(data["entries"]) == 2
         assert (await repo.status(43, now[0]))["entries"] == []
+
+    asyncio.run(run())
+
+
+def test_existing_six_hour_schedule_is_migrated_once(tmp_path: Path) -> None:
+    attempted_at = datetime(2026, 12, 25, 12, tzinfo=MSK).timestamp()
+    with closing(sqlite3.connect(tmp_path / "memories.db")) as db, db:
+        db.execute(
+            "CREATE TABLE companion_activity_settings (user_id INTEGER PRIMARY KEY, "
+            "enabled INTEGER NOT NULL, next_at REAL NOT NULL, generation INTEGER NOT NULL, "
+            "day TEXT NOT NULL, attempts INTEGER NOT NULL, claim TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO companion_activity_settings VALUES(42,1,?,0,'2026-12-25',1,'')",
+            (attempted_at + 6 * 3600,),
+        )
+    CompanionActivityRepository(tmp_path)
+    repo = CompanionActivityRepository(tmp_path)
+
+    async def run() -> None:
+        data = await repo.status(42, attempted_at + 6 * 3600)
+        assert data["next_at"] == attempted_at + ACTIVITY_INTERVAL
+        assert data["daily_limit"] == data["attempts_today"] == 1
+        assert await repo.reserve(42, attempted_at + 6 * 3600 + 1) is None
+        assert await repo.reserve(42, attempted_at + ACTIVITY_INTERVAL + 1) is not None
 
     asyncio.run(run())
 
