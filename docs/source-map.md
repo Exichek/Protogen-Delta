@@ -34,6 +34,8 @@
 | Текущий профиль, память и контекст | `services/reply_context.py` |
 | Итоговая сборка и ограничения контекста | `services/reply_prompts.py` |
 | Координация ответа и включение инструментов | `services/response_engine.py` |
+| Распознавание явной просьбы изучить собственный код | `services/source_study.py` |
+| Циклы инструментов и выбор обычного/расширенного бюджета | `services/deepseek.py` |
 | Разговорный стиль и собственные предпочтения | `core/shared_memories.py` |
 | Признаки перенимаемой манеры речи | `core/speech_style.py` |
 | Причины и связи настроения | `core/emotional_memory.py` |
