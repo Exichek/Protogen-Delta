@@ -76,6 +76,8 @@ def test_main_builds_application_and_starts_polling(
         return_value=settings,
     )
     setup_logging_mock = Mock()
+    code_review_start = Mock()
+    monkeypatch.setattr(main_module.CodeReviewService, "start", code_review_start)
 
     bot_mock = Mock()
     bot_mock.delete_webhook = AsyncMock()
@@ -406,6 +408,7 @@ def test_main_builds_application_and_starts_polling(
     asyncio.run(
         main_module.main(),
     )
+    code_review_start.assert_not_called()
 
     if pack_available is None:
         bot_mock.get_sticker_set.assert_not_awaited()

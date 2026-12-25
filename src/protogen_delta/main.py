@@ -850,7 +850,6 @@ async def main() -> None:
         await reminders.start()
         budget_alerts.start()
         dialogue_archive.start()
-        code_reviews.start()
         companion_activity.start()
 
         await dispatcher.start_polling(bot, tasks_concurrency_limit=32)
