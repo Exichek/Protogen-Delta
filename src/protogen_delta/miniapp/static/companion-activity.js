@@ -12,7 +12,8 @@
   };
   const draw = data => {
     savedEnabled = Boolean(data.enabled); toggle.checked = savedEnabled;
-    status.textContent = data.enabled ? `Включено · попыток сегодня ${data.attempts_today} / ${data.daily_limit}. ${data.attempts_today >= data.daily_limit ? "Суточный лимит достигнут." : "Занятие начнётся после нужной паузы."}` : "Выключено. Новые занятия не запускаются.";
+    const next = new Date(data.next_at * 1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
+    status.textContent = data.enabled ? `Включено · чтение раз в неделю. ${data.next_at * 1000 > Date.now() ? 'Следующая попытка — не раньше '+next+' МСК, после паузы в общении.' : 'Чтение доступно после нужной паузы в общении.'}` : "Выключено. Новые занятия не запускаются.";
     const box = $("activity-entries"); box.replaceChildren();
     if (!data.entries.length) {const p=document.createElement('p');p.className='muted';p.textContent='Завершённых занятий пока нет.';box.append(p);}
     for (const entry of data.entries) {

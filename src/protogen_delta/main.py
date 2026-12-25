@@ -76,6 +76,7 @@ from protogen_delta.repositories.code_reviews import CodeReviewsRepository
 from protogen_delta.repositories.companion_activity import CompanionActivityRepository
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
+from protogen_delta.repositories.delta_notes import DeltaNotesRepository
 from protogen_delta.repositories.dialogue_archive import DialogueArchiveRepository
 from protogen_delta.repositories.e621_history import E621HistoryRepository
 from protogen_delta.repositories.favorites import FavoritesRepository
@@ -102,6 +103,7 @@ from protogen_delta.services.code_review import CodeReviewService
 from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.creator_messages import CreatorMessageService
 from protogen_delta.services.deepseek import DeepSeekService
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.e621 import E621Client
 from protogen_delta.services.face_gifs import FaceGifService
@@ -387,6 +389,7 @@ async def main() -> None:
         keepsakes = KeepsakeService(
             bot, KeepsakesRepository(settings.data_dir), native_work
         )
+        delta_notes = DeltaNotesService(DeltaNotesRepository(settings.data_dir))
         deepseek = DeepSeekService(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
@@ -401,6 +404,7 @@ async def main() -> None:
                     github_reader=github_reader,
                     web_images=web_images,
                     keepsakes=keepsakes,
+                    delta_notes=delta_notes,
                     source_access=source_access,
                     favorites=favorites if settings.favorites_user_ids else None,
                     proxy_url=settings.telegram_proxy_url,
@@ -449,6 +453,7 @@ async def main() -> None:
             deepseek,
             user_states,
             source_access,
+            notes=delta_notes,
         )
         for owner in settings.code_review_user_ids:
             await companion_activity.repository.ensure(
@@ -478,6 +483,7 @@ async def main() -> None:
 
         async def clear_extra_memory(user_id: int) -> None:
             await keepsakes.clear(user_id)
+            await delta_notes.repository.delete(user_id)
             if companion_activity is not None:
                 await companion_activity.repository.clear(
                     user_id, user_states.wall_clock()
@@ -540,6 +546,7 @@ async def main() -> None:
             creator_ids=settings.recognized_creator_ids,
             source_access=source_access,
             keepsakes=keepsakes,
+            delta_notes=delta_notes,
             companion_activity=companion_activity,
             creator_messages=creator_messages,
             reply_transform=sticker_service.correct_reply,
@@ -792,6 +799,7 @@ async def main() -> None:
                 on_mode_change=on_mode_change,
                 tools=mini_app_tools,
                 keepsakes=keepsakes,
+                delta_notes=delta_notes,
                 companion_activity=companion_activity,
                 native_work=native_work,
                 llm_usage=usage_repository,

@@ -238,6 +238,7 @@
     #delta-arousal-value {min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
     .tabs {grid-template-columns:repeat(7,minmax(78px,1fr))}
     #chest-panel {overflow-wrap:anywhere}
+    #delta-notes-card {overflow-wrap:anywhere}
     .keepsake-row {padding:16px 0;border-bottom:1px solid #ffffff15;overflow-wrap:anywhere}
     .keepsake-row h3 {margin:0 0 6px;font-size:17px}
     .keepsake-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
@@ -312,10 +313,18 @@
     <section class="card" id="activity-card">
       <h3>Чем занимался Дельта</h3>
       <label><input id="activity-enabled" type="checkbox" disabled>Фоновые занятия</label>
-      <p class="muted">Дельта иногда читает доступные материалы и сохраняет короткий итог. Одно обращение к модели в сутки, после паузы в общении; между занятиями — не менее 24 часов. Первое — не раньше чем через полчаса.</p>
+      <p class="muted">Дельта читает доступные материалы раз в неделю, после паузы в общении; между занятиями — не менее 168 часов. Первое — не раньше чем через полчаса. Полезный вывод он может по своему выбору оставить в записной книжке.</p>
       <p class="muted">Результаты понемногу влияют на интерес, уверенность, тревогу и усталость. Это журнал выполненных занятий, а не непрерывный внутренний монолог. Сообщения в чат автоматически не отправляются.</p>
       <p id="activity-status" role="status" aria-live="polite"></p><div id="activity-entries"></div>
       <div class="keepsake-actions"><button id="activity-refresh" type="button">Обновить журнал</button><button id="activity-clear" type="button">Очистить и остановить</button></div>
+    </section>
+    <section class="card" id="delta-notes-card">
+      <h3>Записная книжка Дельты</h3>
+      <p class="muted">Короткие выводы, идеи и открытые вопросы, которые Дельта сам решил сохранить из разговора или чтения. Он может уточнять записи. Это его прежние выводы, которые могут ошибаться.</p>
+      <p id="delta-notes-count" class="muted"></p><p id="delta-notes-status" role="status" aria-live="polite"></p>
+      <div id="delta-notes-entries"></div>
+      <div class="keepsake-actions"><button id="delta-notes-refresh" type="button">Обновить заметки</button><button id="delta-notes-clear" type="button">Очистить записную книжку</button></div>
+      <p class="muted">До 100 заметок по 2000 символов. Очистка удаляет записи этого личного разговора; шкатулка файлов и журнал чтения сохраняются. Полный /reset очищает и записную книжку.</p>
     </section>
   </div>
   <div id="rp-panel" role="tabpanel" aria-labelledby="tab-rp">
@@ -632,6 +641,7 @@
 <script src="/static/app.js" defer></script>
 <script src="/static/keepsakes.js" defer></script>
 <script src="/static/companion-activity.js" defer></script>
+<script src="/static/delta-notes.js" defer></script>
 <script src="/static/fullscreen.js" defer></script>
 <script src="/static/markets.js" defer></script>
 <script src="/static/maplibre.js" defer></script>

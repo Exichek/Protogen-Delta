@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-ACTIVITY_INTERVAL = 24 * 3600
+ACTIVITY_INTERVAL = 7 * 24 * 3600
 ACTIVITY_DAILY_LIMIT = 1
 MSK = timezone(timedelta(hours=3))
 
@@ -51,11 +51,11 @@ class CompanionActivityRepository:
                     "WHERE attempts>0",
                     (6 * 3600,),
                 )
-                db.execute(
-                    "UPDATE companion_activity_settings SET next_at=MAX(next_at,last_attempt_at+?) "
-                    "WHERE last_attempt_at>0",
-                    (ACTIVITY_INTERVAL,),
-                )
+            db.execute(
+                "UPDATE companion_activity_settings SET next_at=MAX(next_at,last_attempt_at+?) "
+                "WHERE last_attempt_at>0",
+                (ACTIVITY_INTERVAL,),
+            )
 
     async def cursor(self, user_id: int) -> tuple[int, int, str]:
         def read() -> tuple[int, int, str]:
@@ -98,6 +98,7 @@ class CompanionActivityRepository:
                     "next_at": next_at,
                     "attempts_today": attempts if day == current_day else 0,
                     "daily_limit": ACTIVITY_DAILY_LIMIT,
+                    "interval_seconds": ACTIVITY_INTERVAL,
                     "entries": [
                         dict(zip(("at", "source", "summary", "reaction"), row))
                         for row in rows

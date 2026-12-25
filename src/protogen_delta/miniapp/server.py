@@ -19,6 +19,7 @@ from protogen_delta.miniapp.auth import (
 )
 from protogen_delta.miniapp.companion_activity import CompanionActivityRoutes
 from protogen_delta.miniapp.conversion import ConversionRoutes
+from protogen_delta.miniapp.delta_notes import DeltaNotesRoutes
 from protogen_delta.miniapp.keepsakes import KeepsakeRoutes
 from protogen_delta.miniapp.lightning import LightningRoutes
 from protogen_delta.miniapp.markets import MarketRoutes
@@ -29,6 +30,7 @@ from protogen_delta.miniapp.weather import WeatherRoutes
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.services.blocking_work import WorkRunner
 from protogen_delta.services.companion_activity import CompanionActivityService
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.fetishes import FetishTriggers
 from protogen_delta.services.keepsakes import KeepsakeService
 from protogen_delta.services.market_advisor import MarketAdvisor
@@ -65,6 +67,7 @@ class MiniAppServer:
         foreca_api_key: str | None = None,
         keepsakes: KeepsakeService | None = None,
         companion_activity: CompanionActivityService | None = None,
+        delta_notes: DeltaNotesService | None = None,
     ) -> None:
         if not host.strip():
             raise ValueError("host не может быть пустым")
@@ -106,6 +109,7 @@ class MiniAppServer:
         self._companion_activity = CompanionActivityRoutes(
             self._authenticate, companion_activity
         )
+        self._delta_notes = DeltaNotesRoutes(self._authenticate, delta_notes)
         if self._runtime_health is not None:
             self._runtime_health.add_diagnostics(
                 "converter", self._media_converter.snapshot
@@ -129,6 +133,7 @@ class MiniAppServer:
                 web.get("/static/markets.js", self._market_javascript),
                 web.get("/static/keepsakes.js", self._keepsake_javascript),
                 web.get("/static/companion-activity.js", self._activity_javascript),
+                web.get("/static/delta-notes.js", self._notes_javascript),
                 web.get("/api/usage", self._get_usage),
                 web.get("/health", self._health),
             ]
@@ -139,6 +144,7 @@ class MiniAppServer:
         application.add_routes(self._conversion.routes())
         application.add_routes(self._keepsakes.routes())
         application.add_routes(self._companion_activity.routes())
+        application.add_routes(self._delta_notes.routes())
         application.add_routes(
             MarketRoutes(self._authenticate, self._market_advisor).routes()
         )
@@ -252,6 +258,16 @@ class MiniAppServer:
         return web.Response(
             text=files("protogen_delta.miniapp.static")
             .joinpath("companion-activity.js")
+            .read_text("utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _notes_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("delta-notes.js")
             .read_text("utf-8"),
             content_type="application/javascript",
             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},

@@ -15,7 +15,7 @@ async function main() {
   const server = http.createServer((request,response) => {
     if(request.url === '/') {
       response.writeHead(200,headers);response.end(fs.readFileSync(path.join(root,'index.html')));
-    } else if(/^\/static\/(app|keepsakes|companion-activity)\.js$/.test(request.url)) {
+    } else if(/^\/static\/(app|keepsakes|companion-activity|delta-notes)\.js$/.test(request.url)) {
       response.writeHead(200,{'Content-Type':'application/javascript','X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,path.basename(request.url))));
     } else if(/^\/static\/delta-face(?:\.(?:js|css)|-(?:head|paws)\.webp)$/.test(request.url)) {
       const type=request.url.endsWith('.js')?'application/javascript':request.url.endsWith('.css')?'text/css':'image/webp';
@@ -26,6 +26,9 @@ async function main() {
     } else if(request.url === '/api/keepsakes') {
       assert.equal(request.headers['x-telegram-init-data'],'synthetic');
       response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({entries:[],generation:0,limit:200,max_file_bytes:20971520}));
+    } else if(request.url === '/api/delta-notes') {
+      assert.equal(request.headers['x-telegram-init-data'],'synthetic');
+      response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({entries:[],limit:100}));
     } else if(request.url === '/api/activity') {
       assert.equal(request.headers['x-telegram-init-data'],'synthetic');
       response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({enabled:false,entries:[],attempts_today:0,daily_limit:1}));
@@ -55,6 +58,7 @@ async function main() {
     await page.locator('#chest-entries').getByText('Пока пусто.',{exact:false}).waitFor();
     await page.locator('#tab-memory').click();
     await page.getByText('Выключено. Новые занятия не запускаются.',{exact:true}).waitFor();
+    await page.getByText('Пока нет заметок.',{exact:false}).waitFor();
     await page.locator('#tab-translate').click();
     await page.locator('#translation-input').fill('Hello');
     assert(await page.locator('#translation-submit').isEnabled());

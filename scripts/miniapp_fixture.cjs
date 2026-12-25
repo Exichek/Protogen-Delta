@@ -19,5 +19,8 @@ exports.readMiniAppHtml = () => {
   ).replace(
     '<script src="/static/companion-activity.js" defer></script>',
     () => `<script>${fs.readFileSync(path.join(root, 'companion-activity.js'), 'utf8')}</script>`
+  ).replace(
+    '<script src="/static/delta-notes.js" defer></script>',
+    () => `<script>${fs.readFileSync(path.join(root, 'delta-notes.js'), 'utf8')}</script>`
   );
 };

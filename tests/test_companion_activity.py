@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from test_miniapp import TOKEN, _signed_init_data
 
@@ -18,8 +19,10 @@ from protogen_delta.repositories.companion_activity import (
     MSK,
     CompanionActivityRepository,
 )
+from protogen_delta.repositories.delta_notes import DeltaNotesRepository
 from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.deepseek import DeepSeekService
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.source_access import SourceAccess
 
 
@@ -48,7 +51,7 @@ def build(
     return service, repo, model, states, now
 
 
-def test_daily_limit_survives_restart_and_toggles(tmp_path: Path) -> None:
+def test_weekly_limit_survives_restart_and_toggles(tmp_path: Path) -> None:
     service, repo, model, states, now = build(tmp_path)
 
     async def run() -> None:
@@ -81,7 +84,7 @@ def test_daily_limit_survives_restart_and_toggles(tmp_path: Path) -> None:
         assert model.draft_supplement.await_count == 1
         data = await repo.status(42, now[0])
         assert data["daily_limit"] == data["attempts_today"] == 1
-        # Наступила новая календарная дата, но полные 24 часа ещё не прошли.
+        # Наступили новые календарные даты, но полная неделя ещё не прошла.
         now[0] = first_attempt + ACTIVITY_INTERVAL - 900
         await restored.check_once()
         assert model.draft_supplement.await_count == 1
@@ -116,6 +119,95 @@ def test_existing_six_hour_schedule_is_migrated_once(tmp_path: Path) -> None:
         assert data["daily_limit"] == data["attempts_today"] == 1
         assert await repo.reserve(42, attempted_at + 6 * 3600 + 1) is None
         assert await repo.reserve(42, attempted_at + ACTIVITY_INTERVAL + 1) is not None
+
+    asyncio.run(run())
+
+
+def test_existing_daily_schedule_is_extended_to_week_once(tmp_path: Path) -> None:
+    attempted_at = datetime(2026, 12, 25, 12, tzinfo=MSK).timestamp()
+    repo = CompanionActivityRepository(tmp_path)
+
+    async def run() -> None:
+        await repo.ensure(42, attempted_at - 2000, enabled=True)
+        assert await repo.reserve(42, attempted_at) is not None
+        with closing(sqlite3.connect(repo.path)) as db, db:
+            db.execute(
+                "UPDATE companion_activity_settings SET next_at=?",
+                (attempted_at + 86400,),
+            )
+        restored = CompanionActivityRepository(tmp_path)
+        data = await restored.status(42, attempted_at + 86401)
+        assert data["interval_seconds"] == 604800
+        assert data["next_at"] == attempted_at + 604800
+        assert await restored.reserve(42, attempted_at + 86401) is None
+        again = CompanionActivityRepository(tmp_path)
+        assert (await again.status(42, attempted_at))["next_at"] == data["next_at"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("save_note", [False, True])
+def test_weekly_reading_may_choose_a_persistent_note(
+    tmp_path: Path, save_note: bool
+) -> None:
+    service, repo, model, _, now = build(tmp_path)
+    notes = DeltaNotesService(DeltaNotesRepository(tmp_path))
+    service.notes = notes
+    model.draft_supplement.return_value = json.dumps(
+        {
+            "summary": "Полезный вывод после чтения.",
+            "reaction": "progress",
+            "save_note": save_note,
+        }
+    )
+
+    async def run() -> None:
+        await repo.ensure(42, now[0], enabled=True)
+        now[0] += 1801
+        await service.check_once()
+        entries = await notes.repository.entries(42)
+        assert len(entries) == int(save_note)
+        if entries:
+            assert (
+                entries[0].source == "reading"
+                and entries[0].text == "Полезный вывод после чтения."
+            )
+        model.draft_supplement.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_clearing_notebook_during_weekly_reading_does_not_restore_note(
+    tmp_path: Path,
+) -> None:
+    service, repo, model, _, now = build(tmp_path)
+    notes = DeltaNotesService(DeltaNotesRepository(tmp_path))
+    service.notes = notes
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args: object, **kwargs: object) -> str:
+        started.set()
+        await release.wait()
+        return json.dumps(
+            {
+                "summary": "Не вернуть после очистки.",
+                "reaction": "interest",
+                "save_note": True,
+            }
+        )
+
+    model.draft_supplement.side_effect = delayed
+
+    async def run() -> None:
+        await repo.ensure(42, now[0], enabled=True)
+        now[0] += 1801
+        task = asyncio.create_task(service.check_once())
+        await started.wait()
+        await notes.repository.delete(42)
+        release.set()
+        await task
+        assert not await notes.repository.entries(42)
+        assert len((await repo.status(42, now[0]))["entries"]) == 1
 
     asyncio.run(run())
 
@@ -200,6 +292,39 @@ def test_source_reading_continues_after_restart(tmp_path: Path) -> None:
         last = json.loads(model.draft_supplement.call_args.args[1])
         assert last["fragment"].endswith("конец")
         assert await repo.cursor(42) == (1, 0, "unknown")
+
+    asyncio.run(run())
+
+
+def test_new_revision_restarts_current_file_without_restarting_queue(
+    tmp_path: Path,
+) -> None:
+    service, repo, model, _, now = build(tmp_path)
+    release = tmp_path / "release"
+    (release / "docs").mkdir(parents=True)
+    body = release / "src/protogen_delta/config/prompts/personality/body.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text("BODY_FROM_START", "utf-8")
+    (release / "docs/source-map.md").write_text("MAP", "utf-8")
+    (release / "VERSION.json").write_text(json.dumps({"revision": "b" * 40}), "utf-8")
+    service.source = SourceAccess(
+        frozenset({42}), tmp_path / "package", release_root=release
+    )
+
+    async def run() -> None:
+        await repo.ensure(42, now[0], enabled=True)
+        now[0] += 1801
+        ticket = await repo.reserve(42, now[0])
+        assert ticket is not None
+        assert await repo.complete(
+            42, ticket, now[0], "old", "old", "interest", (1, 5, "a" * 40)
+        )
+        now[0] += ACTIVITY_INTERVAL + 1
+        await service.check_once()
+        content = json.loads(model.draft_supplement.call_args.args[1])
+        assert content["source"].endswith("personality/body.txt")
+        assert content["fragment"].startswith("1: BODY_FROM_START")
+        assert content["revision"] == "b" * 40
 
     asyncio.run(run())
 

@@ -11,6 +11,7 @@ from protogen_delta.core.llm_budget import llm_user
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.companion_activity import CompanionActivityRepository
 from protogen_delta.services.deepseek import DeepSeekService
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.source_access import SourceAccess, source_owner
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,10 @@ ACTIVITY_PROMPT = (
     "или непрочитанные части. Не описывай внутреннюю цепочку рассуждений; нужен только результат. "
     "Не добавляй интимные темы, требования внимания или выводы об отношении пользователя. "
     "Верни JSON ровно с полями summary (короткий итог до 600 символов) и reaction "
-    "(interest, progress, uncertain или tired). Никаких внешних инструментов и новых заданий."
+    "(interest, progress, uncertain или tired), save_note (boolean: хочешь ли оставить этот полезный "
+    "вывод в своей записной книжке). Сохраняй только то, к чему стоит вернуться; можно выбрать false. "
+    "Не описывай внутреннюю цепочку рассуждений и не объявляй заметку уже сохранённой. "
+    "Никаких внешних инструментов и новых заданий."
 )
 
 
@@ -49,6 +53,7 @@ class CompanionActivityService:
         source: SourceAccess,
         *,
         clock: Callable[[], float] = time,
+        notes: DeltaNotesService | None = None,
     ) -> None:
         self.repository, self.model, self.states, self.source, self.clock = (
             repository,
@@ -60,6 +65,7 @@ class CompanionActivityService:
         self._stop = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._working = asyncio.Lock()
+        self.notes = notes
 
     def start(self) -> None:
         if self._task is None:
@@ -113,10 +119,12 @@ class CompanionActivityService:
                     )
 
     async def _perform(self, user_id: int, ticket: tuple[int, str]) -> None:
+        note_generation = (
+            await self.notes.repository.generation(user_id) if self.notes else None
+        )
         index, position, previous_revision = await self.repository.cursor(user_id)
         revision = self.source.revision()
         if revision != previous_revision:
-            index = 0
             position = 0
         if self.source.enabled_for(user_id):
             available = {
@@ -156,13 +164,18 @@ class CompanionActivityService:
         with llm_user(user_id):
             raw = await self.model.draft_supplement(
                 ACTIVITY_PROMPT,
-                json.dumps({"source": path, "fragment": text}, ensure_ascii=False),
+                json.dumps(
+                    {"source": path, "revision": revision, "fragment": text},
+                    ensure_ascii=False,
+                ),
                 metric="companion_activity",
             )
         data = json.loads(raw)
         if (
             not isinstance(data, dict)
-            or set(data) != {"summary", "reaction"}
+            or set(data)
+            not in ({"summary", "reaction"}, {"summary", "reaction", "save_note"})
+            or type(data.get("save_note", False)) is not bool
             or not isinstance(data["summary"], str)
             or not 1 <= len(data["summary"].strip()) <= 600
             or not isinstance(data["reaction"], str)
@@ -186,6 +199,25 @@ class CompanionActivityService:
                     creator=False,
                     source=path[:160],
                 )
+                if (
+                    self.notes is not None
+                    and note_generation is not None
+                    and data.get("save_note", False)
+                ):
+                    try:
+                        await self.notes.repository.save(
+                            user_id,
+                            "После чтения: " + path.rsplit("/", 1)[-1][:100],
+                            data["summary"].strip(),
+                            "reading",
+                            f"{path} @{revision[:8]}"[:180],
+                            now,
+                            note_generation,
+                        )
+                    except ValueError:
+                        logger.info(
+                            "Итог чтения сохранён в журнале; записная книжка не изменена."
+                        )
 
     async def context(self, user_id: int) -> str:
         data = await self.repository.status(user_id, self.clock())
@@ -194,7 +226,7 @@ class CompanionActivityService:
             return ""
         status = (
             "Фоновые занятия включены: приложение может между сообщениями запускать короткое чтение "
-            "с итогом, одна попытка в сутки и не чаще раза в 24 часа, после паузы в общении. "
+            "с итогом, одна попытка в неделю и не чаще раза в 168 часов, после паузы в общении. "
             "Не обещай продолжить сразу после ответа или изучить весь проект за один раз. "
             if data["enabled"]
             else "Фоновые занятия сейчас выключены. "

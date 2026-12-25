@@ -48,6 +48,8 @@
 | Маленький каталог шкатулки без оригиналов | `repositories/keepsakes.py` |
 | Фоновые чтения и короткие итоги | `services/companion_activity.py` |
 | Сохранённая квота и указатель следующего фрагмента | `repositories/companion_activity.py` |
+| Собственные выводы, идеи и вопросы Дельты | `services/delta_notes.py` |
+| Отдельная SQLite-книжка и изоляция записей | `repositories/delta_notes.py` |
 | Обычная долговременная память | `services/memory.py` |
 | История и её сохранение | `repositories/user_state.py` |
 | Отдельный архив переписки | `services/dialogue_archive.py` |

@@ -12,6 +12,7 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
     await page.addInitScript(() => {window.nextConfirm=true; window.Telegram={WebApp:{initData:'test-init',ready(){},expand(){},showConfirm(text,callback){callback(window.nextConfirm);}}};});
     let entries=[], generation=0, sent=0, enabled=false;
     const malicious='<img src=x onerror=window.pwned=1>'+ 'a'.repeat(100)+'.txt';
+    let notes=[{id:'n',title:malicious.slice(0,120),text:'<script>window.pwned=1</script>'+ 'x'.repeat(1500),source:'reading',reference:'project/docs/source-map.md',updated_at:1800000000}];
     await page.route('**/*', async route => {
       const request=route.request(), url=new URL(request.url()), path=url.pathname, method=request.method();
       if(url.hostname==='telegram.org')return route.fulfill({contentType:'application/javascript',body:''});
@@ -41,7 +42,12 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
       if(path==='/api/activity'){
         if(method==='PUT') enabled=request.postDataJSON().enabled;
         if(method==='DELETE') enabled=false;
-        return route.fulfill({json:{enabled,attempts_today:0,daily_limit:1,next_at:1800000000,entries:[]}});
+        return route.fulfill({json:{enabled,attempts_today:0,daily_limit:1,interval_seconds:604800,next_at:1800000000,entries:[]}});
+      }
+      if(path.startsWith('/api/delta-notes')){
+        assert.equal(request.headers()['x-telegram-init-data'],'test-init');
+        if(method==='DELETE')notes=path==='/api/delta-notes'?[]:notes.filter(note=>!path.endsWith('/'+note.id));
+        return route.fulfill({json:{entries:notes,limit:100}});
       }
       if(path==='/api/memory')return route.fulfill({json:{entries:[],levels:{'интерес':25},arousal:null,events:[],articles:false}});
       return route.fulfill({status:404,body:''});
@@ -82,11 +88,25 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
     await page.locator('#activity-enabled').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#activity-enabled').disabled);
     await page.locator('#activity-enabled').check();
-    await page.getByText('Включено · попыток сегодня',{exact:false}).waitFor();
+    await page.getByText('Включено · чтение раз в неделю.',{exact:false}).waitFor();
     assert(enabled);
     await page.locator('#activity-clear').click();
     await page.getByText('Выключено. Новые занятия не запускаются.',{exact:true}).waitFor();
     assert(!enabled);
+    await page.locator('#delta-notes-entries h3').waitFor();
+    assert.equal(await page.locator('#delta-notes-entries h3').textContent(),malicious.slice(0,120));
+    assert.equal(await page.evaluate(()=>window.pwned),undefined);
+    for(const width of [320,375,1280]){
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.evaluate(()=>window.nextConfirm=false);
+    await page.getByRole('button',{name:'Удалить заметку',exact:true}).click();
+    assert.equal(notes.length,1);
+    await page.evaluate(()=>window.nextConfirm=true);
+    await page.getByRole('button',{name:'Удалить заметку',exact:true}).click();
+    await page.getByText('Пока нет заметок.',{exact:false}).waitFor();
+    assert.equal(notes.length,0);
     assert.deepEqual(errors,[]);
     console.log('Шкатулка: загрузка, чтение, выдача, поиск, XSS, очистка и 3 ширины; фоновые настройки — пройдены.');
   } finally {await browser.close();}

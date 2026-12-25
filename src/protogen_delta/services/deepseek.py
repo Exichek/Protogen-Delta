@@ -24,6 +24,7 @@ from openai import (
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 
 from protogen_delta.config.prompt_loader import load_prompt
+from protogen_delta.core.delta_notes import notes_owner
 from protogen_delta.core.keepsakes import keepsake_owner
 from protogen_delta.core.llm_budget import current_llm_user
 from protogen_delta.core.operation_metrics import OperationMetrics, OperationSnapshot
@@ -31,6 +32,7 @@ from protogen_delta.core.tool_markup import contains_unquoted_tool_markup
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.core.web_image_request import is_web_image_request
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
+from protogen_delta.services.delta_notes import DELTA_NOTE_TOOLS
 from protogen_delta.services.keepsakes import KEEPSAKE_TOOLS
 from protogen_delta.services.link_review import compact_page_result, review_links
 from protogen_delta.services.llm_accounting import (
@@ -453,6 +455,7 @@ class DeepSeekService:
                     not in (
                         {"search_dialogue", "search_favorites", "send_web_image"}
                         | KEEPSAKE_TOOLS
+                        | DELTA_NOTE_TOOLS
                     )
                     or tool_names is not None
                     and name in tool_names
@@ -653,6 +656,8 @@ class DeepSeekService:
         available_tools = requested_tools & set(self._tools.registry.tools)
         if keepsake_owner.get() is None:
             available_tools -= KEEPSAKE_TOOLS
+        if notes_owner.get() is None:
+            available_tools -= DELTA_NOTE_TOOLS
         if current_source_owner.get() is None:
             available_tools -= SOURCE_TOOLS
         studying_source = (
@@ -993,6 +998,8 @@ class DeepSeekService:
                 "read_source_files",
                 "list_keepsakes",
                 "read_keepsake",
+                "list_delta_notes",
+                "read_delta_note",
                 "search_dialogue",
                 "search_favorites",
                 "github_list_tree",

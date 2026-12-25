@@ -23,6 +23,7 @@ from protogen_delta.services.conversation_grounding import (
     self_status_context,
 )
 from protogen_delta.services.delivery_ledger import recovery_context
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_quality import dialogue_cues, promise_evidence
 from protogen_delta.services.fetishes import (
     FetishRole,
@@ -63,6 +64,7 @@ class ReplyContextBuilder(ReplyPrompts):
     _release_journal: ReleaseJournal | None
     _source_access: SourceAccess | None
     _companion_activity: CompanionActivityService | None
+    _delta_notes: DeltaNotesService | None
 
     async def _collect_reply_context(
         self, request: _ReplyInput, gates: _ReplyGates, analysis: _MessageAnalysis
@@ -114,6 +116,14 @@ class ReplyContextBuilder(ReplyPrompts):
         ):
             if activity_context := await self._companion_activity.context(user_id):
                 state_context.append(activity_context)
+        if (
+            self._delta_notes is not None
+            and use_personal_facts
+            and request.controls
+            and not is_rp
+        ):
+            if notes_context := await self._delta_notes.context(user_id):
+                state_context.append(notes_context)
         if not is_rp and mood != "horny" and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if opinion := opinion_context(own_message):
