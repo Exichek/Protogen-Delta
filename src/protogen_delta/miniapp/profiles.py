@@ -46,6 +46,13 @@ from protogen_delta.services.response_engine import (
 _MAX_PROFILE_FIELD_CHARS = 1000
 
 
+def _arousal_percent(state: UserState) -> int | None:
+    """Показать отдельный показатель только в доступном взрослом режиме."""
+    if state.content_mode != "adult" or state.age_restricted:
+        return None
+    return round(100 * state.emotions.arousal)
+
+
 def _profile(
     state: UserState, user: MiniAppUser, *, appearance_upload_enabled: bool = False
 ) -> dict[str, Any]:
@@ -57,6 +64,7 @@ def _profile(
     dominant = max(levels, key=lambda label: levels[label])
     return {
         "dominant_emotion": dominant if levels[dominant] else "спокойствие",
+        "arousal": _arousal_percent(state),
         "user": {
             "id": user.id,
             "first_name": user.first_name,
@@ -171,6 +179,7 @@ class ProfileRoutes:
                 label: round(100 * getattr(emotions, key))
                 for key, label in EMOTION_LABELS.items()
             }
+            arousal = _arousal_percent(state)
             events = [
                 {"label": EVENT_LABELS[e.kind], "at": e.at}
                 for e in reversed(emotions.events[-6:])
@@ -180,6 +189,7 @@ class ProfileRoutes:
         return web.json_response(
             {
                 "levels": levels,
+                "arousal": arousal,
                 "events": events,
                 "entries": [
                     {"label": memory_label(k), "value": v}

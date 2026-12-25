@@ -232,6 +232,10 @@
     @media(max-width:420px){ main > header {gap:9px} }
     #delta-levels label {display:grid;grid-template-columns:6em 1fr;align-items:center;gap:.6em}
     #delta-levels meter {width:100%} #memory-panel li {margin:.45em 0;overflow-wrap:anywhere}
+    #delta-arousal:not([hidden]) {display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;gap:.6em}
+    .delta-arousal-value {display:flex;align-items:center;gap:8px;min-width:0}
+    .delta-arousal-value meter {width:100%;min-width:0}
+    #delta-arousal-value {min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
   </style>
 </head>
 <body>
@@ -259,6 +263,7 @@
     <h2>Память и настроение</h2>
     <section class="card">
       <h3 id="delta-feeling">Настроение</h3><div id="delta-levels"></div>
+      <label id="delta-arousal" for="delta-arousal-meter" hidden><span>возбуждение</span><span class="delta-arousal-value"><meter id="delta-arousal-meter" min="0" max="100" value="0">0%</meter><output id="delta-arousal-value" aria-hidden="true">0%</output></span></label>
       <h3>Последние события</h3><ul id="delta-events"></ul>
     </section>
     <section class="card"><h3>Наши воспоминания</h3><ul id="delta-entries"></ul>

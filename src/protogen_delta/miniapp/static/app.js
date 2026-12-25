@@ -22,8 +22,17 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     }
   };
   const setFace = mood => window.DeltaFace?.setMood(mood);
+  const renderArousal = value => {
+    const available = Number.isFinite(value);
+    document.querySelector('#delta-arousal').hidden = !available;
+    const percent = available ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+    const meter = document.querySelector('#delta-arousal-meter');
+    meter.value = percent; meter.textContent = percent + '%';
+    document.querySelector('#delta-arousal-value').textContent = percent + '%';
+  };
   const render = p => {
     setFace(p.dominant_emotion);
+    renderArousal(p.arousal);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
     document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
     document.querySelector('#content-mode option[value="adult"]').disabled = Boolean(p.age_restricted);
@@ -436,6 +445,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
       setFace(dominant);
+      renderArousal(data.arousal);
       document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{
         const label=document.createElement("label"),meter=document.createElement("meter");
         meter.max=100;meter.value=value;meter.textContent=value+"%";label.append(name,meter);return label;
