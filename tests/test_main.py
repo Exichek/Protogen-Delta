@@ -76,6 +76,8 @@ def test_main_builds_application_and_starts_polling(
         return_value=settings,
     )
     setup_logging_mock = Mock()
+    code_review_start = Mock()
+    monkeypatch.setattr(main_module.CodeReviewService, "start", code_review_start)
 
     bot_mock = Mock()
     bot_mock.delete_webhook = AsyncMock()
@@ -406,6 +408,7 @@ def test_main_builds_application_and_starts_polling(
     asyncio.run(
         main_module.main(),
     )
+    code_review_start.assert_not_called()
 
     if pack_available is None:
         bot_mock.get_sticker_set.assert_not_awaited()
@@ -517,7 +520,9 @@ def test_main_builds_application_and_starts_polling(
     inputs = reset_router_call.kwargs["input_operations"]
     assert isinstance(inputs, main_module.InputOperations)
     outer = dispatcher_mock.message.outer_middleware.call_args_list
-    assert len(outer) == 8
+    assert len(outer) == 10
+    assert isinstance(outer[-3].args[0], main_module.KeepsakeMiddleware)
+    assert isinstance(outer[-2].args[0], main_module.FaceGifMiddleware)
     assert isinstance(outer[0].args[0], main_module.LlmUserMiddleware)
     dispatcher_mock.callback_query.outer_middleware.assert_called_once()
     assert isinstance(outer[1].args[0], main_module.DeliveryLedgerMiddleware)

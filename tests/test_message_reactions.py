@@ -59,9 +59,12 @@ def _service(**options: Any) -> tuple[MessageReactionService, AsyncMock]:
         ("Обнимаю тебя ❤", "И я тебя обнимаю.", "❤"),
         ("Ахаха, вот это номер!", "Ахаха, да!", "🤣"),
         ("Ура, у меня получилось!", "Круто, поздравляю!", "🔥"),
-        ("Спасибо, ты молодец", "Спасибо, мне приятно 😊", "👍"),
+        ("Спасибо, ты молодец", "Спасибо, мне приятно 😊", "❤"),
         ("Интересная загадка, что думаешь?", "Надо подумать, интересно.", "🤔"),
         ("Мне грустно, спасибо что рядом", "Жаль, обнимаю.", "😢"),
+        ("Ты такой хороший :3", "Спасибо, мне приятно :3", "❤"),
+        ("С тобой интереснее", "Мне тоже приятно!", "❤"),
+        ("^^", "Мур :3", "❤"),
         ("Меня уволили 😂", "Очень жаль, сочувствую.", "😢"),
         ("Не получилось, но ахаха", "Вот это номер!", None),
         ("Не люблю, когда меня обнимают", "Понял.", None),
@@ -93,7 +96,10 @@ def test_emotions_change_selection_but_do_not_create_a_reason() -> None:
     assert choose_message_reaction("Обнимаю ❤", "Обнимаю", state) is None
     state.emotions.irritation = 0
     state.mood = "horny"
-    assert choose_message_reaction("Обнимаю ❤", "Обнимаю", state) is None
+    assert choose_message_reaction("Обнимаю ❤", "Обнимаю", state) == "❤"
+    assert (
+        choose_message_reaction("Объясни переменную", "Вот объяснение.", state) is None
+    )
     state.mood = "angry"
     assert choose_message_reaction("Обнимаю ❤", "Обнимаю", state) is None
 
@@ -147,14 +153,14 @@ def test_cooldown_gap_duplicate_and_per_chat_isolation() -> None:
             from_user=User(id=43, is_bot=False, first_name="Другой"),
         )
         assert await service.maybe_react(other, "Обнимаю", 43) == "❤"
-        now[0] += 121
-        assert await service.maybe_react(_message(12), "Обнимаю", 42) is None
-        assert await service.maybe_react(_message(13), "Обнимаю", 42) == "❤"
+        now[0] += 61
+        assert await service.maybe_react(_message(12), "Обнимаю", 42) == "❤"
+        assert await service.maybe_react(_message(13), "Обнимаю", 42) is None
 
     asyncio.run(run())
     assert bot.set_message_reaction.await_count == 3
     arguments = bot.set_message_reaction.await_args.kwargs
-    assert arguments["message_id"] == 13 and arguments["is_big"] is False
+    assert arguments["message_id"] == 12 and arguments["is_big"] is False
     assert [item.emoji for item in arguments["reaction"]] == ["❤"]
 
 

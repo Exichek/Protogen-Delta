@@ -83,6 +83,7 @@ class _ReplyInput:
     delivery_context_present: bool = False
     pending_review: str = ""
     outgoing: tuple[OutgoingMessage, ...] = ()
+    notes_generation: int | None = None
 
     @property
     def controls(self) -> tuple[str, ...]:

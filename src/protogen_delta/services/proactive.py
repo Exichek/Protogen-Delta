@@ -19,7 +19,7 @@ from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HOUR
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
 from protogen_delta.core.reply_formatting import format_reply_text
-from protogen_delta.core.roleplay import has_roleplay_action, has_roleplay_intent
+from protogen_delta.core.roleplay import has_roleplay_intent, has_scene_action
 from protogen_delta.core.shared_memories import profile_topic, select_interest
 from protogen_delta.core.user_state import (
     ConversationTurn,
@@ -250,7 +250,7 @@ class _ConversationSnapshot:
             or turn.proactive
             or turn.outgoing_id
         ) and (
-            has_roleplay_action(turn.user_message)
+            has_scene_action(turn.user_message)
             or has_roleplay_intent(turn.user_message)
         )
 
@@ -263,8 +263,8 @@ class _ConversationSnapshot:
             and not turn.outside_roleplay
             and not turn.outgoing_id
             and (
-                has_roleplay_action(turn.user_message)
-                or has_roleplay_action(turn.assistant_message)
+                has_scene_action(turn.user_message)
+                or has_scene_action(turn.assistant_message)
                 or not PromptComposer.is_technical(turn.user_message)
             )
         ][-3:]

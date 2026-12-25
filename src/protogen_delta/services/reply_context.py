@@ -4,15 +4,18 @@ import logging
 import re
 
 from protogen_delta.core.conversation_safety import reference_is_child
+from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
+from protogen_delta.core.speech_style import speech_guidance
 from protogen_delta.core.user_state import ConversationTurn, UserStateStore
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.services.appearance_profile_context import (
     appearance_fetishes_context,
     appearance_profile_context,
 )
+from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.conversation_grounding import (
     current_time_context,
     opinion_context,
@@ -20,6 +23,7 @@ from protogen_delta.services.conversation_grounding import (
     self_status_context,
 )
 from protogen_delta.services.delivery_ledger import recovery_context
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_quality import dialogue_cues, promise_evidence
 from protogen_delta.services.fetishes import (
     FetishRole,
@@ -59,6 +63,8 @@ class ReplyContextBuilder(ReplyPrompts):
     _memory: MemoryService | None
     _release_journal: ReleaseJournal | None
     _source_access: SourceAccess | None
+    _companion_activity: CompanionActivityService | None
+    _delta_notes: DeltaNotesService | None
 
     async def _collect_reply_context(
         self, request: _ReplyInput, gates: _ReplyGates, analysis: _MessageAnalysis
@@ -102,6 +108,22 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
             ),
         )
+        if (
+            self._companion_activity is not None
+            and use_personal_facts
+            and not is_rp
+            and not request.outgoing
+        ):
+            if activity_context := await self._companion_activity.context(user_id):
+                state_context.append(activity_context)
+        if (
+            self._delta_notes is not None
+            and use_personal_facts
+            and request.controls
+            and not is_rp
+        ):
+            if notes_context := await self._delta_notes.context(user_id):
+                state_context.append(notes_context)
         if not is_rp and mood != "horny" and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if opinion := opinion_context(own_message):
@@ -165,7 +187,24 @@ class ReplyContextBuilder(ReplyPrompts):
         ):
             state_context.append(
                 "В этом личном чате тебе доступны search_source и read_source для поиска и чтения "
-                "пакетных Python-исходников Дельты. Для вывода о коде сначала прочитай нужный фрагмент. "
+                "исходников Дельты. Отдельная копия установленной версии доступна под project/: "
+                "project/VERSION.json содержит ревизию и список файлов; там же доступны "
+                "промпты, лор, документация и код Mini App. Для списка путей используй list_source "
+                "с prefix каталога, не трать обращения на большой VERSION.json. По содержимому "
+                "ищи через search_source; до трёх известных файлов можно прочитать read_source_files. "
+                "Большой файл дочитывай read_source с offset=next_offset. complete=false означает, "
+                "что прочитан только фрагмент. Не проси прислать доступный файл и не говори, "
+                "что можешь читать только Python. Если отдельная копия ещё не опубликована, "
+                "скажи об этом по результату инструмента. Для вывода о коде сначала прочитай нужный фрагмент. "
+                "При сомнении о собственной механике можешь сам точечно обратиться к коду "
+                "во время ответа, без отдельной команды или разрешения на чтение. "
+                "Если переданных сведений достаточно, лишний просмотр не нужен. "
+                "Карта исходников: project/docs/source-map.md. Собственное базовое тело — "
+                "project/src/protogen_delta/config/prompts/personality/body.txt; лор вида — "
+                "project/src/protogen_delta/config/prompts/personality/protogen_lore.txt; "
+                "характер — project/src/protogen_delta/config/prompts/personality/core.txt. "
+                "core/appearance_profile.py — анкета поведения, а документация про одежду "
+                "в анализаторе артов не описывает твоё тело. Не путай эти назначения. "
                 "Доступа к .env, ключам, базам данных, shell и изменению файлов нет. "
                 "Обзор — рекомендации, тесты не запускались."
             )
@@ -376,6 +415,35 @@ class ReplyContextBuilder(ReplyPrompts):
                             1,
                             "Сохранить договорённость не удалось. Не подтверждай запись.",
                         )
+        if (
+            self._memory is not None
+            and use_personal_facts
+            and remember_history
+            and not fact_update.forgotten
+            and not fact_update.failed
+            and not request.outgoing
+            and not images
+            and attachment_text is None
+            and not request.model_message_override
+        ):
+            own_messages = tuple(
+                source.text
+                for source in request.sources
+                if source.allow_controls
+                and source.allow_facts
+                and not source.reply_target_present
+            )
+            if own_messages:
+                try:
+                    style = await self._memory.emoticon_style(user_id, own_messages)
+                    if isinstance(style, dict):
+                        guidance = emoticon_guidance(style, tuple(user_state.history))
+                        if guidance:
+                            state_context.append(guidance)
+                        if speech_hint := speech_guidance(style):
+                            state_context.append(speech_hint)
+                except Exception:
+                    logger.warning("Недоступна память смайликов")
         if is_rp and adult_allowed and current_fetishes:
             user_state.roleplay_fetishes = tuple(
                 dict.fromkeys((*user_state.roleplay_fetishes, *current_fetishes))
@@ -692,8 +760,11 @@ class ReplyContextBuilder(ReplyPrompts):
             state_context.append(
                 "Сейчас обычный разговор, RP выключен для этого ответа. Конфигурация Дельты "
                 "базовая, мужской род. Старые сцены в истории завершены. "
-                "Отвечай на текущий вопрос без сценических действий и "
-                "продолжения прежней сцены."
+                "Отвечай на текущий вопрос без продолжения прежней сцены. "
+                "Короткое дружеское объятие, буп или поглаживание можно тепло "
+                "подхватить одной репликой или коротким ответным жестом в образе "
+                "персонажа: это не новая завязка и не переключение в RP. "
+                "Не разворачивай такой жест в отдельный сюжет."
             )
 
         return fetish_context

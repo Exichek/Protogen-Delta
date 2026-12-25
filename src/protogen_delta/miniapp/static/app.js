@@ -2,6 +2,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
   const initData = tg?.initData || ""; const status = document.querySelector("#status");
   const api = async (method="GET", body=null, path="/api/profile", extraHeaders={}) => {
     const file = body instanceof File;
+    const feedback = method !== "GET" && !(method === "DELETE" && path.startsWith("/api/tools/convert/"));
+    if (feedback) window.DeltaFace?.react("curious", 15000);
+    try {
     const response = await fetch(path, {method, headers:{"X-Telegram-Init-Data":initData,"Content-Type":file ? (body.type || "application/octet-stream") : "application/json",...extraHeaders}, body:file ? body : body?JSON.stringify(body):null});
     if (!response.ok) {
       const message = await response.text();
@@ -10,11 +13,26 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
         : "Не удалось подтвердить доступ. Полностью закрой панель и открой заново кнопкой бота внутри Telegram.");
       throw new Error(message || `HTTP ${response.status}`);
     }
-    return response.json();
+    const value = await response.json();
+    if (feedback) window.DeltaFace?.react("yes");
+    return value;
+    } catch (error) {
+      if (feedback || method === "GET") window.DeltaFace?.react("no", 3000);
+      throw error;
+    }
   };
-  const setFace = mood => { document.querySelector(".delta-face").dataset.look=["грусть","усталость","тревога"].includes(mood)?"quiet":mood && mood!=="спокойствие"?"bright":"calm"; };
+  const setFace = mood => window.DeltaFace?.setMood(mood);
+  const renderArousal = value => {
+    const available = Number.isFinite(value);
+    document.querySelector('#delta-arousal').hidden = !available;
+    const percent = available ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+    const meter = document.querySelector('#delta-arousal-meter');
+    meter.value = percent; meter.textContent = percent + '%';
+    document.querySelector('#delta-arousal-value').textContent = percent + '%';
+  };
   const render = p => {
     setFace(p.dominant_emotion);
+    renderArousal(p.arousal);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
     document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
     document.querySelector('#content-mode option[value="adult"]').disabled = Boolean(p.age_restricted);
@@ -427,6 +445,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
       setFace(dominant);
+      renderArousal(data.arousal);
       document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{
         const label=document.createElement("label"),meter=document.createElement("meter");
         meter.max=100;meter.value=value;meter.textContent=value+"%";label.append(name,meter);return label;
@@ -443,7 +462,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     catch(error){articles.checked=!articles.checked;memoryStatus.textContent=error.message;}
     finally{articles.disabled=false;memoryBusy=false;}
   });
-  const panels=["rp","tools","translate","markets","weather","memory"];
+  const panels=["rp","tools","translate","markets","weather","memory","chest"];
   for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
     if(name==="memory")loadMemory();
     for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }

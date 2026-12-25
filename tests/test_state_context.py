@@ -1,5 +1,7 @@
 """Тесты преобразования накопленного состояния в контекст модели."""
 
+import pytest
+
 from protogen_delta.core.user_state import UserState
 from protogen_delta.services.state_context import build_state_context
 
@@ -130,3 +132,19 @@ def test_state_context_escalates_arousal_without_forcing_roughness() -> None:
     assert any("очень сильное" in line for line in context)
     assert any("Грубость усиливай только тогда" in line for line in context)
     assert any("один насыщенный ответ" in line for line in context)
+
+
+@pytest.mark.parametrize("arousal", [0.69, 0.70, 0.85, 1.0])
+@pytest.mark.parametrize("allowed", [False, True])
+def test_flirt_threshold_is_gated_and_tracks_current_level(
+    arousal: float, allowed: bool
+) -> None:
+    state = UserState()
+    state.emotions.adjust(arousal=arousal)
+    context = build_state_context(state, include_intimate=allowed)
+    flirt = [line for line in context if "Интенсивность флирта" in line]
+    if allowed and arousal >= 0.70:
+        assert len(flirt) == 1
+        assert f"{round(100 * arousal)}%" in flirt[0]
+    else:
+        assert not flirt

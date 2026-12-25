@@ -24,12 +24,16 @@ from openai import (
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 
 from protogen_delta.config.prompt_loader import load_prompt
+from protogen_delta.core.delta_notes import notes_owner
+from protogen_delta.core.keepsakes import keepsake_owner
 from protogen_delta.core.llm_budget import current_llm_user
 from protogen_delta.core.operation_metrics import OperationMetrics, OperationSnapshot
 from protogen_delta.core.tool_markup import contains_unquoted_tool_markup
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.core.web_image_request import is_web_image_request
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
+from protogen_delta.services.delta_notes import DELTA_NOTE_TOOLS
+from protogen_delta.services.keepsakes import KEEPSAKE_TOOLS
 from protogen_delta.services.link_review import compact_page_result, review_links
 from protogen_delta.services.llm_accounting import (
     accounted_completion,
@@ -37,7 +41,12 @@ from protogen_delta.services.llm_accounting import (
 )
 from protogen_delta.services.prompt_composer import PromptComposer, web_search_forbidden
 from protogen_delta.services.public_github import github_links
-from protogen_delta.services.source_access import current_source_owner
+from protogen_delta.services.source_access import SOURCE_TOOLS, current_source_owner
+from protogen_delta.services.source_study import (
+    SOURCE_STUDY_CALLS,
+    SOURCE_STUDY_ROUNDS,
+    current_source_study,
+)
 from protogen_delta.services.tools import ToolExecutor, get_current_time
 from protogen_delta.services.web_images import (
     remember_web_image_sources,
@@ -440,13 +449,14 @@ class DeepSeekService:
             inventory = ", ".join(
                 name
                 for name in self._tools.registry.tools
-                if (
-                    name not in {"read_source", "search_source"}
-                    or current_source_owner.get() is not None
-                )
+                if (name not in SOURCE_TOOLS or current_source_owner.get() is not None)
                 and (
                     name
-                    not in {"search_dialogue", "search_favorites", "send_web_image"}
+                    not in (
+                        {"search_dialogue", "search_favorites", "send_web_image"}
+                        | KEEPSAKE_TOOLS
+                        | DELTA_NOTE_TOOLS
+                    )
                     or tool_names is not None
                     and name in tool_names
                 )
@@ -637,13 +647,26 @@ class DeepSeekService:
         *,
         tool_names: Collection[str] | None = None,
     ) -> str:
-        """До трёх раундов инструментов и обязательный финальный ответ."""
+        """Ограниченный бюджет инструментов и обязательный финальный ответ."""
         assert self._tools is not None
         clock = await get_current_time({})
         requested_tools = (
             set(self._tools.registry.tools) if tool_names is None else set(tool_names)
         )
         available_tools = requested_tools & set(self._tools.registry.tools)
+        if keepsake_owner.get() is None:
+            available_tools -= KEEPSAKE_TOOLS
+        if notes_owner.get() is None:
+            available_tools -= DELTA_NOTE_TOOLS
+        if current_source_owner.get() is None:
+            available_tools -= SOURCE_TOOLS
+        studying_source = (
+            current_source_study.get()
+            and current_source_owner.get() is not None
+            and bool(available_tools & SOURCE_TOOLS)
+        )
+        max_rounds = SOURCE_STUDY_ROUNDS if studying_source else 3
+        max_calls = SOURCE_STUDY_CALLS if studying_source else 6
         forced_tool = _forced_web_tool(user_message, available_tools)
         web_expected = _forced_web_tool(user_message, requested_tools) in {
             "web_search",
@@ -750,6 +773,20 @@ class DeepSeekService:
                 ),
             },
         )
+        if studying_source:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"Пользователь явно попросил изучить собственный код Дельты. На этот ответ "
+                        f"доступно до {max_rounds} циклов и {max_calls} вызовов инструментов суммарно, "
+                        "не более шести вызовов в одном цикле. Используй карту проекта и пакетное чтение; "
+                        "дочитывай нужные файлы по next_offset. Не расходуй бюджет без необходимости "
+                        "и не проси повторного разрешения продолжить уже заданное изучение внутри этого ответа. "
+                        "Отделяй прочитанное целиком от фрагментов; код не исполняется и не изменяется."
+                    ),
+                }
+            )
         schemas = self._tools.registry.schemas(available_tools)
         if not schemas:
             if self._verify_web_answers and web_expected:
@@ -853,8 +890,10 @@ class DeepSeekService:
             forced_tool = None
         image_attempted = False
         image_sent = False
-        for step in range(4):
-            tool_choice: Any = "none" if step == 3 or calls_used >= 6 else "auto"
+        for step in range(max_rounds + 1):
+            tool_choice: Any = (
+                "none" if step == max_rounds or calls_used >= max_calls else "auto"
+            )
             if step == 0 and forced_tool is not None:
                 tool_choice = {
                     "type": "function",
@@ -865,8 +904,8 @@ class DeepSeekService:
                 and evidence.searched
                 and not evidence.pages
                 and "fetch_web_page" in available_tools
-                and step < 3
-                and calls_used < 6
+                and step < max_rounds
+                and calls_used < max_calls
             ):
                 tool_choice = {
                     "type": "function",
@@ -876,13 +915,13 @@ class DeepSeekService:
                 is_web_image_request(user_message)
                 and "send_web_image" in available_tools
                 and not image_attempted
-                and calls_used < 6
-                and step < 3
+                and calls_used < max_calls
+                and step < max_rounds
                 and (step > 0 or _URL_RE.search(user_message))
                 and (
                     not self._verify_web_answers
                     or evidence.pages
-                    or step == 2
+                    or step == max_rounds - 1
                     or _URL_RE.search(user_message)
                 )
             ):
@@ -933,10 +972,11 @@ class DeepSeekService:
                         _final_chat_reply(response),
                         evidence,
                         web_expected,
+                        system_prompt,
                     )
                     + footer
                 )
-            if step == 3:
+            if step == max_rounds:
                 break
             if len(message.tool_calls) > 6:
                 raise DeepSeekAPIError("Слишком много вызовов инструментов")
@@ -954,6 +994,12 @@ class DeepSeekService:
                 "calculate",
                 "read_source",
                 "search_source",
+                "list_source",
+                "read_source_files",
+                "list_keepsakes",
+                "read_keepsake",
+                "list_delta_notes",
+                "read_delta_note",
                 "search_dialogue",
                 "search_favorites",
                 "github_list_tree",
@@ -977,7 +1023,7 @@ class DeepSeekService:
                     raise DeepSeekAPIError("Неподдерживаемый тип инструмента")
                 if call.function.name not in available_tools:
                     result = '{"ok":false,"error":"tool_not_allowed"}'
-                elif calls_used >= 6:
+                elif calls_used >= max_calls:
                     result = '{"ok":false,"error":"tool_budget_exhausted"}'
                 else:
                     calls_used += 1
@@ -1066,12 +1112,19 @@ class DeepSeekService:
         if image_sent:
             return "Фото отправлено."
         return (
-            await self._verified_web_reply(user_message, draft, evidence, web_expected)
+            await self._verified_web_reply(
+                user_message, draft, evidence, web_expected, system_prompt
+            )
             + footer
         )
 
     async def _verified_web_reply(
-        self, question: str, draft: str, evidence: WebEvidence, expected: bool
+        self,
+        question: str,
+        draft: str,
+        evidence: WebEvidence,
+        expected: bool,
+        application_context: str = "",
     ) -> str:
         """Отдельно сверить черновик, не запуская новые инструменты или поиск."""
         if not self._verify_web_answers or not (evidence.used or expected):
@@ -1080,7 +1133,7 @@ class DeepSeekService:
             return UNVERIFIED_WEB_REPLY
         started = perf_counter()
         prompt = load_prompt("web_verification")
-        request = evidence.request(question, draft)
+        request = evidence.request(question, draft, application_context)
         result = await self._complete(
             model=self._model,
             messages=[
@@ -1131,7 +1184,9 @@ class DeepSeekService:
         )
         return (response.choices[0].message.content or "").strip()
 
-    async def draft_supplement(self, system_prompt: str, user_message: str) -> str:
+    async def draft_supplement(
+        self, system_prompt: str, user_message: str, *, metric: str = "reply_supplement"
+    ) -> str:
         """Короткий необязательный JSON без инструментов и повторных попыток."""
         started = perf_counter()
         try:
@@ -1149,7 +1204,7 @@ class DeepSeekService:
         except OpenAIError as error:
             raise _translate_openai_error(error) from error
         _log_request_metrics(
-            request_type="reply_supplement",
+            request_type=metric,
             started_at=started,
             response=result,
             system_prompt=system_prompt,

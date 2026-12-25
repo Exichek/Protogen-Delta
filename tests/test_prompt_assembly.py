@@ -101,10 +101,15 @@ def test_user_prompt_update_changes_only_the_two_authorized_sections() -> None:
     assert [case["arguments"] for case in previous["cases"]] == [
         case["arguments"] for case in _BASELINE["cases"]
     ]
+    style_previous = json.loads(
+        (
+            Path(__file__).parent / "fixtures/behavior_prompt_before_chat_style.json"
+        ).read_text("utf-8")
+    )["sections"]
     engine = make_engine()
     for case in previous["cases"]:
         reconstructed = engine._build_prompt(**case["arguments"])
-        for name, text in previous["sections"].items():
+        for name, text in {**previous["sections"], **style_previous}.items():
             current = load_prompt(name)
             if current in reconstructed:
                 assert reconstructed.count(current) == 1

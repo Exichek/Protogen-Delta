@@ -17,7 +17,10 @@ from protogen_delta.miniapp.auth import (
     MiniAppUser,
     validate_init_data,
 )
+from protogen_delta.miniapp.companion_activity import CompanionActivityRoutes
 from protogen_delta.miniapp.conversion import ConversionRoutes
+from protogen_delta.miniapp.delta_notes import DeltaNotesRoutes
+from protogen_delta.miniapp.keepsakes import KeepsakeRoutes
 from protogen_delta.miniapp.lightning import LightningRoutes
 from protogen_delta.miniapp.markets import MarketRoutes
 from protogen_delta.miniapp.profiles import ProfileRoutes
@@ -26,7 +29,10 @@ from protogen_delta.miniapp.tools import MiniAppTools
 from protogen_delta.miniapp.weather import WeatherRoutes
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.services.blocking_work import WorkRunner
+from protogen_delta.services.companion_activity import CompanionActivityService
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.fetishes import FetishTriggers
+from protogen_delta.services.keepsakes import KeepsakeService
 from protogen_delta.services.market_advisor import MarketAdvisor
 from protogen_delta.services.media_conversion import MediaConversionService
 from protogen_delta.services.memory import MemoryService
@@ -59,6 +65,9 @@ class MiniAppServer:
         market_advisor: MarketAdvisor | None = None,
         weather_proxy_url: str | None = None,
         foreca_api_key: str | None = None,
+        keepsakes: KeepsakeService | None = None,
+        companion_activity: CompanionActivityService | None = None,
+        delta_notes: DeltaNotesService | None = None,
     ) -> None:
         if not host.strip():
             raise ValueError("host не может быть пустым")
@@ -96,6 +105,11 @@ class MiniAppServer:
         )
         self._tool_routes = ToolRoutes(self._authenticate, tools, worker)
         self._conversion = ConversionRoutes(self._authenticate, self._media_converter)
+        self._keepsakes = KeepsakeRoutes(self._authenticate, keepsakes)
+        self._companion_activity = CompanionActivityRoutes(
+            self._authenticate, companion_activity
+        )
+        self._delta_notes = DeltaNotesRoutes(self._authenticate, delta_notes)
         if self._runtime_health is not None:
             self._runtime_health.add_diagnostics(
                 "converter", self._media_converter.snapshot
@@ -112,7 +126,14 @@ class MiniAppServer:
                 web.get("/", self._index),
                 web.get("/static/delta-hello.mp3", self._voice_greeting),
                 web.get("/static/app.js", self._javascript),
+                web.get(
+                    r"/static/{face_asset:delta-face(?:\.js|\.css|-head\.webp|-paws\.webp)}",
+                    self._face_asset,
+                ),
                 web.get("/static/markets.js", self._market_javascript),
+                web.get("/static/keepsakes.js", self._keepsake_javascript),
+                web.get("/static/companion-activity.js", self._activity_javascript),
+                web.get("/static/delta-notes.js", self._notes_javascript),
                 web.get("/api/usage", self._get_usage),
                 web.get("/health", self._health),
             ]
@@ -121,6 +142,9 @@ class MiniAppServer:
         application.add_routes(self._tool_routes.routes())
         application.add_routes(self._archives.routes())
         application.add_routes(self._conversion.routes())
+        application.add_routes(self._keepsakes.routes())
+        application.add_routes(self._companion_activity.routes())
+        application.add_routes(self._delta_notes.routes())
         application.add_routes(
             MarketRoutes(self._authenticate, self._market_advisor).routes()
         )
@@ -217,6 +241,59 @@ class MiniAppServer:
             .read_text(encoding="utf-8"),
             content_type="application/javascript",
             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _keepsake_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("keepsakes.js")
+            .read_text("utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _activity_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("companion-activity.js")
+            .read_text("utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _notes_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("delta-notes.js")
+            .read_text("utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _face_asset(self, request: web.Request) -> web.Response:
+        """Отдать только известные ресурсы анимированной головы."""
+        content_types = {
+            "delta-face.js": "application/javascript",
+            "delta-face.css": "text/css",
+            "delta-face-head.webp": "image/webp",
+            "delta-face-paws.webp": "image/webp",
+        }
+        name = request.match_info["face_asset"]
+        if name not in content_types:
+            raise web.HTTPNotFound()
+        resource = files("protogen_delta.miniapp.static").joinpath(name)
+        return web.Response(
+            body=resource.read_bytes(),
+            content_type=content_types[name],
+            headers={
+                "Cache-Control": (
+                    "public, max-age=3600" if name.endswith(".webp") else "no-cache"
+                ),
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     async def _health(self, request: web.Request) -> web.Response:

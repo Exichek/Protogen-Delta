@@ -18,7 +18,6 @@ data
 backups
 data-restored
 
-tests
 dist
 
 .github

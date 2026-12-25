@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Sequence
 from time import time
 from typing import Callable
 
+from protogen_delta.core.emoticons import STYLE_KEY, extract_emoticons
 from protogen_delta.core.initiative_followup import (
     closed_followup_topics,
     closes_followups,
@@ -14,6 +15,7 @@ from protogen_delta.core.initiative_followup import (
 )
 from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.shared_memories import decision
+from protogen_delta.core.speech_style import SPEECH_KEY, speech_sample
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
@@ -63,10 +65,40 @@ class MemoryService:
     async def decisions(
         self, user_id: int, update: tuple[str, str] | None = None
     ) -> dict[str, str]:
-        return await self._repository.shared_values(user_id, update)
+        values = await self._repository.shared_values(user_id, update)
+        return {
+            key: value
+            for key, value in values.items()
+            if key not in {STYLE_KEY, SPEECH_KEY}
+        }
 
     async def clear_decisions(self, user_id: int) -> None:
         await self._repository.clear_decisions(user_id)
+
+    async def emoticon_style(
+        self, user_id: int, messages: Sequence[str]
+    ) -> dict[str, str]:
+        tokens: list[str] = []
+        speech: list[int] = []
+        preference = None
+        profanity = None
+        for text in messages[:8]:
+            tokens.extend(extract_emoticons(text))
+            sample = speech_sample(text)
+            if sample is not None:
+                speech.append(sample)
+            change = decision(text, None, user_id)
+            if change and change[0] == "emoji":
+                preference = change[1]
+            if change and change[0] == "profanity":
+                profanity = change[1]
+        return await self._repository.emoticon_style(
+            user_id,
+            tuple(tokens),
+            preference,
+            speech=tuple(speech),
+            profanity=profanity,
+        )
 
     async def observe_facts(self, user_id: int, text: str) -> FactsUpdate:
         if self.facts is None or decision(text, None, user_id):

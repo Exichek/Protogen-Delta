@@ -62,7 +62,7 @@ class OutgoingMessagesRepository:
         with closing(sqlite3.connect(self._path)) as db:
             rows = db.execute(
                 "SELECT id,text,kind,delivered_at FROM outgoing_messages "
-                "WHERE chat_id=? AND id>? AND delivered_at>=? "
+                "WHERE chat_id=? AND id>? AND kind!='face_gif' AND delivered_at>=? "
                 "AND delivered_at<=? ORDER BY id DESC LIMIT 8",
                 (
                     chat_id,
@@ -72,6 +72,20 @@ class OutgoingMessagesRepository:
                 ),
             ).fetchall()
         return tuple(OutgoingMessage(*row) for row in reversed(rows))
+
+    async def face_gif(self, chat_id: int, message_id: int) -> str | None:
+        """Узнать конкретную свою GIF в том же чате по подтверждённому message_id."""
+
+        def find() -> str | None:
+            with closing(sqlite3.connect(self._path)) as db:
+                row = db.execute(
+                    "SELECT text FROM outgoing_messages WHERE chat_id=? "
+                    "AND message_id=? AND kind='face_gif'",
+                    (chat_id, message_id),
+                ).fetchone()
+                return str(row[0]) if row else None
+
+        return await asyncio.to_thread(find)
 
     async def delete_user(self, chat_id: int) -> None:
         await asyncio.to_thread(self._delete, chat_id)
