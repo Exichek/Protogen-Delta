@@ -40,6 +40,11 @@ from protogen_delta.services.llm_accounting import (
 from protogen_delta.services.prompt_composer import PromptComposer, web_search_forbidden
 from protogen_delta.services.public_github import github_links
 from protogen_delta.services.source_access import SOURCE_TOOLS, current_source_owner
+from protogen_delta.services.source_study import (
+    SOURCE_STUDY_CALLS,
+    SOURCE_STUDY_ROUNDS,
+    current_source_study,
+)
 from protogen_delta.services.tools import ToolExecutor, get_current_time
 from protogen_delta.services.web_images import (
     remember_web_image_sources,
@@ -639,7 +644,7 @@ class DeepSeekService:
         *,
         tool_names: Collection[str] | None = None,
     ) -> str:
-        """До трёх раундов инструментов и обязательный финальный ответ."""
+        """Ограниченный бюджет инструментов и обязательный финальный ответ."""
         assert self._tools is not None
         clock = await get_current_time({})
         requested_tools = (
@@ -650,6 +655,13 @@ class DeepSeekService:
             available_tools -= KEEPSAKE_TOOLS
         if current_source_owner.get() is None:
             available_tools -= SOURCE_TOOLS
+        studying_source = (
+            current_source_study.get()
+            and current_source_owner.get() is not None
+            and bool(available_tools & SOURCE_TOOLS)
+        )
+        max_rounds = SOURCE_STUDY_ROUNDS if studying_source else 3
+        max_calls = SOURCE_STUDY_CALLS if studying_source else 6
         forced_tool = _forced_web_tool(user_message, available_tools)
         web_expected = _forced_web_tool(user_message, requested_tools) in {
             "web_search",
@@ -756,6 +768,20 @@ class DeepSeekService:
                 ),
             },
         )
+        if studying_source:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"Пользователь явно попросил изучить собственный код Дельты. На этот ответ "
+                        f"доступно до {max_rounds} циклов и {max_calls} вызовов инструментов суммарно, "
+                        "не более шести вызовов в одном цикле. Используй карту проекта и пакетное чтение; "
+                        "дочитывай нужные файлы по next_offset. Не расходуй бюджет без необходимости "
+                        "и не проси повторного разрешения продолжить уже заданное изучение внутри этого ответа. "
+                        "Отделяй прочитанное целиком от фрагментов; код не исполняется и не изменяется."
+                    ),
+                }
+            )
         schemas = self._tools.registry.schemas(available_tools)
         if not schemas:
             if self._verify_web_answers and web_expected:
@@ -859,8 +885,10 @@ class DeepSeekService:
             forced_tool = None
         image_attempted = False
         image_sent = False
-        for step in range(4):
-            tool_choice: Any = "none" if step == 3 or calls_used >= 6 else "auto"
+        for step in range(max_rounds + 1):
+            tool_choice: Any = (
+                "none" if step == max_rounds or calls_used >= max_calls else "auto"
+            )
             if step == 0 and forced_tool is not None:
                 tool_choice = {
                     "type": "function",
@@ -871,8 +899,8 @@ class DeepSeekService:
                 and evidence.searched
                 and not evidence.pages
                 and "fetch_web_page" in available_tools
-                and step < 3
-                and calls_used < 6
+                and step < max_rounds
+                and calls_used < max_calls
             ):
                 tool_choice = {
                     "type": "function",
@@ -882,13 +910,13 @@ class DeepSeekService:
                 is_web_image_request(user_message)
                 and "send_web_image" in available_tools
                 and not image_attempted
-                and calls_used < 6
-                and step < 3
+                and calls_used < max_calls
+                and step < max_rounds
                 and (step > 0 or _URL_RE.search(user_message))
                 and (
                     not self._verify_web_answers
                     or evidence.pages
-                    or step == 2
+                    or step == max_rounds - 1
                     or _URL_RE.search(user_message)
                 )
             ):
@@ -943,7 +971,7 @@ class DeepSeekService:
                     )
                     + footer
                 )
-            if step == 3:
+            if step == max_rounds:
                 break
             if len(message.tool_calls) > 6:
                 raise DeepSeekAPIError("Слишком много вызовов инструментов")
@@ -988,7 +1016,7 @@ class DeepSeekService:
                     raise DeepSeekAPIError("Неподдерживаемый тип инструмента")
                 if call.function.name not in available_tools:
                     result = '{"ok":false,"error":"tool_not_allowed"}'
-                elif calls_used >= 6:
+                elif calls_used >= max_calls:
                     result = '{"ok":false,"error":"tool_budget_exhausted"}'
                 else:
                     calls_used += 1

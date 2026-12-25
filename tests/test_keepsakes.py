@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+from collections.abc import Collection
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
@@ -60,7 +62,9 @@ def test_engine_grants_tools_only_in_personal_controlled_reply(
 
     async def chat(**kwargs: object) -> str:
         assert keepsake_owner.get() == (42 if scope == "private" else None)
-        assert ("list_keepsakes" in kwargs["tool_names"]) is (scope == "private")
+        assert ("list_keepsakes" in cast(Collection[str], kwargs["tool_names"])) is (
+            scope == "private"
+        )
         return "Ответ"
 
     model.chat.side_effect = chat
@@ -114,7 +118,7 @@ def test_upload_stores_only_metadata_and_restart_keeps_catalog(tmp_path: Path) -
 def test_clear_cannot_be_undone_by_an_inflight_upload(tmp_path: Path) -> None:
     service, bot = make_service(tmp_path)
     started, release = asyncio.Event(), asyncio.Event()
-    result = bot.send_document.return_value
+    result = cast(Message, bot.send_document.return_value)
 
     async def delayed(*args: object, **kwargs: object) -> Message:
         started.set()
@@ -207,7 +211,9 @@ def test_read_downloads_on_demand_and_marks_unsupported_data(tmp_path: Path) -> 
     service, bot = make_service(tmp_path)
 
     async def download(file: str, **kwargs: object) -> None:
-        kwargs["destination"].write(b"\n".join(str(i).encode() for i in range(150)))
+        cast(BytesIO, kwargs["destination"]).write(
+            b"\n".join(str(i).encode() for i in range(150))
+        )
 
     bot.download.side_effect = download
 
@@ -279,7 +285,7 @@ def test_read_continues_inside_a_long_line(tmp_path: Path) -> None:
     original = "т" * 9000 + "конец"
 
     async def download(file: str, **kwargs: object) -> None:
-        kwargs["destination"].write(original.encode("utf-8"))
+        cast(BytesIO, kwargs["destination"]).write(original.encode("utf-8"))
 
     bot.download.side_effect = download
 

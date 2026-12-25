@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+from io import BytesIO
 from pathlib import Path
+from typing import cast
 from urllib.parse import quote
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -18,7 +20,7 @@ def test_authenticated_upload_read_send_and_clear(tmp_path: Path) -> None:
     service, bot = make_service(tmp_path)
 
     async def download(file: str, **kwargs: object) -> None:
-        kwargs["destination"].write("Наш проект работает.".encode())
+        cast(BytesIO, kwargs["destination"]).write("Наш проект работает.".encode())
 
     bot.download.side_effect = download
 

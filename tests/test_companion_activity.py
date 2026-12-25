@@ -23,7 +23,15 @@ from protogen_delta.services.deepseek import DeepSeekService
 from protogen_delta.services.source_access import SourceAccess
 
 
-def build(tmp_path: Path):
+def build(
+    tmp_path: Path,
+) -> tuple[
+    CompanionActivityService,
+    CompanionActivityRepository,
+    AsyncMock,
+    UserStateStore,
+    list[float],
+]:
     now = [datetime(2026, 12, 25, tzinfo=MSK).timestamp()]
     repo = CompanionActivityRepository(tmp_path)
     model = AsyncMock(spec=DeepSeekService)
@@ -118,7 +126,7 @@ def test_clear_while_model_runs_does_not_restore_journal_or_mood(
     service, repo, model, states, now = build(tmp_path)
     started, release = asyncio.Event(), asyncio.Event()
 
-    async def delayed(*args, **kwargs):
+    async def delayed(*args: object, **kwargs: object) -> str:
         started.set()
         await release.wait()
         return json.dumps({"summary": "Не должен сохраниться.", "reaction": "progress"})

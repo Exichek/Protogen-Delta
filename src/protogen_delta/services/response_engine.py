@@ -111,6 +111,10 @@ from protogen_delta.services.source_access import (
     SourceAccess,
     source_owner,
 )
+from protogen_delta.services.source_study import (
+    source_study_requested,
+    source_study_scope,
+)
 from protogen_delta.services.turn_contract import closes_technical_topic
 from protogen_delta.services.visual_model import VisualModel
 from protogen_delta.services.visual_reply_context import append_visual_reply_context
@@ -1301,6 +1305,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             with (
                 dialogue_owner(archive_owner),
                 source_owner(source_user),
+                source_study_scope(
+                    source_user is not None and source_study_requested(request.controls)
+                ),
                 keepsake_scope(
                     chest_owner,
                     single_source=len(request.sources) == 1,
