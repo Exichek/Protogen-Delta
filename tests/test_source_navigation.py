@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -43,5 +44,40 @@ def test_long_prompt_is_complete_only_after_all_offsets(tmp_path: Path) -> None:
             assert last["source"].endswith("Последняя строка.")
             with pytest.raises(ValueError):
                 await source.batch_tool({"paths": "project/.env"})
+
+    asyncio.run(run())
+
+
+def test_installed_copy_builds_one_index_for_concurrent_reads(tmp_path: Path) -> None:
+    (tmp_path / "services").mkdir()
+    (tmp_path / "services/sample.py").write_text("value = 1", "utf-8")
+    source = SourceAccess(frozenset({42}), tmp_path, cache_snapshot=True)
+
+    async def run() -> None:
+        with patch.object(source, "snapshot_sync", wraps=source.snapshot_sync) as build:
+            with source_owner(42):
+                results = await asyncio.gather(
+                    source.read_tool({"path": "services/sample.py"}),
+                    source.batch_tool({"paths": "services/sample.py"}),
+                    source.list_tool({}),
+                )
+                assert results[0]["source"] == results[1]["files"][0]["source"]
+                assert results[2]["total"] == 1
+                build.assert_called_once_with(include_release=True)
+                (tmp_path / "services/sample.py").write_text("value = 2", "utf-8")
+                assert (
+                    "value = 1"
+                    in (await source.read_tool({"path": "services/sample.py"}))[
+                        "source"
+                    ]
+                )
+            refreshed = SourceAccess(frozenset({42}), tmp_path, cache_snapshot=True)
+            with source_owner(42):
+                assert (
+                    "value = 2"
+                    in (await refreshed.read_tool({"path": "services/sample.py"}))[
+                        "source"
+                    ]
+                )
 
     asyncio.run(run())

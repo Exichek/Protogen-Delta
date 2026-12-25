@@ -140,10 +140,14 @@ class SourceAccess:
         *,
         secrets: tuple[str, ...] = (),
         release_root: Path | None = None,
+        cache_snapshot: bool = False,
     ) -> None:
         self.owners = owners
         self.root = (root or Path(__file__).resolve().parents[1]).resolve()
         self.release_root = release_root.resolve() if release_root is not None else None
+        self._cache_snapshot = cache_snapshot
+        self._snapshots: dict[bool, tuple[SourceFile, ...]] = {}
+        self._snapshot_lock = asyncio.Lock()
         self._secrets = tuple(
             sorted(
                 {
@@ -287,6 +291,13 @@ class SourceAccess:
     async def snapshot(
         self, *, include_release: bool = False
     ) -> tuple[SourceFile, ...]:
+        if self._cache_snapshot:
+            async with self._snapshot_lock:
+                if include_release not in self._snapshots:
+                    self._snapshots[include_release] = await asyncio.to_thread(
+                        self.snapshot_sync, include_release=include_release
+                    )
+                return self._snapshots[include_release]
         return await asyncio.to_thread(
             self.snapshot_sync, include_release=include_release
         )

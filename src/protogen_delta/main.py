@@ -264,6 +264,7 @@ async def main() -> None:
         )
         source_access = SourceAccess(
             settings.code_review_user_ids,
+            cache_snapshot=True,
             release_root=(
                 Path("/app/source-current")
                 if Path("/app/source-current").is_dir()
