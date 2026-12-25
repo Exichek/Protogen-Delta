@@ -14,6 +14,10 @@ async function main(){
   const server=http.createServer((req,res)=>{
     if(req.url==='/'){res.writeHead(200,headers);res.end(fs.readFileSync(path.join(root,'index.html')));return;}
     if(['/static/app.js','/static/markets.js'].includes(req.url)){res.writeHead(200,{'Content-Type':'application/javascript'});res.end(fs.readFileSync(path.join(root,path.basename(req.url))));return;}
+    if(/^\/static\/delta-face(?:\.(?:js|css)|-(?:head|paws)\.webp)$/.test(req.url)){
+      const type=req.url.endsWith('.js')?'application/javascript':req.url.endsWith('.css')?'text/css':'image/webp';
+      res.writeHead(200,{'Content-Type':type});res.end(fs.readFileSync(path.join(root,path.basename(req.url))));return;
+    }
     if(req.url==='/api/profile'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(profile));return;}
     if(req.url==='/api/tools/id' && req.method==='POST'){
       assert.equal(req.headers['x-telegram-init-data'],'synthetic');

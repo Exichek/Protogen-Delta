@@ -2,6 +2,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
   const initData = tg?.initData || ""; const status = document.querySelector("#status");
   const api = async (method="GET", body=null, path="/api/profile", extraHeaders={}) => {
     const file = body instanceof File;
+    const feedback = method !== "GET" && !(method === "DELETE" && path.startsWith("/api/tools/convert/"));
+    if (feedback) window.DeltaFace?.react("curious", 15000);
+    try {
     const response = await fetch(path, {method, headers:{"X-Telegram-Init-Data":initData,"Content-Type":file ? (body.type || "application/octet-stream") : "application/json",...extraHeaders}, body:file ? body : body?JSON.stringify(body):null});
     if (!response.ok) {
       const message = await response.text();
@@ -10,9 +13,15 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
         : "Не удалось подтвердить доступ. Полностью закрой панель и открой заново кнопкой бота внутри Telegram.");
       throw new Error(message || `HTTP ${response.status}`);
     }
-    return response.json();
+    const value = await response.json();
+    if (feedback) window.DeltaFace?.react("yes");
+    return value;
+    } catch (error) {
+      if (feedback || method === "GET") window.DeltaFace?.react("no", 3000);
+      throw error;
+    }
   };
-  const setFace = mood => { document.querySelector(".delta-face").dataset.look=["грусть","усталость","тревога"].includes(mood)?"quiet":mood && mood!=="спокойствие"?"bright":"calm"; };
+  const setFace = mood => window.DeltaFace?.setMood(mood);
   const render = p => {
     setFace(p.dominant_emotion);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;

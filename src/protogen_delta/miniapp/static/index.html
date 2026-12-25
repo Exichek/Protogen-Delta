@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <link rel="stylesheet" href="/static/maplibre.css">
+  <link rel="stylesheet" href="/static/delta-face.css">
   <title>ИИ-ассистент Протоген Дельта</title>
   <script src="https://telegram.org/js/telegram-web-app.js?63"></script>
   <style>
@@ -228,13 +229,7 @@
     main > header > .visor {flex-shrink:0}
     main > header > :nth-child(2) {min-width:0;overflow-wrap:anywhere}
     main > header > .delta-face {margin-inline-start:auto;flex-shrink:0}
-    @media(max-width:420px){ main > header {gap:9px} main > header > .delta-face {width:64px;height:40px;gap:9px} }
-    .delta-face { width:92px;height:53px;border-radius:22px 26px 30px 19px;background:linear-gradient(145deg,#172e44,#08101c);border:2px solid #36768a;display:flex;align-items:center;justify-content:center;gap:14px;box-shadow:inset 0 -4px 10px #143744 }
-    .delta-face i { width:15px;height:9px;border-radius:50%;background:#79edfc;box-shadow:0 0 8px #2aacbf;animation:delta-blink 6s infinite }
-    .delta-face[data-look="quiet"] i {height:4px;transform:rotate(8deg)}
-    .delta-face[data-look="bright"] i {height:13px;border-radius:70% 70% 30% 30%}
-    @keyframes delta-blink {0%,93%,97%,100% {scale:1 1} 95% {scale:1 .15}}
-    @media(prefers-reduced-motion:reduce){.delta-face i{animation:none}}
+    @media(max-width:420px){ main > header {gap:9px} }
     #delta-levels label {display:grid;grid-template-columns:6em 1fr;align-items:center;gap:.6em}
     #delta-levels meter {width:100%} #memory-panel li {margin:.45em 0;overflow-wrap:anywhere}
   </style>
@@ -251,7 +246,14 @@
   </nav>
 </div>
 <main>
-  <header><div class="visor">Δ</div><div><h1>Протоген Дельта</h1><p class="muted">ИИ-ассистент</p><p class="muted" id="hello">Профиль и настройки</p></div><div class="delta-face" aria-hidden="true"><i></i><i></i></div></header>
+  <header><div class="visor">Δ</div><div><h1>Протоген Дельта</h1><p class="muted">ИИ-ассистент</p><p class="muted" id="hello">Профиль и настройки</p></div><button class="delta-face" type="button" aria-label="Мимика Дельты: открыть крупно" aria-haspopup="dialog" aria-controls="delta-face-dialog" aria-expanded="false"><img src="/static/delta-face-head.webp" alt="" width="112" height="128"></button></header>
+  <dialog id="delta-face-dialog" class="delta-face-dialog" aria-labelledby="delta-face-title">
+    <div class="delta-face-dialog-header"><h2 id="delta-face-title">Мимика Дельты</h2><button class="delta-face-close" type="button">Закрыть</button></div>
+    <p class="muted">В шапке — текущее настроение. Здесь можно посмотреть все эмоции.</p>
+    <div class="delta-face-stage"></div><p class="delta-face-label"></p>
+    <div class="delta-face-choices" role="group" aria-label="Примеры эмоций"></div>
+    <button class="delta-face-current" type="button">Текущее настроение</button>
+  </dialog>
 
   <div id="memory-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
     <h2>Память и настроение</h2>
@@ -575,6 +577,7 @@
     </div>
   </div>
 </main>
+<script src="/static/delta-face.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/fullscreen.js" defer></script>
 <script src="/static/markets.js" defer></script>

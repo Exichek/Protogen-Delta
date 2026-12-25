@@ -32,6 +32,7 @@ class Settings:
     mini_app_auth_max_age_seconds: int = 3600
     foreca_api_key: str | None = field(default=None, repr=False)
     message_reactions_enabled: bool = True
+    face_gifs_enabled: bool = True
     reply_supplements_enabled: bool = True
     message_reaction_chance: float = 0.35
     message_reaction_cooldown_seconds: float = 120.0
@@ -490,6 +491,9 @@ def load_settings() -> Settings:
         mini_app_auth_max_age_seconds=mini_app_auth_max_age_seconds,
         foreca_api_key=os.getenv("FORECA_API_KEY", "").strip() or None,
         message_reactions_enabled=message_reactions_enabled,
+        face_gifs_enabled=_parse_bool(
+            os.getenv("FACE_GIFS_ENABLED", "true"), "FACE_GIFS_ENABLED"
+        ),
         reply_supplements_enabled=_parse_bool(
             os.getenv("REPLY_SUPPLEMENTS_ENABLED", "true"), "REPLY_SUPPLEMENTS_ENABLED"
         ),

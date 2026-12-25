@@ -23,6 +23,7 @@ def test_foreca_key_stays_out_of_settings_repr(monkeypatch: pytest.MonkeyPatch) 
     "name,value",
     [
         ("MESSAGE_REACTIONS_ENABLED", "invalid"),
+        ("FACE_GIFS_ENABLED", "invalid"),
         ("REPLY_SUPPLEMENTS_ENABLED", "invalid"),
         ("MESSAGE_REACTION_CHANCE", "1.1"),
         ("MESSAGE_REACTION_CHANCE", "-1"),

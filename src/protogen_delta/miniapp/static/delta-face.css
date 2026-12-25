@@ -1,0 +1,21 @@
+/* Голова Дельты: прозрачный рисунок и плавная векторная мимика. */
+main > header > .delta-face {
+  display:block;width:112px;height:128px;padding:0;margin:0 0 0 auto;
+  flex-shrink:0;border:0;border-radius:16px;background:transparent;box-shadow:none;
+}
+.delta-face-svg{display:block;width:100%;height:100%;overflow:visible}
+.delta-face > img{width:100%;height:100%;object-fit:contain}
+.delta-face-dialog{width:min(440px,calc(100vw - 28px));max-height:calc(100dvh - 40px);padding:20px;overflow:auto;border:1px solid #9252bb;border-radius:22px;color:var(--tg-theme-text-color,#eef4ff);background:var(--tg-theme-bg-color,#15101e)}
+.delta-face-dialog::backdrop{background:#080511bb}
+.delta-face-dialog h2{margin:0;font-size:21px}
+.delta-face-dialog .muted{font-size:13px}
+.delta-face-dialog-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.delta-face-close{width:auto;margin:0;padding:7px 12px;font-size:13px}
+.delta-face-stage{display:flex;justify-content:center;height:min(340px,42dvh);min-height:180px;margin:6px 0}
+.delta-face-stage > svg{height:100%;width:auto;max-width:100%;min-height:0}
+.delta-face-label{margin:0 0 12px;text-align:center;font-weight:700}
+.delta-face-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.delta-face-choices button{margin:0;padding:10px 6px;font-size:13px;background:var(--tg-theme-secondary-bg-color,#281a36);color:var(--tg-theme-text-color,#e4cbf3);border:1px solid #8a529844}
+.delta-face-choices button[aria-pressed=true]{border-color:#c277eb;background:#703c8f;color:#fff}
+.delta-face-current{margin-top:12px;font-size:13px}
+@media(max-width:420px){main > header > .delta-face{width:84px;height:96px}}

@@ -17,6 +17,9 @@ async function main() {
       response.writeHead(200,headers);response.end(fs.readFileSync(path.join(root,'index.html')));
     } else if(request.url === '/static/app.js') {
       response.writeHead(200,{'Content-Type':'application/javascript','X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,'app.js')));
+    } else if(/^\/static\/delta-face(?:\.(?:js|css)|-(?:head|paws)\.webp)$/.test(request.url)) {
+      const type=request.url.endsWith('.js')?'application/javascript':request.url.endsWith('.css')?'text/css':'image/webp';
+      response.writeHead(200,{'Content-Type':type,'X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,path.basename(request.url))));
     } else if(request.url === '/api/profile') {
       assert.equal(request.headers['x-telegram-init-data'],'synthetic');
       response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify(profile));

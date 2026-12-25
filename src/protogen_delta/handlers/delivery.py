@@ -13,6 +13,7 @@ from aiogram.types import Message
 
 from protogen_delta.core.capability_formatting import format_capability_headings
 from protogen_delta.core.chat_scope import chat_scope_options
+from protogen_delta.core.face_gifs import current_face_gifs
 from protogen_delta.core.message_utils import (
     reply_delay_seconds,
     split_message,
@@ -116,6 +117,13 @@ def create_reply_delivery(
                     else:
                         await message.answer(text)
                 sent += 1
+            gif_service = current_face_gifs.get()
+            gif_sent = False
+            if gif_service is not None and user_id is not None and sent:
+                try:
+                    gif_sent = await gif_service.maybe_send(message, reply, user_id)
+                except Exception:
+                    logger.warning("Не удалось обработать GIF-мимику")
             reacted = False
             if reaction_service is not None and user_id is not None and sent:
                 try:
@@ -125,7 +133,12 @@ def create_reply_delivery(
                         reacted = True
                 except Exception:
                     logger.warning("Не удалось обработать реакцию Telegram")
-            if not reacted and sticker_service is not None and user_id is not None:
+            if (
+                not reacted
+                and not gif_sent
+                and sticker_service is not None
+                and user_id is not None
+            ):
                 try:
                     context_text = message.text or message.caption or ""
                     if message.sticker is not None:

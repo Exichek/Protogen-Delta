@@ -21,7 +21,8 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
     assert.equal(await page.locator("#memory-panel audio,#delta-voice").count(),0);
     const face=page.locator("main > header > .delta-face");
-    assert.equal(await face.getAttribute("data-look"),"bright");
+    await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='curious');
+    assert.equal(await face.getAttribute("data-emotion"),"curious");
     for(const width of [320,375,560]){
       await page.setViewportSize({width,height:700});
       const box=await face.boundingBox(), title=await page.locator("header h1").boundingBox();

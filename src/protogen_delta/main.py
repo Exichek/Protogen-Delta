@@ -42,6 +42,7 @@ from protogen_delta.handlers.documents import create_document_router
 from protogen_delta.handlers.download import create_download_router
 from protogen_delta.handlers.e621 import create_e621_router
 from protogen_delta.handlers.errors import register_error_handler
+from protogen_delta.handlers.face_gifs import FaceGifMiddleware
 from protogen_delta.handlers.favorites import create_favorites_router
 from protogen_delta.handlers.help import create_help_router
 from protogen_delta.handlers.image_source import create_image_source_router
@@ -98,6 +99,7 @@ from protogen_delta.services.creator_messages import CreatorMessageService
 from protogen_delta.services.deepseek import DeepSeekService
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.e621 import E621Client
+from protogen_delta.services.face_gifs import FaceGifService
 from protogen_delta.services.favorites import FavoritesService
 from protogen_delta.services.fetishes import FetishRoleClassifier
 from protogen_delta.services.image_source import ImageSourceService
@@ -479,6 +481,8 @@ async def main() -> None:
             min_replies=settings.sticker_min_replies,
         )
         dispatcher.workflow_data.update({"sticker_service": sticker_service})
+        if settings.face_gifs_enabled:
+            dispatcher.message.outer_middleware(FaceGifMiddleware(FaceGifService(bot)))
         response_engine = ResponseEngine(
             web_images=web_images,
             code_reviews=code_reviews,

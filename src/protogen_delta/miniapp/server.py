@@ -112,6 +112,10 @@ class MiniAppServer:
                 web.get("/", self._index),
                 web.get("/static/delta-hello.mp3", self._voice_greeting),
                 web.get("/static/app.js", self._javascript),
+                web.get(
+                    r"/static/{face_asset:delta-face(?:\.js|\.css|-head\.webp|-paws\.webp)}",
+                    self._face_asset,
+                ),
                 web.get("/static/markets.js", self._market_javascript),
                 web.get("/api/usage", self._get_usage),
                 web.get("/health", self._health),
@@ -217,6 +221,29 @@ class MiniAppServer:
             .read_text(encoding="utf-8"),
             content_type="application/javascript",
             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _face_asset(self, request: web.Request) -> web.Response:
+        """Отдать только известные ресурсы анимированной головы."""
+        content_types = {
+            "delta-face.js": "application/javascript",
+            "delta-face.css": "text/css",
+            "delta-face-head.webp": "image/webp",
+            "delta-face-paws.webp": "image/webp",
+        }
+        name = request.match_info["face_asset"]
+        if name not in content_types:
+            raise web.HTTPNotFound()
+        resource = files("protogen_delta.miniapp.static").joinpath(name)
+        return web.Response(
+            body=resource.read_bytes(),
+            content_type=content_types[name],
+            headers={
+                "Cache-Control": (
+                    "public, max-age=3600" if name.endswith(".webp") else "no-cache"
+                ),
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     async def _health(self, request: web.Request) -> web.Response:
