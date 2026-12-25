@@ -15,6 +15,7 @@ from protogen_delta.services.appearance_profile_context import (
     appearance_fetishes_context,
     appearance_profile_context,
 )
+from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.conversation_grounding import (
     current_time_context,
     opinion_context,
@@ -61,6 +62,7 @@ class ReplyContextBuilder(ReplyPrompts):
     _memory: MemoryService | None
     _release_journal: ReleaseJournal | None
     _source_access: SourceAccess | None
+    _companion_activity: CompanionActivityService | None
 
     async def _collect_reply_context(
         self, request: _ReplyInput, gates: _ReplyGates, analysis: _MessageAnalysis
@@ -104,6 +106,14 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
             ),
         )
+        if (
+            self._companion_activity is not None
+            and use_personal_facts
+            and not is_rp
+            and not request.outgoing
+        ):
+            if activity_context := await self._companion_activity.context(user_id):
+                state_context.append(activity_context)
         if not is_rp and mood != "horny" and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if opinion := opinion_context(own_message):
@@ -169,10 +179,22 @@ class ReplyContextBuilder(ReplyPrompts):
                 "В этом личном чате тебе доступны search_source и read_source для поиска и чтения "
                 "исходников Дельты. Отдельная копия установленной версии доступна под project/: "
                 "project/VERSION.json содержит ревизию и список файлов; там же доступны "
-                "промпты, лор, документация и код Mini App. Сначала ищи путь через search_source, "
-                "затем читай read_source постранично. Не проси прислать доступный файл и не говори, "
+                "промпты, лор, документация и код Mini App. Для списка путей используй list_source "
+                "с prefix каталога, не трать обращения на большой VERSION.json. По содержимому "
+                "ищи через search_source; до трёх известных файлов можно прочитать read_source_files. "
+                "Большой файл дочитывай read_source с offset=next_offset. complete=false означает, "
+                "что прочитан только фрагмент. Не проси прислать доступный файл и не говори, "
                 "что можешь читать только Python. Если отдельная копия ещё не опубликована, "
                 "скажи об этом по результату инструмента. Для вывода о коде сначала прочитай нужный фрагмент. "
+                "При сомнении о собственной механике можешь сам точечно обратиться к коду "
+                "во время ответа, без отдельной команды или разрешения на чтение. "
+                "Если переданных сведений достаточно, лишний просмотр не нужен. "
+                "Карта исходников: project/docs/source-map.md. Собственное базовое тело — "
+                "project/src/protogen_delta/config/prompts/personality/body.txt; лор вида — "
+                "project/src/protogen_delta/config/prompts/personality/protogen_lore.txt; "
+                "характер — project/src/protogen_delta/config/prompts/personality/core.txt. "
+                "core/appearance_profile.py — анкета поведения, а документация про одежду "
+                "в анализаторе артов не описывает твоё тело. Не путай эти назначения. "
                 "Доступа к .env, ключам, базам данных, shell и изменению файлов нет. "
                 "Обзор — рекомендации, тесты не запускались."
             )

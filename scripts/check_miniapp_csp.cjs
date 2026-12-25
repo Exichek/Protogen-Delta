@@ -15,14 +15,20 @@ async function main() {
   const server = http.createServer((request,response) => {
     if(request.url === '/') {
       response.writeHead(200,headers);response.end(fs.readFileSync(path.join(root,'index.html')));
-    } else if(request.url === '/static/app.js') {
-      response.writeHead(200,{'Content-Type':'application/javascript','X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,'app.js')));
+    } else if(/^\/static\/(app|keepsakes|companion-activity)\.js$/.test(request.url)) {
+      response.writeHead(200,{'Content-Type':'application/javascript','X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,path.basename(request.url))));
     } else if(/^\/static\/delta-face(?:\.(?:js|css)|-(?:head|paws)\.webp)$/.test(request.url)) {
       const type=request.url.endsWith('.js')?'application/javascript':request.url.endsWith('.css')?'text/css':'image/webp';
       response.writeHead(200,{'Content-Type':type,'X-Content-Type-Options':'nosniff'});response.end(fs.readFileSync(path.join(root,path.basename(request.url))));
     } else if(request.url === '/api/profile') {
       assert.equal(request.headers['x-telegram-init-data'],'synthetic');
       response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify(profile));
+    } else if(request.url === '/api/keepsakes') {
+      assert.equal(request.headers['x-telegram-init-data'],'synthetic');
+      response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({entries:[],generation:0,limit:200,max_file_bytes:20971520}));
+    } else if(request.url === '/api/activity') {
+      assert.equal(request.headers['x-telegram-init-data'],'synthetic');
+      response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify({enabled:false,entries:[],attempts_today:0,daily_limit:2}));
     } else {
       response.writeHead(404);response.end();
     }
@@ -45,6 +51,10 @@ async function main() {
     assert(!response.headers()['content-security-policy'].split(';').find(rule=>rule.trim().startsWith('script-src')).includes('unsafe-inline'));
     await page.waitForFunction(()=>document.querySelector('#hello').textContent.includes('42'));
     assert.equal(sdkRequests,1);
+    await page.locator('#tab-chest').click();
+    await page.locator('#chest-entries').getByText('Пока пусто.',{exact:false}).waitFor();
+    await page.locator('#tab-memory').click();
+    await page.getByText('Выключено. Новые занятия не запускаются.',{exact:true}).waitFor();
     await page.locator('#tab-translate').click();
     await page.locator('#translation-input').fill('Hello');
     assert(await page.locator('#translation-submit').isEnabled());

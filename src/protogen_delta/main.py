@@ -48,6 +48,7 @@ from protogen_delta.handlers.favorites import create_favorites_router
 from protogen_delta.handlers.help import create_help_router
 from protogen_delta.handlers.image_source import create_image_source_router
 from protogen_delta.handlers.input_batches import InputBatchMiddleware
+from protogen_delta.handlers.keepsakes import KeepsakeMiddleware
 from protogen_delta.handlers.llm_budget import LlmUserMiddleware
 from protogen_delta.handlers.media import create_media_router
 from protogen_delta.handlers.memory import create_memory_router
@@ -72,6 +73,7 @@ from protogen_delta.miniapp.server import MiniAppServer
 from protogen_delta.miniapp.tools import MiniAppTools
 from protogen_delta.repositories.art_sources import ArtSourcesRepository
 from protogen_delta.repositories.code_reviews import CodeReviewsRepository
+from protogen_delta.repositories.companion_activity import CompanionActivityRepository
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
 from protogen_delta.repositories.dialogue_archive import DialogueArchiveRepository
@@ -82,6 +84,7 @@ from protogen_delta.repositories.initiative import InitiativeRepository
 from protogen_delta.repositories.initiative_followups import (
     InitiativeFollowupsRepository,
 )
+from protogen_delta.repositories.keepsakes import KeepsakesRepository
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
@@ -96,6 +99,7 @@ from protogen_delta.repositories.web_api_usage import WebApiUsageRepository
 from protogen_delta.services.audio_understanding import AudioUnderstandingService
 from protogen_delta.services.capabilities import build_capabilities
 from protogen_delta.services.code_review import CodeReviewService
+from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.creator_messages import CreatorMessageService
 from protogen_delta.services.deepseek import DeepSeekService
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
@@ -106,6 +110,7 @@ from protogen_delta.services.fetishes import FetishRoleClassifier
 from protogen_delta.services.image_source import ImageSourceService
 from protogen_delta.services.insults import InsultClassifier
 from protogen_delta.services.interaction_classification import InteractionClassifier
+from protogen_delta.services.keepsakes import KeepsakeService
 from protogen_delta.services.llm_budget_alerts import LlmBudgetAlerts
 from protogen_delta.services.market_advisor import MarketAdvisor
 from protogen_delta.services.market_data import MarketDataService
@@ -205,6 +210,7 @@ async def main() -> None:
     reminders: ReminderService | None = None
     dialogue_archive: DialogueArchiveService | None = None
     code_reviews: CodeReviewService | None = None
+    companion_activity: CompanionActivityService | None = None
     input_batches: InputBatchMiddleware | None = None
     budget_alerts: LlmBudgetAlerts | None = None
     reply_supplements: ReplySupplements | None = None
@@ -377,6 +383,9 @@ async def main() -> None:
             proxy_url=settings.telegram_proxy_url,
         )
         web_images = WebImages(bot, proxy_url=settings.telegram_proxy_url)
+        keepsakes = KeepsakeService(
+            bot, KeepsakesRepository(settings.data_dir), native_work
+        )
         deepseek = DeepSeekService(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
@@ -390,6 +399,7 @@ async def main() -> None:
                 default_registry(
                     github_reader=github_reader,
                     web_images=web_images,
+                    keepsakes=keepsakes,
                     source_access=source_access,
                     favorites=favorites if settings.favorites_user_ids else None,
                     proxy_url=settings.telegram_proxy_url,
@@ -433,6 +443,16 @@ async def main() -> None:
         )
 
         deepseek.set_usage_repository(usage_repository)
+        companion_activity = CompanionActivityService(
+            CompanionActivityRepository(settings.data_dir),
+            deepseek,
+            user_states,
+            source_access,
+        )
+        for owner in settings.code_review_user_ids:
+            await companion_activity.repository.ensure(
+                owner, user_states.wall_clock(), enabled=True
+            )
         market_advisor = (
             MarketAdvisor(
                 MarketDataService(
@@ -456,6 +476,11 @@ async def main() -> None:
         )
 
         async def clear_extra_memory(user_id: int) -> None:
+            await keepsakes.clear(user_id)
+            if companion_activity is not None:
+                await companion_activity.repository.clear(
+                    user_id, user_states.wall_clock()
+                )
             if market_advisor is not None:
                 await market_advisor.clear(user_id)
             await github_reader.clear_user(user_id)
@@ -487,6 +512,7 @@ async def main() -> None:
             min_replies=settings.sticker_min_replies,
         )
         dispatcher.workflow_data.update({"sticker_service": sticker_service})
+        dispatcher.message.outer_middleware(KeepsakeMiddleware())
         if settings.face_gifs_enabled:
             dispatcher.message.outer_middleware(
                 FaceGifMiddleware(FaceGifService(bot, outgoing=outgoing_messages))
@@ -512,6 +538,8 @@ async def main() -> None:
             creator_id=settings.creator_id,
             creator_ids=settings.recognized_creator_ids,
             source_access=source_access,
+            keepsakes=keepsakes,
+            companion_activity=companion_activity,
             creator_messages=creator_messages,
             reply_transform=sticker_service.correct_reply,
             release_journal=release_journal,
@@ -762,6 +790,8 @@ async def main() -> None:
                 input_operations=input_operations,
                 on_mode_change=on_mode_change,
                 tools=mini_app_tools,
+                keepsakes=keepsakes,
+                companion_activity=companion_activity,
                 native_work=native_work,
                 llm_usage=usage_repository,
                 runtime_health=health,
@@ -812,10 +842,13 @@ async def main() -> None:
         budget_alerts.start()
         dialogue_archive.start()
         code_reviews.start()
+        companion_activity.start()
 
         await dispatcher.start_polling(bot, tasks_concurrency_limit=32)
     finally:
         health.stop()
+        if companion_activity is not None:
+            await companion_activity.close()
         if budget_alerts is not None:
             await budget_alerts.close()
         if input_batches is not None:

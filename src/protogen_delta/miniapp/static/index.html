@@ -236,6 +236,15 @@
     .delta-arousal-value {display:flex;align-items:center;gap:8px;min-width:0}
     .delta-arousal-value meter {width:100%;min-width:0}
     #delta-arousal-value {min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
+    .tabs {grid-template-columns:repeat(7,minmax(78px,1fr))}
+    .keepsake-row {padding:16px 0;border-bottom:1px solid #ffffff15;overflow-wrap:anywhere}
+    .keepsake-row h3 {margin:0 0 6px;font-size:17px}
+    .keepsake-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    .keepsake-actions button {width:auto;margin:0;padding:9px 13px;font-size:13px}
+    .keepsake-origin {display:inline-block;padding:3px 8px;border-radius:20px;background:#a35bff22;color:#c5a5ff;font-size:12px}
+    #chest-drop {padding:22px;border:1px dashed #a477ce88;border-radius:16px;text-align:center;margin:14px 0}
+    #chest-drop.drag {background:#a35bff18;border-color:#c49bff}
+    #chest-preview {white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;font:14px/1.6 monospace}
   </style>
 </head>
 <body>
@@ -247,6 +256,7 @@
     <button id="tab-markets" role="tab" aria-controls="markets-panel" aria-selected="false">Рынки</button>
     <button id="tab-weather" role="tab" aria-controls="weather-panel" aria-selected="false">Погода</button>
     <button id="tab-memory" role="tab" aria-controls="memory-panel" aria-selected="false">Память</button>
+    <button id="tab-chest" role="tab" aria-controls="chest-panel" aria-selected="false">Шкатулка</button>
   </nav>
 </div>
 <main>
@@ -259,6 +269,33 @@
     <button class="delta-face-current" type="button">Текущее настроение</button>
   </dialog>
 
+  <div id="chest-panel" role="tabpanel" aria-labelledby="tab-chest" hidden>
+    <h2>Шкатулка воспоминаний</h2>
+    <p class="muted">Файлы хранятся в Telegram и доступны Дельте, даже когда компьютер выключен. На сервере остаются только названия и небольшие описания.</p>
+    <section class="card">
+      <h3>Добавить что-то важное</h3>
+      <div id="chest-drop"><input id="chest-file" type="file" hidden><button id="chest-choose" type="button">Выбрать файл</button><p id="chest-file-label" class="muted">Или перетащи сюда файл любого типа до 20 МБ</p></div>
+      <label for="chest-description">Что здесь важно</label><textarea id="chest-description" rows="2" maxlength="600" placeholder="Необязательное описание для Дельты"></textarea>
+      <button id="chest-upload" type="button" disabled>Положить в шкатулку</button>
+      <p class="muted">Хранить можно любой формат. Для чтения текста поддерживаются текстовые файлы, PDF, DOCX, XLSX и ZIP. Неподдерживаемый файл можно получить обратно в чате.</p>
+    </section>
+    <section class="card">
+      <details><summary>Сохранить текстовую заметку</summary>
+        <label for="chest-note-title">Название</label><input id="chest-note-title" maxlength="150" placeholder="Наш маленький момент">
+        <label for="chest-note-text">Текст</label><textarea id="chest-note-text" rows="4" maxlength="8000" placeholder="Что хочется оставить в шкатулке"></textarea>
+        <button id="chest-note-save" type="button">Сохранить заметку</button>
+      </details>
+      <p class="muted">Дельта тоже может иногда сохранять важные заметки или вложение текущего разговора. Такие записи отмечены его именем.</p>
+    </section>
+    <section class="card">
+      <div class="keepsake-actions"><button id="chest-refresh" type="button">Обновить</button><button id="chest-clear" class="danger" type="button">Очистить шкатулку</button></div>
+      <label for="chest-search">Найти воспоминание</label><input id="chest-search" type="search" placeholder="Название или описание">
+      <p id="chest-count" class="muted"></p><p id="chest-status" role="status" aria-live="polite"></p>
+      <div id="chest-entries"></div>
+      <p class="muted">Удаление и очистка убирают записи из шкатулки. Исходные сообщения с файлами остаются в переписке Telegram; их можно удалить там отдельно. «Получить в чате» позволит скачать файл на устройство.</p>
+    </section>
+    <section id="chest-preview-card" class="card" hidden><h3 id="chest-preview-title">Фрагмент файла</h3><pre id="chest-preview"></pre><p id="chest-preview-notice" class="muted"></p><button id="chest-preview-close" type="button">Закрыть просмотр</button></section>
+  </div>
   <div id="memory-panel" role="tabpanel" aria-labelledby="tab-memory" hidden>
     <h2>Память и настроение</h2>
     <section class="card">
@@ -270,6 +307,14 @@
       <p class="muted">Чтобы сохранить эпизод, напиши в личном чате <code>Запомни наш момент: «Мы придумали имя для робота»</code>. Список можно открыть фразой «Покажи наши общие моменты».</p>
       <label><input id="delta-articles" type="checkbox" disabled> Разрешить статьи, когда Дельта пишет сам</label>
       <button id="delta-refresh" type="button">Обновить</button><p id="delta-memory-status" role="status"></p>
+    </section>
+    <section class="card" id="activity-card">
+      <h3>Чем занимался Дельта</h3>
+      <label><input id="activity-enabled" type="checkbox" disabled>Фоновые занятия</label>
+      <p class="muted">Дельта иногда читает доступные материалы и сохраняет короткий итог. До двух обращений к модели в сутки, после паузы в общении; между занятиями — не менее шести часов. Первое — не раньше чем через полчаса.</p>
+      <p class="muted">Результаты понемногу влияют на интерес, уверенность, тревогу и усталость. Это журнал выполненных занятий, а не непрерывный внутренний монолог. Сообщения в чат автоматически не отправляются.</p>
+      <p id="activity-status" role="status" aria-live="polite"></p><div id="activity-entries"></div>
+      <div class="keepsake-actions"><button id="activity-refresh" type="button">Обновить журнал</button><button id="activity-clear" type="button">Очистить и остановить</button></div>
     </section>
   </div>
   <div id="rp-panel" role="tabpanel" aria-labelledby="tab-rp">
@@ -584,6 +629,8 @@
 </main>
 <script src="/static/delta-face.js" defer></script>
 <script src="/static/app.js" defer></script>
+<script src="/static/keepsakes.js" defer></script>
+<script src="/static/companion-activity.js" defer></script>
 <script src="/static/fullscreen.js" defer></script>
 <script src="/static/markets.js" defer></script>
 <script src="/static/maplibre.js" defer></script>

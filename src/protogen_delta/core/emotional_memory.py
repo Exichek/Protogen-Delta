@@ -22,6 +22,10 @@ EVENT_LABELS = {
     "conflict": "резкая реплика или конфликт",
     "sadness": "пользователь сообщил о грусти",
     "worry": "пользователь сообщил о тревоге",
+    "activity_interest": "самостоятельное чтение вызвало интерес",
+    "activity_progress": "самостоятельное занятие помогло разобраться",
+    "activity_uncertain": "после чтения остался открытый вопрос",
+    "activity_tired": "после занятия появилась небольшая усталость",
 }
 
 
@@ -111,6 +115,14 @@ class EmotionalMemory:
                 self.adjust(sadness=0.025, joy=-0.015)
             elif kind == "worry":
                 self.adjust(anxiety=0.03)
+            elif kind == "activity_interest":
+                self.adjust(curiosity=0.006, confidence=0.002)
+            elif kind == "activity_progress":
+                self.adjust(confidence=0.006, curiosity=0.003, joy=0.003)
+            elif kind == "activity_uncertain":
+                self.adjust(anxiety=0.003, curiosity=0.003, confidence=-0.002)
+            elif kind == "activity_tired":
+                self.adjust(tiredness=0.004, curiosity=-0.002)
             self.events.append(EmotionalEvent(kind, at, creator, source))
         self.events = self.events[-8:]
         self.adjust(tiredness=0.001)

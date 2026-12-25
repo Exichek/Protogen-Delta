@@ -13,5 +13,11 @@ exports.readMiniAppHtml = () => {
   ).replace(
     '<script src="/static/app.js" defer></script>',
     () => `<script>${fs.readFileSync(path.join(root, 'app.js'), 'utf8')}</script>`
+  ).replace(
+    '<script src="/static/keepsakes.js" defer></script>',
+    () => `<script>${fs.readFileSync(path.join(root, 'keepsakes.js'), 'utf8')}</script>`
+  ).replace(
+    '<script src="/static/companion-activity.js" defer></script>',
+    () => `<script>${fs.readFileSync(path.join(root, 'companion-activity.js'), 'utf8')}</script>`
   );
 };

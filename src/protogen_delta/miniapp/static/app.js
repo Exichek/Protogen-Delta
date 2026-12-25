@@ -462,7 +462,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     catch(error){articles.checked=!articles.checked;memoryStatus.textContent=error.message;}
     finally{articles.disabled=false;memoryBusy=false;}
   });
-  const panels=["rp","tools","translate","markets","weather","memory"];
+  const panels=["rp","tools","translate","markets","weather","memory","chest"];
   for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
     if(name==="memory")loadMemory();
     for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }

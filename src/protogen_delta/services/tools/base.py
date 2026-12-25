@@ -14,6 +14,20 @@ logger = logging.getLogger(__name__)
 ToolHandler = Callable[[dict[str, str]], Awaitable[dict[str, Any]]]
 
 
+def _argument_limit(name: str, key: str) -> int:
+    if name == "read_source_files" and key == "paths":
+        return 800
+    if name == "save_keepsake_note" and key == "text":
+        return 8000
+    if name == "save_keepsake_attachment" and key == "description":
+        return 600
+    if key == "url" and (
+        name in {"fetch_web_page", "send_web_image"} or name.startswith("github_")
+    ):
+        return 2048
+    return 200
+
+
 @dataclass(frozen=True)
 class Tool:
     """Описывать один разрешённый модели внешний инструмент."""
@@ -71,7 +85,9 @@ class ToolExecutor:
         started = perf_counter()
         outcome = "error"
         try:
-            if name not in self.registry.tools or len(raw_arguments) > 4096:
+            if name not in self.registry.tools or len(raw_arguments) > (
+                60000 if name == "save_keepsake_note" else 4096
+            ):
                 raise ValueError("Неизвестный инструмент или слишком большие аргументы")
             tool = self.registry.tools[name]
             args = json.loads(raw_arguments)
@@ -81,16 +97,7 @@ class ToolExecutor:
                 or set(tool.required) - set(args)
                 or any(
                     not isinstance(value, str)
-                    or len(value)
-                    > (
-                        2048
-                        if key == "url"
-                        and (
-                            name in {"fetch_web_page", "send_web_image"}
-                            or name.startswith("github_")
-                        )
-                        else 200
-                    )
+                    or len(value) > _argument_limit(name, key)
                     for key, value in args.items()
                 )
             ):

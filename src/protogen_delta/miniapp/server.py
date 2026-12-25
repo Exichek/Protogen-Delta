@@ -17,7 +17,9 @@ from protogen_delta.miniapp.auth import (
     MiniAppUser,
     validate_init_data,
 )
+from protogen_delta.miniapp.companion_activity import CompanionActivityRoutes
 from protogen_delta.miniapp.conversion import ConversionRoutes
+from protogen_delta.miniapp.keepsakes import KeepsakeRoutes
 from protogen_delta.miniapp.lightning import LightningRoutes
 from protogen_delta.miniapp.markets import MarketRoutes
 from protogen_delta.miniapp.profiles import ProfileRoutes
@@ -26,7 +28,9 @@ from protogen_delta.miniapp.tools import MiniAppTools
 from protogen_delta.miniapp.weather import WeatherRoutes
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.services.blocking_work import WorkRunner
+from protogen_delta.services.companion_activity import CompanionActivityService
 from protogen_delta.services.fetishes import FetishTriggers
+from protogen_delta.services.keepsakes import KeepsakeService
 from protogen_delta.services.market_advisor import MarketAdvisor
 from protogen_delta.services.media_conversion import MediaConversionService
 from protogen_delta.services.memory import MemoryService
@@ -59,6 +63,8 @@ class MiniAppServer:
         market_advisor: MarketAdvisor | None = None,
         weather_proxy_url: str | None = None,
         foreca_api_key: str | None = None,
+        keepsakes: KeepsakeService | None = None,
+        companion_activity: CompanionActivityService | None = None,
     ) -> None:
         if not host.strip():
             raise ValueError("host не может быть пустым")
@@ -96,6 +102,10 @@ class MiniAppServer:
         )
         self._tool_routes = ToolRoutes(self._authenticate, tools, worker)
         self._conversion = ConversionRoutes(self._authenticate, self._media_converter)
+        self._keepsakes = KeepsakeRoutes(self._authenticate, keepsakes)
+        self._companion_activity = CompanionActivityRoutes(
+            self._authenticate, companion_activity
+        )
         if self._runtime_health is not None:
             self._runtime_health.add_diagnostics(
                 "converter", self._media_converter.snapshot
@@ -117,6 +127,8 @@ class MiniAppServer:
                     self._face_asset,
                 ),
                 web.get("/static/markets.js", self._market_javascript),
+                web.get("/static/keepsakes.js", self._keepsake_javascript),
+                web.get("/static/companion-activity.js", self._activity_javascript),
                 web.get("/api/usage", self._get_usage),
                 web.get("/health", self._health),
             ]
@@ -125,6 +137,8 @@ class MiniAppServer:
         application.add_routes(self._tool_routes.routes())
         application.add_routes(self._archives.routes())
         application.add_routes(self._conversion.routes())
+        application.add_routes(self._keepsakes.routes())
+        application.add_routes(self._companion_activity.routes())
         application.add_routes(
             MarketRoutes(self._authenticate, self._market_advisor).routes()
         )
@@ -219,6 +233,26 @@ class MiniAppServer:
             text=files("protogen_delta.miniapp.static")
             .joinpath("app.js")
             .read_text(encoding="utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _keepsake_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("keepsakes.js")
+            .read_text("utf-8"),
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    async def _activity_javascript(self, request: web.Request) -> web.Response:
+        del request
+        return web.Response(
+            text=files("protogen_delta.miniapp.static")
+            .joinpath("companion-activity.js")
+            .read_text("utf-8"),
             content_type="application/javascript",
             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
         )
