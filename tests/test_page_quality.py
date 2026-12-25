@@ -19,6 +19,9 @@ def test_browser_warning_is_not_evidence_but_article_is() -> None:
         "Your browser seems to be outdated. Please, update it or try a different one."
     )
     assert page_is_placeholder("GOG Forum", text)
+    assert page_is_placeholder(
+        "GOG Forum", "It seems that you're using an outdated browser. Please update it."
+    )
     assert not page_is_placeholder(
         "JavaScript tutorial", "Detailed guide. " * 500 + "Please enable JavaScript"
     )

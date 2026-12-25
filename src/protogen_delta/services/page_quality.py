@@ -8,6 +8,7 @@ _TITLE = re.compile(
 )
 _NOTICE = re.compile(
     r"your browser (?:seems to be |is )(?:outdated|too old|not supported)|"
+    r"(?:outdated|unsupported) browser|browser.{0,30}out.of.date|"
     r"please[,. ]+(?:update your browser|enable javascript)|"
     r"checking your browser|verify (?:that )?you are human|"
     r"ваш браузер устарел|проверяем ваш браузер|подтвердите, что вы человек",
