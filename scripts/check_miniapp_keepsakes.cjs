@@ -11,7 +11,7 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {window.nextConfirm=true; window.Telegram={WebApp:{initData:'test-init',ready(){},expand(){},showConfirm(text,callback){callback(window.nextConfirm);}}};});
     let entries=[], generation=0, sent=0, enabled=false;
-    const malicious='<img src=x onerror=window.pwned=1>.txt';
+    const malicious='<img src=x onerror=window.pwned=1>'+ 'a'.repeat(100)+'.txt';
     await page.route('**/*', async route => {
       const request=route.request(), url=new URL(request.url()), path=url.pathname, method=request.method();
       if(url.hostname==='telegram.org')return route.fulfill({contentType:'application/javascript',body:''});
@@ -66,7 +66,8 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
     await page.locator('#chest-search').fill('');
     for (const width of [320,375,1280]) {
       await page.setViewportSize({width,height:900});
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const layout=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('#chest-panel *')].filter(el=>el.getBoundingClientRect().right>innerWidth||el.scrollWidth>el.clientWidth).slice(0,8).map(el=>el.id||el.tagName)}));
+      assert(layout.scrollWidth<=layout.width,JSON.stringify(layout));
     }
     await page.setViewportSize({width:375,height:900});
     if(process.env.MINIAPP_SCREENSHOT)await page.screenshot({path:process.env.MINIAPP_SCREENSHOT,fullPage:true});
