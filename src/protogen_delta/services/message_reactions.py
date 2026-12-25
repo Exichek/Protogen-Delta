@@ -40,7 +40,7 @@ def choose_message_reaction(text: str, reply: str, state: UserState) -> str | No
     """Одного накопленного настроения недостаточно: нужен повод в этой реплике."""
     visible = _PROTECTED.sub(" ", text).strip()
     answer = _PROTECTED.sub(" ", reply).strip()
-    if not visible or not answer or _DECLINE.search(visible) or state.mood == "horny":
+    if not visible or not answer or _DECLINE.search(visible):
         return None
     memory = state.emotions.memory
     warmth = state.emotions.warmth
@@ -60,6 +60,20 @@ def choose_message_reaction(text: str, reply: str, state: UserState) -> str | No
         warmth >= 0.1 or state.mood == "sweet"
     ):
         return "❤"
+    if (
+        warmth >= 0.1
+        and re.search(
+            r"\b(?:ты\s+(?:такой\s+)?(?:хорош\w*|мил\w*)|мне\s+нравится|"
+            r"с\s+тобой\s+(?:приятно|интереснее)|молодец)\b",
+            visible,
+            re.I,
+        )
+        and re.search(r"\b(?:приятно|спасибо|нравится|обнимаю|рад)\b", answer, re.I)
+    ):
+        return "❤"
+    if visible.strip() in {":3", "^^", "^_^", "><", ":)"} and warmth >= 0.25:
+        if answer_tags.intersection({"playful", "happy", "love", "cuddle"}):
+            return "❤"
     if "laugh" in tags and (
         "laugh" in answer_tags or state.emotions.playfulness >= 0.2
     ):
@@ -89,7 +103,7 @@ def choose_message_reaction(text: str, reply: str, state: UserState) -> str | No
 @dataclass(slots=True)
 class _ReactionState:
     last_attempt: float = -math.inf
-    messages: int = 3
+    messages: int = 2
     seen: deque[int] = field(default_factory=lambda: deque(maxlen=32))
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -102,8 +116,8 @@ class MessageReactionService:
         bot: Bot,
         states: UserStateStore,
         *,
-        chance: float = 0.35,
-        cooldown_seconds: float = 120,
+        chance: float = 0.55,
+        cooldown_seconds: float = 60,
         clock: Callable[[], float] = monotonic,
         random_value: Callable[[], float] = random.random,
     ) -> None:
@@ -150,7 +164,7 @@ class MessageReactionService:
             recent.seen.append(message.message_id)
             recent.messages += 1
             now = self._clock()
-            if now - recent.last_attempt < self._cooldown or recent.messages < 3:
+            if now - recent.last_attempt < self._cooldown or recent.messages < 2:
                 return None
             emoji = choose_message_reaction(text, reply, self._states.get(user_id))
             if emoji is None or self._random() >= self._chance:

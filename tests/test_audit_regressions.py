@@ -251,6 +251,9 @@ def test_prompt_update_preserves_all_text_outside_initiative_description() -> No
     adult_previous = json.loads(
         (folder / "adult_prompt_update_baseline.json").read_text("utf-8")
     )["sections"]
+    style_previous = json.loads(
+        (folder / "behavior_prompt_before_chat_style.json").read_text("utf-8")
+    )["sections"]
     assert [case["arguments"] for case in old["cases"]] == [
         case["arguments"] for case in current["cases"]
     ]
@@ -278,7 +281,7 @@ def test_prompt_update_preserves_all_text_outside_initiative_description() -> No
         reconstructed = prompt.replace(new_section, old_section, 1)
         # Пользователь отдельно заменил эти два файла. Для исторического SHA
         # вернуть именно прежние секции, не переписывая исходный эталон.
-        for name, previous in adult_previous.items():
+        for name, previous in {**adult_previous, **style_previous}.items():
             section = load_prompt(name)
             if section in reconstructed:
                 assert reconstructed.count(section) == 1

@@ -1,6 +1,7 @@
 """SQLite-хранилище эпизодической памяти и проактивного общения."""
 
 import asyncio
+import json
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -12,6 +13,7 @@ from random import uniform
 from typing import Literal
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.emoticons import STYLE_KEY, TOKENS, decode_emoticons
 from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
     QUIET_RESUME_MIN_SECONDS,
@@ -100,6 +102,41 @@ class MemoriesRepository:
                     (user_id,),
                 )
             )
+
+    async def emoticon_style(
+        self, user_id: int, tokens: tuple[str, ...], preference: str | None = None
+    ) -> dict[str, str]:
+        """Обновить окно привычек атомарно, не записывая исходные сообщения."""
+
+        def update() -> dict[str, str]:
+            with closing(self._connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                values = dict(
+                    db.execute(
+                        "SELECT field,value FROM shared_decisions WHERE user_id=? "
+                        "AND field IN (?, 'emoji')",
+                        (user_id, STYLE_KEY),
+                    )
+                )
+                recent = decode_emoticons(values.get(STYLE_KEY, "[]"))
+                changes = []
+                if tokens:
+                    recent = (*recent, *(token for token in tokens if token in TOKENS))[
+                        -96:
+                    ]
+                    changes.append((STYLE_KEY, json.dumps(recent, ensure_ascii=False)))
+                if preference is not None:
+                    changes.append(("emoji", preference))
+                for key, value in changes:
+                    db.execute(
+                        "INSERT INTO shared_decisions(user_id,field,value) VALUES(?,?,?) "
+                        "ON CONFLICT(user_id,field) DO UPDATE SET value=excluded.value",
+                        (user_id, key, value),
+                    )
+                    values[key] = value
+                return values
+
+        return await asyncio.to_thread(update)
 
     async def clear_decisions(self, user_id: int) -> None:
         def clear() -> None:

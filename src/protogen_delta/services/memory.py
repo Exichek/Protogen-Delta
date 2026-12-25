@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Sequence
 from time import time
 from typing import Callable
 
+from protogen_delta.core.emoticons import extract_emoticons
 from protogen_delta.core.initiative_followup import (
     closed_followup_topics,
     closes_followups,
@@ -67,6 +68,18 @@ class MemoryService:
 
     async def clear_decisions(self, user_id: int) -> None:
         await self._repository.clear_decisions(user_id)
+
+    async def emoticon_style(
+        self, user_id: int, messages: Sequence[str]
+    ) -> dict[str, str]:
+        tokens: list[str] = []
+        preference = None
+        for text in messages[:8]:
+            tokens.extend(extract_emoticons(text))
+            change = decision(text, None, user_id)
+            if change and change[0] == "emoji":
+                preference = change[1]
+        return await self._repository.emoticon_style(user_id, tuple(tokens), preference)
 
     async def observe_facts(self, user_id: int, text: str) -> FactsUpdate:
         if self.facts is None or decision(text, None, user_id):

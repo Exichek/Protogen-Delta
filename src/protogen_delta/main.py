@@ -482,7 +482,9 @@ async def main() -> None:
         )
         dispatcher.workflow_data.update({"sticker_service": sticker_service})
         if settings.face_gifs_enabled:
-            dispatcher.message.outer_middleware(FaceGifMiddleware(FaceGifService(bot)))
+            dispatcher.message.outer_middleware(
+                FaceGifMiddleware(FaceGifService(bot, outgoing=outgoing_messages))
+            )
         response_engine = ResponseEngine(
             web_images=web_images,
             code_reviews=code_reviews,

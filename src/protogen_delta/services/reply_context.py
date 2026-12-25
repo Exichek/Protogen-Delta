@@ -4,6 +4,7 @@ import logging
 import re
 
 from protogen_delta.core.conversation_safety import reference_is_child
+from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
@@ -376,6 +377,33 @@ class ReplyContextBuilder(ReplyPrompts):
                             1,
                             "Сохранить договорённость не удалось. Не подтверждай запись.",
                         )
+        if (
+            self._memory is not None
+            and use_personal_facts
+            and remember_history
+            and not fact_update.forgotten
+            and not fact_update.failed
+            and not request.outgoing
+            and not images
+            and attachment_text is None
+            and not request.model_message_override
+        ):
+            own_messages = tuple(
+                source.text
+                for source in request.sources
+                if source.allow_controls
+                and source.allow_facts
+                and not source.reply_target_present
+            )
+            if own_messages:
+                try:
+                    style = await self._memory.emoticon_style(user_id, own_messages)
+                    if isinstance(style, dict):
+                        guidance = emoticon_guidance(style, tuple(user_state.history))
+                        if guidance:
+                            state_context.append(guidance)
+                except Exception:
+                    logger.warning("Недоступна память смайликов")
         if is_rp and adult_allowed and current_fetishes:
             user_state.roleplay_fetishes = tuple(
                 dict.fromkeys((*user_state.roleplay_fetishes, *current_fetishes))

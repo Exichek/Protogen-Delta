@@ -14,6 +14,7 @@ from protogen_delta.core.conversation_safety import (
     is_scene_stop,
     reference_is_child,
 )
+from protogen_delta.core.face_gifs import own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
 from protogen_delta.core.llm_budget import LlmBudgetError, user_scoped
 from protogen_delta.core.log_context import bind_log_context
@@ -1117,8 +1118,17 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         model_message_override = request.model_message_override
         user_message = gates.user_message
         prompt, history = context.prompt, context.history
+        self_face_question = (
+            not images
+            and attachment_text is None
+            and model_message_override is None
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+            and own_face_question(user_message, history.recent)
+        )
         if (
             not images
+            and not self_face_question
             and attachment_text is None
             and model_message_override is None
             and request.use_personal_facts
@@ -1163,6 +1173,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         web_followup = (
             resolve_web_followup(user_message, history.recent)
             if not images
+            and not self_face_question
             and attachment_text is None
             and model_message_override is None
             and not gates.is_rp
@@ -1193,6 +1204,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     and bool(request.controls)
                 ),
             )
+            if self_face_question:
+                tool_names -= {"web_search", "fetch_web_page", "send_web_image"}
+                prompt += (
+                    "\nВопрос относится к подтверждённой собственной GIF-мимике Дельты. "
+                    "Используй запись приложения и сведения о базовом образе; "
+                    "для узнавания своего персонажа внешний источник не требуется."
+                )
             if not web_image_delivery_available():
                 tool_names -= {"send_web_image"}
             if "send_web_image" in tool_names:

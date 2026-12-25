@@ -5,6 +5,8 @@ import json
 from aiogram import Bot
 from aiogram.types import Message
 
+from protogen_delta.core.face_gifs import face_gif_reply
+
 
 def telegram_reply_context(message: Message, bot: Bot | None) -> str:
     """Описать одну доступную цитату; не читать вложенные ответы и чужие чаты."""
@@ -40,8 +42,21 @@ def telegram_reply_context(message: Message, bot: Bot | None) -> str:
         },
         ensure_ascii=False,
     )
+    face = (
+        face_gif_reply.get()
+        if own and replied is not None and replied.animation is not None
+        else None
+    )
     return (
-        "Пользователь указывает на конкретное сообщение или выбранную цитату в Telegram. "
+        (
+            (
+                face
+                + "\nЭто подтверждённая запись приложения о содержимом своей анимации.\n"
+            )
+            if face
+            else ""
+        )
+        + "Пользователь указывает на конкретное сообщение или выбранную цитату в Telegram. "
         + (
             "Telegram подтверждает: исходное сообщение отправлено этим ботом. "
             "Не отрицай отправку и не называй его чужой перепиской. "

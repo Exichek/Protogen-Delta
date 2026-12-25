@@ -9,18 +9,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 from typing import Literal
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import FSInputFile, Message
 
+from protogen_delta.core.face_gifs import FACE_GIF_PREFIX, face_gif_receipt
 from protogen_delta.core.reply_capture import (
     current_reply_capture,
     current_reply_sources,
 )
 from protogen_delta.core.reply_outcome import reply_error
+from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
 
 logger = logging.getLogger(__name__)
 FaceEmotion = Literal[
@@ -104,12 +106,28 @@ class FaceGifService:
         *,
         cooldown_seconds: float = 180,
         clock: Callable[[], float] = monotonic,
+        outgoing: OutgoingMessagesRepository | None = None,
     ) -> None:
         if not math.isfinite(cooldown_seconds) or cooldown_seconds < 0:
             raise ValueError("Пауза между GIF должна быть неотрицательной")
         self._bot, self._clock, self._cooldown = bot, clock, cooldown_seconds
         self._chats: OrderedDict[int, _Chat] = OrderedDict()
         self._files: dict[FaceEmotion, str] = {}
+        self._outgoing = outgoing
+
+    async def describe_reply(self, message: Message) -> str | None:
+        replied = message.reply_to_message
+        if (
+            self._outgoing is None
+            or replied is None
+            or replied.animation is None
+            or replied.chat.id != message.chat.id
+            or replied.from_user is None
+            or replied.from_user.id != self._bot.id
+            or replied.forward_origin is not None
+        ):
+            return None
+        return await self._outgoing.face_gif(message.chat.id, replied.message_id)
 
     async def maybe_send(self, message: Message, reply: str, user_id: int) -> bool:
         sources = current_reply_sources.get()
@@ -168,5 +186,24 @@ class FaceGifService:
                 return False
             if result.animation is not None:
                 self._files[emotion] = result.animation.file_id
+            description = (
+                FACE_GIF_PREFIX
+                + FACE_LABELS[emotion]
+                + ". На GIF изображена собственная "
+                "тёмно-фиолетовая голова протогена Дельты с нанитным визором — его базовый образ, "
+                "не внешность пользователя и не случайный чужой персонаж."
+            )
+            face_gif_receipt.set(description)
+            if self._outgoing is not None:
+                try:
+                    await self._outgoing.record(
+                        message.chat.id,
+                        result.message_id,
+                        description,
+                        "face_gif",
+                        time(),
+                    )
+                except Exception:
+                    logger.warning("Не удалось записать происхождение GIF-мимики")
             logger.info("GIF emotion=%s outcome=sent", emotion)
             return True
