@@ -24,6 +24,7 @@ from protogen_delta.core.memory_search import (
     memory_index_text,
     memory_terms,
 )
+from protogen_delta.core.speech_style import SPEECH_KEY, decode_speech
 from protogen_delta.repositories.initiative import (
     DAILY_LIMIT,
     MIN_INTERVAL_SECONDS,
@@ -104,7 +105,13 @@ class MemoriesRepository:
             )
 
     async def emoticon_style(
-        self, user_id: int, tokens: tuple[str, ...], preference: str | None = None
+        self,
+        user_id: int,
+        tokens: tuple[str, ...],
+        preference: str | None = None,
+        *,
+        speech: tuple[int, ...] = (),
+        profanity: str | None = None,
     ) -> dict[str, str]:
         """Обновить окно привычек атомарно, не записывая исходные сообщения."""
 
@@ -114,8 +121,8 @@ class MemoriesRepository:
                 values = dict(
                     db.execute(
                         "SELECT field,value FROM shared_decisions WHERE user_id=? "
-                        "AND field IN (?, 'emoji')",
-                        (user_id, STYLE_KEY),
+                        "AND field IN (?, ?, 'emoji', 'style', 'profanity')",
+                        (user_id, STYLE_KEY, SPEECH_KEY),
                     )
                 )
                 recent = decode_emoticons(values.get(STYLE_KEY, "[]"))
@@ -127,6 +134,14 @@ class MemoriesRepository:
                     changes.append((STYLE_KEY, json.dumps(recent, ensure_ascii=False)))
                 if preference is not None:
                     changes.append(("emoji", preference))
+                if profanity is not None:
+                    changes.append(("profanity", profanity))
+                if speech:
+                    samples = (
+                        *decode_speech(values.get(SPEECH_KEY, "[]")),
+                        *(n for n in speech if type(n) is int and 0 <= n <= 15),
+                    )[-64:]
+                    changes.append((SPEECH_KEY, json.dumps(samples)))
                 for key, value in changes:
                     db.execute(
                         "INSERT INTO shared_decisions(user_id,field,value) VALUES(?,?,?) "

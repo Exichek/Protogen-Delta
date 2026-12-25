@@ -8,6 +8,7 @@ from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
+from protogen_delta.core.speech_style import speech_guidance
 from protogen_delta.core.user_state import ConversationTurn, UserStateStore
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.services.appearance_profile_context import (
@@ -166,7 +167,12 @@ class ReplyContextBuilder(ReplyPrompts):
         ):
             state_context.append(
                 "В этом личном чате тебе доступны search_source и read_source для поиска и чтения "
-                "пакетных Python-исходников Дельты. Для вывода о коде сначала прочитай нужный фрагмент. "
+                "исходников Дельты. Отдельная копия установленной версии доступна под project/: "
+                "project/VERSION.json содержит ревизию и список файлов; там же доступны "
+                "промпты, лор, документация и код Mini App. Сначала ищи путь через search_source, "
+                "затем читай read_source постранично. Не проси прислать доступный файл и не говори, "
+                "что можешь читать только Python. Если отдельная копия ещё не опубликована, "
+                "скажи об этом по результату инструмента. Для вывода о коде сначала прочитай нужный фрагмент. "
                 "Доступа к .env, ключам, базам данных, shell и изменению файлов нет. "
                 "Обзор — рекомендации, тесты не запускались."
             )
@@ -402,6 +408,8 @@ class ReplyContextBuilder(ReplyPrompts):
                         guidance = emoticon_guidance(style, tuple(user_state.history))
                         if guidance:
                             state_context.append(guidance)
+                        if speech_hint := speech_guidance(style):
+                            state_context.append(speech_hint)
                 except Exception:
                     logger.warning("Недоступна память смайликов")
         if is_rp and adult_allowed and current_fetishes:
@@ -720,8 +728,11 @@ class ReplyContextBuilder(ReplyPrompts):
             state_context.append(
                 "Сейчас обычный разговор, RP выключен для этого ответа. Конфигурация Дельты "
                 "базовая, мужской род. Старые сцены в истории завершены. "
-                "Отвечай на текущий вопрос без сценических действий и "
-                "продолжения прежней сцены."
+                "Отвечай на текущий вопрос без продолжения прежней сцены. "
+                "Короткое дружеское объятие, буп или поглаживание можно тепло "
+                "подхватить одной репликой или коротким ответным жестом в образе "
+                "персонажа: это не новая завязка и не переключение в RP. "
+                "Не разворачивай такой жест в отдельный сюжет."
             )
 
         return fetish_context

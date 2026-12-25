@@ -71,12 +71,16 @@ _PROTECTED = re.compile(
 )
 
 
-def extract_emoticons(text: str) -> tuple[str, ...]:
+def visible_style_text(text: str) -> str:
     if re.search(
         r"(?m)^\[\d{1,2}\.\d{1,2}\.\d{4}\s+\d{1,2}:\d{2}\]\s+[^:\n]{1,60}:", text
     ):
-        return ()
-    visible = _PROTECTED.sub(" ", text)
+        return ""
+    return _PROTECTED.sub(" ", text)
+
+
+def extract_emoticons(text: str) -> tuple[str, ...]:
+    visible = visible_style_text(text)
     return tuple(
         dict.fromkeys(
             _CANONICAL[m.group().casefold()] for m in _PATTERN.finditer(visible)

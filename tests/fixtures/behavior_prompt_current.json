@@ -1,7 +1,7 @@
 {
-  "previous_fixture": "behavior_prompt_before_chat_style.json",
-  "base_revision": "5b3fce4585eacd4294580bb7bfb5c58149e4e31b",
-  "change": "Уточнено устройство визора и собственной GIF-мимики; добавлены разнообразие смайликов и память стиля. Исторические секции сохранены отдельно.",
+  "previous_fixture": "behavior_prompt_before_companion.json",
+  "base_revision": "4ff1b65a8413106651cf689d54cf10a1f489f6aa",
+  "change": "Добавлена постоянная краткая памятка базового образа и уточнён разговорный характер; предыдущий снимок сохранён.",
   "cases": [
     {
       "id": "conversation",
@@ -22,8 +22,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "231cfdbf989469839bb1c1776884d78fb71f532cfaecf73377cd464b585001a3",
-      "chars": 14546
+      "sha256": "cb06b79f316237d0178c6de9c183328f993d84c63f2a53631c05b971550ddf18",
+      "chars": 15914
     },
     {
       "id": "technical",
@@ -44,8 +44,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "1d7cb8c9f2c22f117a950550348f39cc69a7ae2772f19e26bcac1077e0e1cbd4",
-      "chars": 15364
+      "sha256": "47d6129d71bc53c33568748c1b639b469176e97e13b991dfd761e75e3c2b3e25",
+      "chars": 16732
     },
     {
       "id": "technical_attachment",
@@ -67,8 +67,8 @@
         "content_mode": "soft",
         "technical_context": true
       },
-      "sha256": "1d7cb8c9f2c22f117a950550348f39cc69a7ae2772f19e26bcac1077e0e1cbd4",
-      "chars": 15364
+      "sha256": "47d6129d71bc53c33568748c1b639b469176e97e13b991dfd761e75e3c2b3e25",
+      "chars": 16732
     },
     {
       "id": "image",
@@ -89,8 +89,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "c1ffebd2519d33e01207023a713d9355afd1491b005e0ad1adc23830cbf87497",
-      "chars": 21766
+      "sha256": "e953f8ff44b8f8dc371b90bb960041a584cd877563ed9d70edf17c77fc754bd5",
+      "chars": 23134
     },
     {
       "id": "species",
@@ -111,8 +111,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "231bc119756e88944f729b2bccebf4979d5b8627f5cac55bc4c6ddcf96531257",
-      "chars": 20347
+      "sha256": "d0ecbe424083d1ada560336ee0d4676764a256e78ef945315210baa1c2585972",
+      "chars": 21715
     },
     {
       "id": "lore",
@@ -133,8 +133,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "62a92a6b30b77a1e57b3ceeb70e328436eb28811e9377403f7d21af855234d23",
-      "chars": 18461
+      "sha256": "7bcd87c1a24eb23415868fe53ebd9566a53089413b00fcf0b105d15ec0fa32f3",
+      "chars": 19829
     },
     {
       "id": "body",
@@ -155,8 +155,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "75974ebc66783f6cc2c1c6c8a45d78a959cda03626710e9ccb0ecbe510d5c52f",
-      "chars": 17753
+      "sha256": "09c8aaf515d5525c61223d887413c3383d38de4bfad82e0499f10dc4bce99bca",
+      "chars": 19469
     },
     {
       "id": "roleplay",
@@ -177,8 +177,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "b176bd91431e3815bb01fe3cc9d418894e9cbcdcb5e9cb9ad21a54da70b9b9b9",
-      "chars": 24662
+      "sha256": "2cb267491100c768d93dac47ba6a5ad64718bef2cdac6e06507ae7f5527eaeb6",
+      "chars": 26378
     },
     {
       "id": "female",
@@ -200,8 +200,8 @@
         "content_mode": "soft",
         "female_configuration": true
       },
-      "sha256": "4e274af9f8c99dacf9bad3afb488a532455126238f1102c7473ade4d1e625d71",
-      "chars": 25110
+      "sha256": "7023f2b06546f276f8311964802248fe5c3a0f44aad6704fbb9c2063e75e5e2f",
+      "chars": 26826
     },
     {
       "id": "adult_male",
@@ -223,8 +223,8 @@
         "content_mode": "adult",
         "adult_context": true
       },
-      "sha256": "42e060c02b1509bf21f8b04e8b18568f65e59d76fe506717f0aabdf22401d446",
-      "chars": 27922
+      "sha256": "c0037e2aa16ffdf5c0b2d8c9eb541e91ececfe1c89bdb835232aca176dcf1130",
+      "chars": 29638
     },
     {
       "id": "adult_female",
@@ -247,8 +247,8 @@
         "adult_context": true,
         "female_configuration": true
       },
-      "sha256": "a3585dcb397f7ee4cb32bd51eab3bafe5aa0f45c86c83e9637ee43b578f847d2",
-      "chars": 28574
+      "sha256": "7e583149d4e2161c91e8ff467e564a3ae152bc03eef6d87bd40e8cca5209059c",
+      "chars": 30290
     },
     {
       "id": "custom_appearance",
@@ -272,8 +272,8 @@
           "Текущий облик Дельты: белый дракон"
         ]
       },
-      "sha256": "af61372a432305938db1b192bd9b42389fab3abd529e9453d043927beff2bb6f",
-      "chars": 17624
+      "sha256": "2e766f69988e7f2c45c750c2fce46d259538883cf9b8e4204c9eb659938b4597",
+      "chars": 18992
     },
     {
       "id": "adult_conversation",
@@ -294,8 +294,8 @@
         ],
         "content_mode": "adult"
       },
-      "sha256": "0e30d439169fc18478919d92596d7cc80df8b8e6b23ab68ee7b871255bcf59ff",
-      "chars": 15411
+      "sha256": "85ac7072cd100c4d94c0145441d7990b86df7b9b677144497aaef41fbcfb3e1c",
+      "chars": 16779
     },
     {
       "id": "direct_conflict",
@@ -316,8 +316,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "c146d1205ca777e27b8540cdf9cbb01bbcc2c3975075bd90a2796e5f07f07749",
-      "chars": 14975
+      "sha256": "493f03b2bf7b60920cc6732d4f9fbb3b04b43de9c79d0e12e4719799f081c6d4",
+      "chars": 16343
     },
     {
       "id": "playful",
@@ -338,8 +338,8 @@
         ],
         "content_mode": "soft"
       },
-      "sha256": "478146c2e1dd00d99ce7897f3c5ea301db83e406db89aa96d76ea7e9e759549b",
-      "chars": 14650
+      "sha256": "5d335b0879b300eb14c5adaab7d001a875372b97c28b8ea6e9319dd6385a64c2",
+      "chars": 16018
     },
     {
       "id": "trusted_facts",
@@ -361,8 +361,8 @@
         "content_mode": "soft",
         "trusted_input_context": "Подтверждённое сохранение выполнено."
       },
-      "sha256": "5eaaf615fbd31afbf6d4e9c022363b387c9ae2ad3f4999f1056641019225cfaa",
-      "chars": 14862
+      "sha256": "f94cbb9e9db32f8b81368b35b97ca4b8f2632243e8ce1453f613706f15d94f90",
+      "chars": 16230
     }
   ]
 }

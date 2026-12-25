@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import hashlib
+import json
 import re
 import sys
 from collections.abc import Iterator
@@ -135,9 +136,11 @@ class SourceAccess:
         root: Path | None = None,
         *,
         secrets: tuple[str, ...] = (),
+        release_root: Path | None = None,
     ) -> None:
         self.owners = owners
         self.root = (root or Path(__file__).resolve().parents[1]).resolve()
+        self.release_root = release_root.resolve() if release_root is not None else None
         self._secrets = tuple(
             sorted(
                 {
@@ -153,7 +156,7 @@ class SourceAccess:
     def enabled_for(self, user_id: int | None) -> bool:
         return user_id is not None and user_id in self.owners
 
-    def snapshot_sync(self) -> tuple[SourceFile, ...]:
+    def snapshot_sync(self, *, include_release: bool = False) -> tuple[SourceFile, ...]:
         files = []
         for path in sorted(self.root.rglob("*.py")):
             relative = path.relative_to(self.root)
@@ -186,10 +189,104 @@ class SourceAccess:
                     relative.as_posix(), text, hashlib.sha256(text.encode()).hexdigest()
                 )
             )
+        if include_release:
+            files.extend(self._release_files())
         return tuple(files)
 
-    async def snapshot(self) -> tuple[SourceFile, ...]:
-        return await asyncio.to_thread(self.snapshot_sync)
+    def _release_files(self) -> list[SourceFile]:
+        root = self.release_root
+        if root is None or not root.is_dir():
+            return []
+        files = []
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root)
+            if (
+                not path.is_file()
+                or path.is_symlink()
+                or path.resolve() != path
+                or not path.resolve().is_relative_to(root)
+                or any(
+                    part.startswith(".")
+                    or (
+                        part.casefold() in _DENIED_PARTS
+                        and not (
+                            part == "data"
+                            and relative.parts[:4]
+                            == ("src", "protogen_delta", "config", "data")
+                        )
+                    )
+                    for part in relative.parts
+                )
+                or path.stat().st_size > 512000
+            ):
+                continue
+            allowed = relative.as_posix() in {
+                "VERSION.json",
+                "README.md",
+                "pyproject.toml",
+                "poetry.lock",
+                "Dockerfile",
+                "compose.yaml",
+                "AGENTS.md",
+            } or (
+                relative.parts[0] in {"src", "docs", "tests", "scripts"}
+                and path.suffix
+                in {
+                    ".py",
+                    ".txt",
+                    ".md",
+                    ".html",
+                    ".css",
+                    ".js",
+                    ".json",
+                    ".toml",
+                    ".yaml",
+                    ".yml",
+                    ".sh",
+                }
+            )
+            if not allowed or relative.name.casefold() in _DENIED_FILES:
+                continue
+            try:
+                text = path.read_text("utf-8")
+                if path.suffix == ".py":
+                    text = _sanitize(text, self._secrets)
+                else:
+                    text = _CREDENTIAL.sub("[секрет скрыт]", text)
+                    for secret in self._secrets:
+                        text = text.replace(secret, "[секрет скрыт]")
+            except ValueError, SyntaxError, UnicodeError:
+                continue
+            files.append(
+                SourceFile(
+                    "project/" + relative.as_posix(),
+                    text,
+                    hashlib.sha256(text.encode()).hexdigest(),
+                )
+            )
+        return files
+
+    def revision(self) -> str:
+        if self.release_root is None:
+            return "unknown"
+        try:
+            value = json.loads(
+                (self.release_root / "VERSION.json").read_text("utf-8")
+            ).get("revision")
+            return (
+                value
+                if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
+                else "unknown"
+            )
+        except OSError, ValueError, AttributeError:
+            return "unknown"
+
+    async def snapshot(
+        self, *, include_release: bool = False
+    ) -> tuple[SourceFile, ...]:
+        return await asyncio.to_thread(
+            self.snapshot_sync, include_release=include_release
+        )
 
     def _authorize(self) -> None:
         if not self.enabled_for(current_source_owner.get()):
@@ -201,7 +298,7 @@ class SourceAccess:
         start = int(args.get("start", "1"))
         if not 1 <= start <= 100000:
             raise ValueError("Некорректный номер строки")
-        for file in await self.snapshot():
+        for file in await self.snapshot(include_release=True):
             if file.name == name:
                 lines = file.text.splitlines()
                 offset = start - 1
@@ -209,13 +306,18 @@ class SourceAccess:
                 selected = lines[offset:end]
                 return {
                     "path": name,
+                    "revision": self.revision(),
                     "start": start,
                     "total_lines": len(lines),
                     "sha256": file.digest,
                     "python_version": ".".join(
                         str(part) for part in sys.version_info[:3]
                     ),
-                    "syntax_check": "Исходный файл прошёл ast.parse до маскирования; импорт и тесты не запускались.",
+                    "syntax_check": (
+                        "Исходный файл прошёл ast.parse до маскирования; импорт и тесты не запускались."
+                        if name.endswith(".py")
+                        else "Текстовый файл версии; исполнение и тесты не запускались."
+                    ),
                     "source": "\n".join(
                         f"{number}: {line}"
                         for number, line in enumerate(selected, start)
@@ -230,7 +332,7 @@ class SourceAccess:
         if not 3 <= len(query) <= 100:
             raise ValueError("Запрос: 3–100 символов")
         matches = []
-        for file in await self.snapshot():
+        for file in await self.snapshot(include_release=True):
             for number, line in enumerate(file.text.splitlines(), 1):
                 if (
                     query in line.casefold()
@@ -241,5 +343,9 @@ class SourceAccess:
                         {"path": file.name, "line": number, "excerpt": line[:180]}
                     )
                     if len(matches) == 15:
-                        return {"matches": matches, "limited": True}
-        return {"matches": matches, "limited": False}
+                        return {
+                            "matches": matches,
+                            "limited": True,
+                            "revision": self.revision(),
+                        }
+        return {"matches": matches, "limited": False, "revision": self.revision()}

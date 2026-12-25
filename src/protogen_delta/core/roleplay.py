@@ -58,6 +58,32 @@ def has_roleplay_action(text: str) -> bool:
     return bool(roleplay_actions(text))
 
 
+def casual_affection(text: str) -> bool:
+    """Короткий дружеский жест сам по себе не начинает отдельную сцену."""
+    actions = roleplay_actions(text)
+    return (
+        bool(actions)
+        and len(actions) <= 2
+        and all(
+            re.fullmatch(
+                r"(?:нежно\s+|мягко\s+|крепко\s+|тихонько\s+)?(?:"
+                r"обнимаю(?:\s+тебя)?|обнял(?:\s+тебя)?|"
+                r"(?:глажу|погладил)(?:\s+тебя)?\s+по\s+(?:голове|головке|ушам|спине)|"
+                r"(?:чешу|почесал)(?:\s+тебя)?\s+за\s+уш(?:ком|ками)|"
+                r"буп(?:аю)?(?:\s+тебя)?|hug(?:s)?(?:\s+you)?|pats?\s+your\s+head"
+                r")[.!… ]*",
+                action,
+                re.I,
+            )
+            for action in actions
+        )
+    )
+
+
+def has_scene_action(text: str) -> bool:
+    return has_roleplay_action(text) and not casual_affection(text)
+
+
 def user_will_start_scene(text: str) -> bool:
     """Пользователь берёт первый ход на себя вместо запроса завязки."""
     return bool(

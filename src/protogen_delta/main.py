@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from contextlib import suppress
+from pathlib import Path
 from typing import cast
 
 from aiogram import Bot, Dispatcher
@@ -257,6 +258,11 @@ async def main() -> None:
         )
         source_access = SourceAccess(
             settings.code_review_user_ids,
+            release_root=(
+                Path("/app/source-current")
+                if Path("/app/source-current").is_dir()
+                else None
+            ),
             secrets=tuple(
                 value
                 for value in (

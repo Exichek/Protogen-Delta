@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from protogen_delta.core.tool_markup import contains_unquoted_tool_markup
+from protogen_delta.services.page_quality import page_is_placeholder
 
 UNVERIFIED_WEB_REPLY = (
     "Не удалось достаточно надёжно подтвердить ответ по прочитанным источникам. "
@@ -51,6 +52,8 @@ class WebEvidence:
             return
         if len(self.pages) >= 6 or data.get("content_scope") == "metadata_only":
             return
+        if page_is_placeholder(str(data.get("title", "")), text):
+            return
         self.pages[url] = {
             "url": url,
             "title": str(data.get("title", ""))[:300],
@@ -66,7 +69,7 @@ class WebEvidence:
             "truncated": bool(data.get("truncated")) or len(text) > 8000,
         }
 
-    def request(self, question: str, draft: str) -> str:
+    def request(self, question: str, draft: str, application_context: str = "") -> str:
         pages = []
         for index, page in enumerate(self.pages.values(), 1):
             text = page["text"]
@@ -86,6 +89,7 @@ class WebEvidence:
                 "question": question[:4000],
                 "draft": draft[:10000],
                 "pages": pages,
+                "application_context": verification_context(application_context),
             },
             ensure_ascii=False,
         )
@@ -160,3 +164,18 @@ class WebEvidence:
         if not urls or not urls <= supported:
             return UNVERIFIED_WEB_REPLY
         return answer.strip()
+
+
+def verification_context(prompt: str) -> str:
+    """Сохранить краткую личность и текущие данные без полного набора промптов."""
+    core = prompt.split("\n\n## Возможности приложения", 1)[0]
+    sections = []
+    for heading in (
+        "## Контекст текущего сообщения",
+        "## Подтверждённые сведения приложения для этого ответа",
+        "## Текущий ответ о себе",
+    ):
+        if heading in prompt:
+            section = prompt.split(heading, 1)[1].split("\n\n## ", 1)[0]
+            sections.append(heading + section[:2000])
+    return core[:3500] + "\n\n" + "\n\n".join(sections)[:4500]

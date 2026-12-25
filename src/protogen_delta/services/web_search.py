@@ -18,6 +18,7 @@ from protogen_delta.repositories.web_api_usage import (
     WebApiLimitError,
     WebApiUsageRepository,
 )
+from protogen_delta.services.page_quality import page_is_placeholder
 from protogen_delta.services.tools.http import (
     ProviderHTTPError,
     UnsafePublicURLError,
@@ -287,7 +288,12 @@ class WebSearchService:
             result = await asyncio.wait_for(
                 fetch_web_page(args, proxy_url=self._proxy), timeout=5
             )
-            if result.get("text") or youtube_video_id(args["url"]):
+            if youtube_video_id(args["url"]) or (
+                result.get("text")
+                and not page_is_placeholder(
+                    str(result.get("title", "")), str(result["text"])
+                )
+            ):
                 return result
         except UnsafePublicURLError:
             raise
@@ -307,6 +313,7 @@ class WebSearchService:
                 not isinstance(content, str)
                 or not content.strip()
                 or not isinstance(title, str)
+                or page_is_placeholder(title, content)
             ):
                 raise ValueError("Источник не вернул текст страницы")
             return {

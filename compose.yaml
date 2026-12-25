@@ -1,6 +1,9 @@
 services:
   delta:
-    build: .
+    build:
+      context: .
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-unknown}
     restart: unless-stopped
     stop_grace_period: 2m
     env_file: .env

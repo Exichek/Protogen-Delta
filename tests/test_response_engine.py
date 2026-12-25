@@ -628,7 +628,7 @@ def test_response_engine_uses_rp_prompt() -> None:
     deepseek_mock.chat.return_value = "RP ответ"
 
     result = asyncio.run(
-        engine.respond(TEST_USER_ID, "*обнял тебя*"),
+        engine.respond(TEST_USER_ID, "*подхожу к окну*"),
     )
 
     assert result == "RP ответ"
@@ -1923,7 +1923,7 @@ def test_response_engine_keeps_roleplay_active_for_follow_up() -> None:
     first_result = asyncio.run(
         engine.respond(
             TEST_USER_ID,
-            "*обнял тебя*",
+            "*подхожу к окну*",
         )
     )
 
@@ -1967,7 +1967,7 @@ def test_response_engine_keeps_roleplay_active_for_follow_up() -> None:
 
     assert second_call.kwargs["history"] == (
         ConversationTurn(
-            user_message="*обнял тебя*",
+            user_message="*подхожу к окну*",
             assistant_message="RP ответ",
         ),
     )
@@ -1992,7 +1992,7 @@ def test_response_engine_reset_disables_roleplay() -> None:
     asyncio.run(
         engine.respond(
             TEST_USER_ID,
-            "*обнял тебя*",
+            "*подхожу к окну*",
         )
     )
 

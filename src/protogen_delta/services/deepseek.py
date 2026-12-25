@@ -933,6 +933,7 @@ class DeepSeekService:
                         _final_chat_reply(response),
                         evidence,
                         web_expected,
+                        system_prompt,
                     )
                     + footer
                 )
@@ -1066,12 +1067,19 @@ class DeepSeekService:
         if image_sent:
             return "Фото отправлено."
         return (
-            await self._verified_web_reply(user_message, draft, evidence, web_expected)
+            await self._verified_web_reply(
+                user_message, draft, evidence, web_expected, system_prompt
+            )
             + footer
         )
 
     async def _verified_web_reply(
-        self, question: str, draft: str, evidence: WebEvidence, expected: bool
+        self,
+        question: str,
+        draft: str,
+        evidence: WebEvidence,
+        expected: bool,
+        application_context: str = "",
     ) -> str:
         """Отдельно сверить черновик, не запуская новые инструменты или поиск."""
         if not self._verify_web_answers or not (evidence.used or expected):
@@ -1080,7 +1088,7 @@ class DeepSeekService:
             return UNVERIFIED_WEB_REPLY
         started = perf_counter()
         prompt = load_prompt("web_verification")
-        request = evidence.request(question, draft)
+        request = evidence.request(question, draft, application_context)
         result = await self._complete(
             model=self._model,
             messages=[

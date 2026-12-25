@@ -29,7 +29,7 @@ from protogen_delta.core.reply_capture import (
 )
 from protogen_delta.core.reply_outcome import error_reply
 from protogen_delta.core.roleplay import (
-    has_roleplay_action,
+    has_scene_action,
     has_roleplay_intent,
     scene_character,
     scene_configuration,
@@ -915,7 +915,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             else None
         )
 
-        contains_rp_action = any(has_roleplay_action(text) for text in controls)
+        contains_rp_action = any(has_scene_action(text) for text in controls)
 
         contains_rp_intent = any(has_roleplay_intent(text) for text in controls)
 
@@ -1471,4 +1471,4 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         user_message: str,
     ) -> bool:
         """Проверить наличие RP-действия в звёздочках."""
-        return has_roleplay_action(user_message) or has_roleplay_intent(user_message)
+        return has_scene_action(user_message) or has_roleplay_intent(user_message)

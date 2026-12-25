@@ -24,6 +24,15 @@ COPY src ./src
 RUN poetry build --format wheel
 
 
+FROM package AS source_release
+ARG SOURCE_REVISION=unknown
+COPY docs ./docs
+COPY tests ./tests
+COPY scripts ./scripts
+COPY Dockerfile compose.yaml AGENTS.md ./
+RUN python scripts/build_source_release.py --root /build --output /source-current --revision "$SOURCE_REVISION"
+
+
 FROM python:3.14-slim AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
@@ -50,6 +59,8 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --from=package /build/dist/*.whl /tmp/delta-wheel/
 RUN pip install --no-deps /tmp/delta-wheel/*.whl \
     && rm -rf /tmp/delta-wheel
+
+COPY --from=source_release /source-current /app/source-current
 
 USER protogen
 

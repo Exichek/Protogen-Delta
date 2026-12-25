@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.core.web_image_request import is_web_image_request
 from protogen_delta.services.prompt_assembly import PromptAssembly
@@ -70,6 +71,28 @@ _NO_WEB_SEARCH = re.compile(
 def web_search_forbidden(message: str) -> bool:
     """Учитывать запрет поиска из собственной реплики, а не цитаты."""
     return bool(_NO_WEB_SEARCH.search(unquoted_control_text(message)))
+
+
+def local_companion_question(message: str) -> bool:
+    """Свой образ, настроение и дружеский жест не требуют внешнего поиска."""
+    visible = unquoted_control_text(message)
+    if (
+        _URL_PATTERN.search(visible)
+        or _WEB_PATTERN.search(visible)
+        or _VERIFY_FACT_PATTERN.search(visible)
+    ):
+        return False
+    return casual_affection(visible) or bool(
+        re.search(
+            r"\b(?:как\s+(?:у\s+тебя\s+дела|ты\s+себя\s+чувствуешь|тво[её]\s+настроение)|"
+            r"чем\s+(?:ты\s+)?(?:увлекаешься|занимаешься|интересуешься)|"
+            r"что\s+ты\s+(?:чувствуешь|хочешь\s+обсудить)|"
+            r"ты\s+(?:сам\s+)?(?:улыбаешься|грустишь)|"
+            r"тво[йяёе]\s+(?:визор|мимика|шерсть|уши|хвост|характер))\b",
+            visible,
+            re.I,
+        )
+    )
 
 
 _FOLLOWUP_PATTERN = re.compile(
@@ -378,7 +401,7 @@ class PromptComposer:
             selected.update({"web_search", "send_web_image"})
         if web_search_forbidden(user_message):
             selected.discard("web_search")
-        elif allow_web_fallback:
+        elif allow_web_fallback and not local_companion_question(user_message):
             # Доступность схемы не делает сетевой запрос обязательным. Модель
             # может проверить незнакомый факт даже без ключевого слова «найди».
             selected.add("web_search")

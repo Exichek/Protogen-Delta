@@ -96,19 +96,19 @@ class EmotionalMemory:
             if kind == "support":
                 self.adjust(joy=0.045, confidence=0.015, anxiety=-0.02, sadness=-0.01)
             elif kind == "play":
-                self.adjust(joy=0.035, curiosity=0.02, anxiety=-0.01)
+                self.adjust(joy=0.035, curiosity=0.02, anxiety=-0.01, sadness=-0.01)
             elif kind == "progress":
-                self.adjust(joy=0.03, confidence=0.04, curiosity=0.015)
+                self.adjust(joy=0.03, confidence=0.04, curiosity=0.015, sadness=-0.01)
             elif kind == "question":
                 self.adjust(curiosity=0.015)
             elif kind == "frustration":
                 self.adjust(curiosity=0.01, joy=-0.01)
             elif kind == "repair":
-                self.adjust(anxiety=-0.05, confidence=0.01)
+                self.adjust(anxiety=-0.05, confidence=0.01, sadness=-0.02)
             elif kind == "conflict":
-                self.adjust(joy=-0.025, anxiety=0.07, confidence=-0.015)
+                self.adjust(joy=-0.025, anxiety=0.07, confidence=-0.015, sadness=0.015)
             elif kind == "sadness":
-                self.adjust(sadness=0.025)
+                self.adjust(sadness=0.025, joy=-0.015)
             elif kind == "worry":
                 self.adjust(anxiety=0.03)
             self.events.append(EmotionalEvent(kind, at, creator, source))
