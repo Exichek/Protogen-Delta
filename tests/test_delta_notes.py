@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -246,7 +247,7 @@ def test_notebook_clear_fences_an_inflight_model_save(
 def test_own_notes_are_included_in_online_backup(tmp_path: Path) -> None:
     data = tmp_path / "data"
     repo = DeltaNotesRepository(data)
-    with sqlite3.connect(data / "user_states.db") as db:
+    with closing(sqlite3.connect(data / "user_states.db")) as db, db:
         db.execute("CREATE TABLE test (id INTEGER)")
     asyncio.run(
         repo.save(42, "Вывод", "Сохранить при переносе", "conversation", "", 1, 0)
