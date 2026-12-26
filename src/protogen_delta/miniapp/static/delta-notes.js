@@ -28,7 +28,15 @@
         const actions=document.createElement('div');actions.className='keepsake-actions';
         const remove=document.createElement('button');remove.type='button';remove.textContent='Удалить заметку';
         remove.addEventListener('click',async()=>{if(!busy&&await ask('Удалить эту заметку Дельты?'))await run(()=>api('DELETE','/'+encodeURIComponent(note.id)));});
-        actions.append(remove);row.append(title,meta,text,reference,actions);box.append(row);
+        const visibility=document.createElement('button');visibility.type='button';
+        visibility.textContent=note.hidden?'Вернуть в разговор':'Не использовать в чате';
+        if(note.hidden)meta.textContent+=' · Скрыта от Дельты';
+        visibility.addEventListener('click',async()=>{
+          if(busy)return;
+          if(note.hidden&&!await ask('Снова разрешить Дельте использовать эту заметку в разговоре?'))return;
+          await run(()=>api('PUT','/'+encodeURIComponent(note.id)+(note.hidden?'/show':'/hide')));
+        });
+        actions.append(visibility,remove);row.append(title,meta,text,reference,actions);box.append(row);
       }
     }catch(error){$('delta-notes-status').textContent=error.message;}
     finally{busy=false;for(const button of root.querySelectorAll('button'))button.disabled=!initData;}

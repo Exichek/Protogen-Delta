@@ -1,12 +1,16 @@
 """Давать Дельте собственную записную книжку без дополнительной генерации."""
 
+import asyncio
 import json
+import re
 from collections.abc import Callable
 from time import time
 
 from protogen_delta.core.delta_notes import notes_generation, notes_owner, notes_written
+from protogen_delta.core.memory_search import memory_terms, related_terms
 from protogen_delta.repositories.delta_notes import (
     MAX_DELTA_NOTES,
+    DeltaNote,
     DeltaNotesRepository,
 )
 
@@ -30,7 +34,8 @@ class DeltaNotesService:
     async def catalog(self, user_id: int) -> dict:
         return {
             "entries": [
-                note.public() for note in await self.repository.entries(user_id)
+                note.public()
+                for note in await self.repository.entries(user_id, include_hidden=True)
             ],
             "limit": MAX_DELTA_NOTES,
         }
@@ -87,8 +92,62 @@ class DeltaNotesService:
         )
         return {"saved": True, "note": note.public()}
 
-    async def context(self, user_id: int) -> str:
-        notes = (await self.repository.entries(user_id))[:2]
+    @staticmethod
+    def _select(
+        notes: tuple[DeltaNote, ...], query: str | None
+    ) -> tuple[DeltaNote, ...]:
+        if query is None:
+            return notes[:2]
+        terms = tuple(
+            w
+            for w in memory_terms(query, limit=16)
+            if len(w) >= 3
+            and w
+            not in {
+                "теб",
+                "себ",
+                "сво",
+                "тогд",
+                "нов",
+                "зна",
+                "мог",
+                "можеш",
+                "этот",
+                "сам",
+                "вот",
+                "был",
+                "дел",
+                "дума",
+                "записа",
+                "заметк",
+            }
+        )
+        keywords = set(terms)
+        related = set(related_terms(terms))
+
+        def score(note: DeltaNote) -> int:
+            title = set(memory_terms(note.title))
+            body = set(memory_terms(note.text, limit=512))
+            return (
+                8 * len(title & keywords)
+                + 4 * len(body & keywords)
+                + len(related & (title | body))
+            )
+
+        ranked = sorted(
+            ((score(n), n) for n in notes), key=lambda pair: pair[0], reverse=True
+        )
+        matches = tuple(n for value, n in ranked[:2] if value)
+        if not matches and re.search(
+            r"\b(?:записа[лн]\w*|заметк\w*|записн\w* книжк\w*)\b", query, re.I
+        ):
+            return notes[:2]
+        return matches
+
+    async def context(self, user_id: int, query: str | None = None) -> str:
+        notes = await asyncio.to_thread(
+            self._select, await self.repository.entries(user_id), query
+        )
         if not notes:
             return ""
         return (

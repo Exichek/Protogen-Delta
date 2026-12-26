@@ -355,3 +355,44 @@ def test_settings_api_is_private_and_reset_is_persistent(tmp_path: Path) -> None
             assert not (await repo.status(42, now[0]))["enabled"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_weekly_resume_follows_path_and_contents(tmp_path: Path, changed: bool) -> None:
+    service, repo, model, _, now = build(tmp_path)
+    release = tmp_path / "release"
+    docs = release / "docs"
+    docs.mkdir(parents=True)
+    file = docs / "topic.md"
+    file.write_text("начало" + "я" * 8000 + "конец", "utf-8")
+
+    def revision(letter: str) -> None:
+        (release / "VERSION.json").write_text(
+            json.dumps({"revision": letter * 40}), "utf-8"
+        )
+        service.source = SourceAccess(
+            frozenset({42}), tmp_path / "package", release_root=release
+        )
+
+    async def run() -> None:
+        revision("a")
+        await repo.ensure(42, now[0], enabled=True)
+        now[0] += 1801
+        await service.check_once()
+        (docs / "ahead.md").write_text("Другой файл", "utf-8")
+        if changed:
+            file.write_text("Новая версия", "utf-8")
+        revision("b")
+        now[0] += ACTIVITY_INTERVAL + 1
+        await service.check_once()
+        content = json.loads(model.draft_supplement.call_args.args[1])
+        assert (
+            content["source"] == "project/docs/topic.md"
+            and content["revision"] == "b" * 40
+        )
+        assert "начало" not in content["fragment"]
+        assert content["fragment"].endswith("Новая версия" if changed else "конец")
+        assert not await service.context(42, "Привет")
+        assert "topic.md" in await service.context(42, "Что читал?")
+
+    asyncio.run(run())

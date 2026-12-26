@@ -60,6 +60,11 @@ def speech_guidance(values: dict[str, str]) -> str:
         hints.append(
             "собеседнику привычна выразительная интонация; можно иногда подхватывать её"
         )
+    if count >= 8 and sum(bool(n & 4) and bool(n & 1) for n in samples[-8:]) >= 5:
+        hints.append(
+            "в лёгкой беседе поддержи быстрый ритм, можно подхватить привычный оборот из недавних "
+            "собственных реплик собеседника"
+        )
     if not hints:
         return ""
     return (
