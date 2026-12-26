@@ -33,7 +33,21 @@ def test_math_code_and_bold_do_not_start_a_scene(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["*подхожу*", "Привет! *машу рукой*", "* улыбаюсь *", "*waves hello*"]
+    "text",
+    ["Привет! *машу рукой*", "* улыбаюсь *", "*waves hello*", "*помахал лапкой*"],
+)
+def test_greeting_gestures_keep_the_conversation_mode(text: str) -> None:
+    assert ResponseEngine._is_rp(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "*подхожу*",
+        "* открываю дверь *",
+        "Привет! *машу рукой и достаю меч*",
+        "*waves a sword*",
+    ],
 )
 def test_text_actions_still_start_a_scene(text: str) -> None:
     assert ResponseEngine._is_rp(text) is True

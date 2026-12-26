@@ -186,7 +186,7 @@ def conversation_pace(message: str, history: Sequence[ConversationTurn]) -> str:
     if (
         not possible_irony(text)
         and re.search(
-            r"\b(?:наконец|ура+|заработало|получилось|починил[аи]?|дорисовал[аи]?)\b",
+            r"\b(?:ура+|заработало|получилось|починил[аи]?|дорисовал[аи]?|наконец (?:готово|сделал[аи]?))\b",
             text,
             re.I,
         )
