@@ -40,6 +40,9 @@ def create_memory_router(memory: MemoryService, states: UserStateStore) -> Route
                 return
             if len(parts) == 3 and parts[1] == "forget" and parts[2] in FACT_LABELS:
                 result = await memory.forget_facts(user_id, parts[2])
+                state.relationship.habits.originals.forget(
+                    result.removed_sources + result.removed_values
+                )
                 state.history.clear()
                 state.emotions.memory.events.clear()
                 await message.answer(

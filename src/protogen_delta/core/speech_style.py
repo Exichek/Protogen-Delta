@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
+from protogen_delta.core.dialogue_tone import SERIOUS_TONE as SERIOUS_TONE
 from protogen_delta.core.emoticons import visible_style_text
 
 SPEECH_KEY = "speech_style"
@@ -84,11 +85,6 @@ _TURNS = re.compile(
     r"спасибки|пасиб|спс|плиз|пж|хехе?|хых|ахах(?:а[х]?)?|гыгы|лол|кек|жиза|"
     r"кайф|имба|забавно|угар|рофл|жесть|капец|пипец|блин|крутяк|кл[её]во|"
     r"обнимашки|поняшиться|мур+|мяу|тык|буп)\b",
-    re.I,
-)
-SERIOUS_TONE = re.compile(
-    r"\b(?:не до шуток|без шуток|серь[её]зно|не копируй|без сленга|просто выслушай|"
-    r"болит|болен|умер\w*|тревож\w*|плохо|груст\w*|страшно|потерял\w*|боюсь|обид\w*|прости)\b",
     re.I,
 )
 

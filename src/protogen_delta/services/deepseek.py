@@ -1213,8 +1213,12 @@ class DeepSeekService:
         )
         return _final_chat_reply(result)
 
-    async def classify_interaction(self, system_prompt: str, user_message: str) -> str:
-        return await self._classify_json(system_prompt, user_message, "interaction")
+    async def classify_interaction(
+        self, system_prompt: str, user_message: str, *, with_habit: bool = False
+    ) -> str:
+        return await self._classify_json(
+            system_prompt, user_message, "interaction", limit=200 if with_habit else 100
+        )
 
     async def classify_initiative(self, system_prompt: str, user_message: str) -> str:
         return await self._classify_json(
@@ -1222,7 +1226,7 @@ class DeepSeekService:
         )
 
     async def _classify_json(
-        self, system_prompt: str, user_message: str, metric: str
+        self, system_prompt: str, user_message: str, metric: str, *, limit: int = 100
     ) -> str:
         """Короткий JSON без истории, медиа, инструментов и повторных попыток."""
         client = self._client.with_options(timeout=_CLASSIFY_TIMEOUT, max_retries=0)
@@ -1236,7 +1240,7 @@ class DeepSeekService:
                     {"role": "user", "content": user_message},
                 ],
                 response_format={"type": "json_object"},
-                max_tokens=100,
+                max_tokens=limit,
                 temperature=0,
                 **self._provider_options,
             )

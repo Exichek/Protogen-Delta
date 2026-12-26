@@ -436,6 +436,33 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const li=document.createElement("li");li.textContent=item;return li;
     }));
   }
+  function showOriginalHabits(items){
+    const list=document.querySelector("#delta-originals");
+    if(!list)return;
+    const hint=document.querySelector("#delta-habit-status");
+    hint.textContent="";
+    list.replaceChildren(...items.map(item=>{
+      const card=document.createElement("article"), head=document.createElement("div");
+      const title=document.createElement("strong"), body=document.createElement("p");
+      title.textContent="Дельта придумал · "+item.topic;
+      body.textContent=item.description;
+      const remove=document.createElement("button");
+      remove.type="button";remove.className="secondary";remove.textContent="Убрать";
+      remove.setAttribute("aria-label","Убрать привычку по теме «"+item.topic+"»");
+      remove.addEventListener("click",async()=>{
+        if(memoryBusy||!window.confirm("Убрать привычку и отключить тему «"+item.topic+"» на 30 дней?"))return;
+        memoryBusy=true;articles.disabled=true;remove.disabled=true;hint.textContent="Убираю…";
+        try{
+          await api("DELETE",null,"/api/memory/habits/"+encodeURIComponent(item.id));
+          card.remove();
+          hint.textContent="Привычка удалена.";
+          document.querySelector("#delta-habits-empty").hidden=!!list.childElementCount||!document.querySelector("#delta-habits").hidden;
+        }catch(error){hint.textContent=error.message;remove.disabled=false;}
+        finally{memoryBusy=false;articles.disabled=false;}
+      });
+      head.append(title,remove);card.append(head,body);return card;
+    }));
+  }
   async function loadMemory(){
     if(memoryBusy)return;
     memoryBusy=true; articles.disabled=true; memoryStatus.textContent="Загружаю…";
@@ -452,7 +479,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
         if(relation){
           document.querySelector("#delta-relationship-summary").textContent=relation.summary;
           const empty=relation.habits.length===0;
-          document.querySelector("#delta-habits-empty").hidden=!empty;
+          const originals=relation.originals||[];
+          showOriginalHabits(originals);
+          document.querySelector("#delta-habits-empty").hidden=!empty||originals.length>0;
           document.querySelector("#delta-habits").hidden=empty;
           showList("#delta-habits",relation.habits,"");
           document.querySelector("#delta-teasing").textContent=relation.teasing

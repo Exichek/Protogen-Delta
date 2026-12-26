@@ -20,6 +20,7 @@ from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReaso
 from protogen_delta.core.keepsakes import keepsake_scope
 from protogen_delta.core.llm_budget import LlmBudgetError, user_scoped
 from protogen_delta.core.log_context import bind_log_context
+from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.reaction_receipt import (
     reaction_receipt_scope,
     with_reaction_receipt,
@@ -92,6 +93,7 @@ from protogen_delta.services.prompt_composer import (
 from protogen_delta.services.public_github import GITHUB_TOOLS, PublicGithubReader
 from protogen_delta.services.reasoning_policy import needs_reasoning
 from protogen_delta.services.recent_visuals import RecentVisuals
+from protogen_delta.services.relationship import with_original_habit
 from protogen_delta.services.release_journal import ReleaseJournal, is_release_question
 from protogen_delta.services.reply_context import ReplyContextBuilder
 from protogen_delta.services.reply_models import (
@@ -1047,6 +1049,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
 
         mood: MoodType | None
         favorite: FavoriteReason | None = None
+        idea: HabitIdea | None = None
+        at = self._user_states.wall_clock()
         reasoning = False
 
         if capability_overview:
@@ -1062,13 +1066,24 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if prior is not None and not prior.proactive and not is_rp
                 else ""
             )
-            interaction = (
-                await self._interaction_classifier.classify(
+            topics = (
+                user_state.relationship.habits.originals.candidates(user_message, at)
+                if request.ordinary(gates, None)
+                else ()
+            )
+            if topics:
+                interaction = await self._interaction_classifier.classify(
+                    user_message,
+                    reasoning_context=reasoning_context,
+                    habit_topics=topics,
+                )
+                idea = interaction.habit
+            elif reasoning_context:
+                interaction = await self._interaction_classifier.classify(
                     user_message, reasoning_context=reasoning_context
                 )
-                if reasoning_context
-                else await self._interaction_classifier.classify(user_message)
-            )
+            else:
+                interaction = await self._interaction_classifier.classify(user_message)
             insult_type, mood = interaction.insult, interaction.mood
             favorite = interaction.favorite
             reasoning = interaction.reasoning is True
@@ -1092,7 +1107,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             mood=mood,
             insult_type=insult_type,
             text=user_message,
-            at=self._user_states.wall_clock(),
+            at=at,
             creator=user_id == self._creator_id or user_id in self._creator_ids,
         )
 
@@ -1118,6 +1133,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if fact_update.removed_sources or fact_update.forgotten:
                         user_state.history.clear()
                         user_state.emotions.memory.events.clear()
+                        user_state.relationship.habits.originals.forget(
+                            fact_update.removed_sources + fact_update.removed_values
+                        )
                 if use_personal_facts:
                     profile = await self._memory.fact_context(user_id)
                     if isinstance(profile, list):
@@ -1134,6 +1152,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             insult_type, mood, fact_context, fact_update, favorite, reasoning
         )
         if change is not None and request.ordinary(gates, analysis, social=True):
+            if (
+                request.ordinary(gates, analysis)
+                and mood is not None
+                and not reasoning
+                and not fact_update.changed
+            ):
+                change = with_original_habit(change, user_message, idea, at)
             return replace(analysis, change=change)
         return analysis
 

@@ -4,10 +4,12 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 
+from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.relationship_habits import HABITS
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.speech_style import SERIOUS_TONE
 from protogen_delta.core.user_state import RelationshipState
+from protogen_delta.services.dialogue_quality import possible_irony
 
 _APOLOGY = re.compile(
     r"(?:^|[.!]\s*)(?:дельта,\s*)?(?:извини|прости|извиняюсь|я погорячил(?:ся|ась))"
@@ -85,6 +87,7 @@ def relationship_view(state: RelationshipState, at: float) -> dict[str, object]:
         "summary": relationship_summary(state),
         "habits": [HABITS[key] for key in state.habits.formed(at)],
         "teasing": state.habits.teasing,
+        "originals": [i.public() for i in state.habits.originals.items],
     }
 
 
@@ -211,6 +214,8 @@ def advance(
         text,
         re.I,
     ):
+        if h.originals.items:
+            hints.append(h.originals.context(h.originals.items))
         hints.append(
             "На вопрос об отношениях ответь своими словами, без баллов и выдуманных эпизодов. "
             + relationship_summary(state)
@@ -218,3 +223,32 @@ def advance(
             + " ".join(HABITS[k] for k in h.formed(at or 0))
         )
     return RelationshipChange(state, " ".join(hints))
+
+
+def with_original_habit(
+    change: RelationshipChange, text: str, idea: HabitIdea | None, at: float
+) -> RelationshipChange:
+    """Применять только на подходящей теме и в пределах общего интервала подсказок."""
+    state = change.state
+    h = state.habits
+    if (
+        state.resentment >= 0.15
+        or (h.conflict >= 0 and at - h.conflict < 7200)
+        or possible_irony(text)
+        or _SITUATIONS["quiet"].search(text)
+        or re.search(
+            r"\b(?:не надо|не нужно|прости|извини|без шуток|давай без|не подкалывай)\b",
+            text,
+            re.I,
+        )
+    ):
+        return change
+    item = h.originals.observe(text, at, idea)
+    if not item or (h.suggested >= 0 and at - h.suggested < 3600):
+        return change
+    h.suggested = at
+    cue = h.originals.context([item]) + (
+        " Если тема действительно та же, можешь ненавязчиво проявить привычку своими словами. "
+        "Не объявляй её и не подменяй ею ответ. Если не подходит или человек против, пропусти."
+    )
+    return RelationshipChange(state, (change.cue + " " + cue).strip())
