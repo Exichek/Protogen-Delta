@@ -483,6 +483,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
         bond.hidden=!relation;
         if(relation){
           document.querySelector("#delta-relationship-summary").textContent=relation.summary;
+          const receipt=document.querySelector("#delta-telegram-reaction");
+          receipt.textContent=relation.telegram_reaction||"";
+          receipt.hidden=!receipt.textContent;
           const empty=relation.habits.length===0;
           const originals=relation.originals||[];
           showOriginalHabits(originals);

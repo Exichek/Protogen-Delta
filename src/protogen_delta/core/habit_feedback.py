@@ -25,15 +25,20 @@ class Review:
     behavior: str
     answer: str
     topic: str = ""
+    telegram_vote: str = ""
 
     def payload(self) -> dict[str, str]:
-        return {"behavior": self.behavior, "answer": self.answer, "topic": self.topic}
+        data = {"behavior": self.behavior, "answer": self.answer, "topic": self.topic}
+        if self.telegram_vote:
+            data["telegram_vote"] = self.telegram_vote
+        return data
 
 
 @dataclass(frozen=True, slots=True)
 class Feedback:
     reaction: str
     revision: HabitIdea | None = None
+    from_telegram: bool = False
 
     @classmethod
     def parse(cls, raw: object, review: Review, message: str) -> Feedback | None:
@@ -55,7 +60,14 @@ class Feedback:
             or not isinstance(quote, str)
             or not 3 <= len(quote.strip()) <= 100
             or quote not in review.answer
-            or not isinstance(evidence, str)
+        ):
+            return None
+        if evidence == "telegram":
+            if reaction == review.telegram_vote and reaction in {"like", "miss"}:
+                return cls(reaction, from_telegram=True)
+            return None
+        if (
+            not isinstance(evidence, str)
             or not 3 <= len(evidence.strip()) <= 100
             or evidence not in message
             or not re.search(r"[а-яёa-z]{3}", evidence, re.I)

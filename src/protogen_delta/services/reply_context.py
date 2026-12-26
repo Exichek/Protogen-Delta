@@ -121,6 +121,23 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
             ),
         )
+        if (
+            user_state.history
+            and not user_state.history[-1].proactive
+            and not request.outgoing
+            and not is_rp
+            and not user_state.roleplay_active
+            and not user_state.age_restricted
+            and not analysis.fact_update.forgotten
+            and not analysis.fact_update.removed_sources
+            and not technical_topic
+            and mood != "horny"
+        ):
+            hint = user_state.relationship.habits.telegram.hint(
+                user_state.history[-1].assistant_message, self._user_states.wall_clock()
+            )
+            if hint:
+                state_context.insert(1, hint)
         if analysis.change is not None and analysis.change.cue:
             state_context.insert(1, analysis.change.cue)
         if (

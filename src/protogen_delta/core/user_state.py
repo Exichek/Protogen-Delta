@@ -641,6 +641,10 @@ class UserStateStore:
         if cleanup is not None:
             await cleanup()
 
+    def tracks_conversation(self, user_id: int, chat_id: int) -> bool:
+        """Не создавать состояния из реакций посторонних участников группы."""
+        return (chat_id, user_id) in self._states
+
     @property
     def tracked_users_count(self) -> int:
         """Вернуть количество состояний в памяти."""

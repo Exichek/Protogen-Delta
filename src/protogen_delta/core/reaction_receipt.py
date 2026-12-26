@@ -9,13 +9,20 @@ from protogen_delta.core.face_gifs import face_gif_receipt
 reaction_receipt: ContextVar[str | None] = ContextVar("reaction_receipt", default=None)
 
 
+delivered_parts: ContextVar[tuple[int, ...] | None] = ContextVar(
+    "delivered_parts", default=None
+)
+
+
 @contextmanager
 def reaction_receipt_scope() -> Iterator[None]:
+    parts = delivered_parts.set(())
     token = reaction_receipt.set(None)
     gif_token = face_gif_receipt.set(None)
     try:
         yield
     finally:
+        delivered_parts.reset(parts)
         reaction_receipt.reset(token)
         face_gif_receipt.reset(gif_token)
 

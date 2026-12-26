@@ -93,6 +93,7 @@ def relationship_view(state: RelationshipState, at: float) -> dict[str, object]:
 
     return {
         "summary": relationship_summary(state),
+        "telegram_reaction": h.telegram.status(at),
         "habits": [basic(key) for key in h.formed(at, include_paused=True)],
         "teasing": state.habits.teasing,
         "originals": [
@@ -283,6 +284,11 @@ def with_feedback(
     h = change.state.habits
     h.pending = h.digest = ""
     h.react(review, feedback, at)
+    if feedback.from_telegram:
+        return RelationshipChange(
+            change.state,
+            "Не повторяй приём сразу. Не озвучивай оценку и не проси подтвердить её.",
+        )
     cue = (
         "Собеседнику понравился конкретный приём. Не повторяй его тут же."
         if feedback.reaction == "like"

@@ -15,6 +15,7 @@ from protogen_delta.core.habit_feedback import (
 from protogen_delta.core.original_habits import INTERVAL as INTERVAL
 from protogen_delta.core.original_habits import MONTH as MONTH
 from protogen_delta.core.original_habits import Originals, keywords
+from protogen_delta.core.telegram_feedback import TelegramFeedback
 
 HABITS = {
     "morning": "По утрам Дельта делится одной мыслью, с которой хочется начать день.",
@@ -51,6 +52,7 @@ class Habits:
     teasing: bool = True
     originals: Originals = field(default_factory=Originals)
 
+    telegram: TelegramFeedback = field(default_factory=TelegramFeedback)
     pending: str = ""
     digest: str = ""
     preferences: dict[str, Preference] = field(default_factory=dict)
@@ -81,12 +83,13 @@ class Habits:
             or self.digest != answer_digest(reply)
         ):
             return None
+        vote = self.telegram.vote(reply, at)
         answer = answer_text(reply)
         if key in self.formed(at):
-            return Review(key, self.description(key), answer)
+            return Review(key, self.description(key), answer, telegram_vote=vote)
         for item in self.originals.items:
             if item.id == key and at - item.last < MONTH:
-                return Review(key, item.description, answer, item.topic)
+                return Review(key, item.description, answer, item.topic, vote)
         return None
 
     def react(self, review: Review, feedback: Feedback, at: float) -> None:
@@ -100,7 +103,7 @@ class Habits:
         if feedback.reaction == "like":
             pref.score = min(2, max(pref.score, 0) + 1)
             return
-        if feedback.reaction == "miss" and pref.score >= 0:
+        if feedback.reaction == "miss" and (pref.score >= 0 or feedback.from_telegram):
             pref.score = -1
             return
         if feedback.reaction != "stop":
@@ -140,6 +143,8 @@ class Habits:
 
     def prune(self, at: float) -> None:
         self.originals.prune(at)
+        if not self.telegram.active(at):
+            self.telegram = TelegramFeedback()
         valid = HABITS.keys() | {i.id for i in self.originals.items}
         self.preferences = {
             k: v
@@ -182,6 +187,7 @@ class Habits:
             if not isinstance(data, dict):
                 return cls()
             data["originals"] = Originals.decode(data.get("originals"))
+            data["telegram"] = TelegramFeedback.decode(data.get("telegram"))
             prefs = data.pop("preferences", {})
             habits = cls(**data)
             valid = HABITS.keys() | {i.id for i in habits.originals.items}
