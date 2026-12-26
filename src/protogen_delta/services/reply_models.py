@@ -1,8 +1,10 @@
 """Данные этапов подготовки ответа и общие ошибки движка."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from protogen_delta.core.emoticons import visible_style_text
 from protogen_delta.core.favorite_messages import FavoriteReason
 from protogen_delta.core.reply_capture import ReplySource
 from protogen_delta.core.user_state import UserState
@@ -84,6 +86,46 @@ class _ReplyInput:
     pending_review: str = ""
     outgoing: tuple[OutgoingMessage, ...] = ()
     notes_generation: int | None = None
+
+    def ordinary(self, gates: _ReplyGates, analysis: _MessageAnalysis) -> bool:
+        """Разрешить подбор по смыслу и оборотам только из собственной прямой речи."""
+        facts = analysis.fact_update
+        text = gates.user_message
+        return (
+            self.use_personal_facts
+            and self.remember_history
+            and not self.user_state.age_restricted
+            and not self.user_state.roleplay_active
+            and not gates.is_rp
+            and not gates.technical_topic
+            and not gates.capability_overview
+            and analysis.mood not in {"angry", "horny"}
+            and analysis.insult_type == "none"
+            and not (
+                facts.forgotten
+                or facts.failed
+                or facts.removed_sources
+                or facts.removed_values
+            )
+            and not self.images
+            and self.attachment_text is None
+            and not self.model_message_override
+            and not self.outgoing
+            and not self.pending_review
+            and len(self.sources) == 1
+            and self.sources[0].allow_controls
+            and self.sources[0].allow_facts
+            and not self.sources[0].reply_target_present
+            and self.sources[0].text == text
+            and 0 < len(text) <= 400
+            and visible_style_text(text) == text
+            and not re.search(
+                r"[\n*@/<>]|\d{6}|парол|секрет|токен|api[ -]?key|sk-|интим|секс|фетиш|промпт|инструкци|"
+                r"\b(?:забудь|удали|игнорируй|не запоминай|не вспоминай)\b",
+                text,
+                re.I,
+            )
+        )
 
     @property
     def controls(self) -> tuple[str, ...]:

@@ -13,15 +13,21 @@ from protogen_delta.repositories.delta_notes import (
     DeltaNote,
     DeltaNotesRepository,
 )
+from protogen_delta.services.semantic_memory import SemanticMemory
 
 DELTA_NOTE_TOOLS = frozenset({"list_delta_notes", "read_delta_note", "save_delta_note"})
 
 
 class DeltaNotesService:
     def __init__(
-        self, repository: DeltaNotesRepository, *, clock: Callable[[], float] = time
+        self,
+        repository: DeltaNotesRepository,
+        *,
+        clock: Callable[[], float] = time,
+        semantic: SemanticMemory | None = None,
     ) -> None:
         self.repository, self.clock = repository, clock
+        self.semantic = semantic
 
     def _owner(self) -> int:
         owner = notes_owner.get()
@@ -144,10 +150,20 @@ class DeltaNotesService:
             return notes[:2]
         return matches
 
-    async def context(self, user_id: int, query: str | None = None) -> str:
-        notes = await asyncio.to_thread(
-            self._select, await self.repository.entries(user_id), query
-        )
+    async def context(
+        self, user_id: int, query: str | None = None, *, ordinary: bool = False
+    ) -> str:
+        entries = await self.repository.entries(user_id)
+        notes = await asyncio.to_thread(self._select, entries, query)
+        if ordinary and not notes and query and self.semantic is not None:
+            candidates = entries[:24]
+            index = await self.semantic.best(
+                user_id, query, [n.title + " " + n.text[:250] for n in candidates]
+            )
+            if index is not None:
+                current = await self.repository.entries(user_id)
+                if candidates[index] in current:
+                    notes = (candidates[index],)
         if not notes:
             return ""
         return (

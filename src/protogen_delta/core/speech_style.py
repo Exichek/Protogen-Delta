@@ -2,6 +2,8 @@
 
 import json
 import re
+from collections import Counter
+from collections.abc import Sequence
 
 from protogen_delta.core.emoticons import visible_style_text
 
@@ -72,4 +74,48 @@ def speech_guidance(values: dict[str, str]) -> str:
         + "; ".join(hints)
         + ". Это рекомендация по форме, не просьба копировать слова, ошибки, агрессию или взгляды. "
         "Сохраняй свой характер. Текущая просьба, серьёзная тема и сложность задачи важнее привычки."
+    )
+
+
+# Только разговорные обороты, без подстановки произвольной фразы из истории.
+_TURNS = re.compile(
+    r"\b(?:воть|щас|ща|ч[её]т|ч[её]та|ч[её]|ну давай|ну ты понял|если ч[её]|"
+    r"прикинь|слушай|кароч|короч|ладушки|лан|ага[с]?ь?|угу(?:мс)?|окей|окейушки|окис?|"
+    r"спасибки|пасиб|спс|плиз|пж|хехе?|хых|ахах(?:а[х]?)?|гыгы|лол|кек|жиза|"
+    r"кайф|имба|забавно|угар|рофл|жесть|капец|пипец|блин|крутяк|кл[её]во|"
+    r"обнимашки|поняшиться|мур+|мяу|тык|буп)\b",
+    re.I,
+)
+SERIOUS_TONE = re.compile(
+    r"\b(?:не до шуток|без шуток|серь[её]зно|не копируй|без сленга|просто выслушай|"
+    r"болит|болен|умер\w*|тревож\w*|плохо|груст\w*|страшно|потерял\w*|боюсь|обид\w*|прости)\b",
+    re.I,
+)
+
+
+def familiar_words(query: str, prior: Sequence[str], replies: Sequence[str]) -> str:
+    """Редкий отклик на оборот, повторённый в нескольких разных репликах."""
+    if len(prior) < 5 or len(query) > 180 or SERIOUS_TONE.search(query):
+        return ""
+
+    def words(text: str) -> set[str]:
+        return set(_TURNS.findall(visible_style_text(text).casefold()))
+
+    used = any(words(r) for r in replies[-5:])
+    if used:
+        return ""
+    counts: Counter[str] = Counter()
+    for message in dict.fromkeys(t.casefold() for t in prior):
+        if not SERIOUS_TONE.search(message):
+            counts.update(words(message))
+    matches = [
+        word for word, n in counts.items() if n >= 3 and word not in words(query)
+    ]
+    if not matches:
+        return ""
+    choice = max(matches, key=lambda w: (counts[w], len(w), w))
+    return (
+        f"В лёгкой беседе собеседник часто говорит «{choice}». Можно изредка подхватить "
+        "этот оборот, если он естественно подходит к ответу. Не комментируй привычку, "
+        "не копируй целые фразы. При серьёзной теме или просьбе о другом тоне пропусти."
     )

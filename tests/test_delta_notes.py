@@ -234,8 +234,10 @@ def test_notebook_clear_fences_an_inflight_model_save(
 
     original_context = notes.context
 
-    async def delayed_context(user_id: int, query: str | None = None) -> str:
-        text = await original_context(user_id, query)
+    async def delayed_context(
+        user_id: int, query: str | None = None, *, ordinary: bool = False
+    ) -> str:
+        text = await original_context(user_id, query, ordinary=ordinary)
         if clear_during == "context":
             started.set()
             await release.wait()
@@ -243,7 +245,7 @@ def test_notebook_clear_fences_an_inflight_model_save(
 
     async def run() -> None:
         task = asyncio.create_task(engine.respond(42, "Сохрани полезный вывод"))
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=10)
         await notes.repository.delete(42)
         release.set()
         await task
