@@ -24,6 +24,9 @@ from protogen_delta.services.user_facts import UserFactsService
     "gesture",
     [
         "*тихо обнял*",
+        "*осторожно бупнул*",
+        "*бупнула тебя в нос*",
+        "*бупнул в визор*",
         "*обняла*",
         "*прижался к тебе*",
         "*чешу за ухом*",
@@ -203,5 +206,15 @@ def test_real_engine_uses_only_own_creative_thread(tmp_path: Path) -> None:
             "Возможная связь с недавним планом"
             not in model.chat.await_args.kwargs["system_prompt"]
         )
+
+    asyncio.run(run())
+
+
+def test_booping_does_not_hide_a_scene_action() -> None:
+    engine, *_ = _create_engine()
+
+    async def run() -> None:
+        await engine.respond(42, "*осторожно бупнул и достал меч*")
+        assert engine._user_states.get(42).roleplay_active
 
     asyncio.run(run())

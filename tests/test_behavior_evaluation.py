@@ -509,3 +509,54 @@ def test_runtime_prompt_matches_reviewed_snapshot(
     prompt = engine._build_prompt(**case["arguments"])
     assert len(prompt) == case["chars"]
     assert hashlib.sha256(prompt.encode()).hexdigest() == case["sha256"]
+
+
+def test_character_scenarios_keep_history_and_personal_prompt_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Выбранный набор читается без изменения файлов, заглушки не выдаются за качество."""
+    transport = AsyncMock(side_effect=AssertionError("Сеть запрещена"))
+    monkeypatch.setattr(DeepSeekService, "_complete", transport)
+    from shutil import copytree
+
+    root = tmp_path / "prompts"
+    copytree(evaluation.PROMPTS_DIR, root)
+    core = root / "personality/core.txt"
+    core.write_text(
+        core.read_text(encoding="utf-8") + "\nКонтрольный личный маркер.",
+        encoding="utf-8",
+    )
+    before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.txt")}
+    cases = evaluation.load_cases(
+        evaluation.CASES_PATH.with_name("character_dialogue_cases.json")
+    )
+
+    async def run() -> None:
+        service = _service(max_calls=64)
+        try:
+            report = await evaluation.evaluate(
+                cases,
+                service,
+                _settings(),
+                output=tmp_path / "character.json",
+                prompts_dir=root,
+            )
+        finally:
+            await service.close()
+        assert len(report["results"]) == 24 and report["calls"] == 48
+        assert all(
+            r["checks"] == "passed" and r["quality_review"] == "not_run"
+            for r in report["results"]
+        )
+        assert report["prompts"] == evaluation.prompt_inventory(root)
+        assert any(
+            "Контрольный личный маркер." in r.get("preview_system", "")
+            for r in service.trace["requests"]
+        )
+        assert any(r["history_messages"] >= 4 for r in service.trace["requests"])
+
+    asyncio.run(run())
+    assert before == {
+        str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.txt")
+    }
+    transport.assert_not_awaited()
