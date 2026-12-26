@@ -58,8 +58,12 @@ def test_gate_and_local_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         dest = root / filename(path)
         dest.write_text("test", encoding="utf-8")
         assert not verified(dest, digest)
-    service = SemanticMemory.installed()
-    assert service is not None
+    assert SemanticMemory.installed() is None
+    with patch("protogen_delta.services.semantic_memory._Encoder") as factory:
+        loaded = SemanticMemory.installed()
+        assert loaded is not None and loaded._encoder is factory.return_value
+        factory.assert_called_once_with(root)
+    service = SemanticMemory(root)
     assert asyncio.run(service.best(1, QUERY, [PHOTO])) is None
     assert service._disabled
 

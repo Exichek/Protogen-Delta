@@ -99,11 +99,19 @@ class SemanticMemory:
         if not home:
             return None
         path = Path(home) / "delta-e5-v1"
-        return (
-            cls(path)
-            if all((path / filename(name)).is_file() for name in FILES)
-            else None
-        )
+        if not all((path / filename(name)).is_file() for name in FILES):
+            return None
+        # Разбор токенизатора удерживает GIL. Завершаем его до начала приёма сообщений.
+        instance = cls(path)
+        try:
+            instance._encoder = _Encoder(path)
+        except Exception:
+            logger.warning(
+                "Не удалось загрузить локальную модель памяти, сохранён поиск по словам"
+            )
+            return None
+        logger.info("Локальная модель смысловой памяти загружена")
+        return instance
 
     async def forget(self, owner: int) -> None:
         def drop() -> None:

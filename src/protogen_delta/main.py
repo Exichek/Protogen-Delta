@@ -195,6 +195,7 @@ async def main() -> None:
     """Создать зависимости приложения и запустить Telegram polling."""
     settings = load_settings()
     setup_logging(settings.log_level)
+    semantic = await asyncio.to_thread(SemanticMemory.installed)
 
     bot = _create_bot(settings)
     health = RuntimeHealth()
@@ -390,7 +391,6 @@ async def main() -> None:
         keepsakes = KeepsakeService(
             bot, KeepsakesRepository(settings.data_dir), native_work
         )
-        semantic = SemanticMemory.installed()
         delta_notes = DeltaNotesService(
             DeltaNotesRepository(settings.data_dir), semantic=semantic
         )
