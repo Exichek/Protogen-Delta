@@ -13,6 +13,7 @@ from typing import Literal, Protocol
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.conversation_gate import ConversationGate
 from protogen_delta.core.emotional_memory import EmotionalMemory
+from protogen_delta.core.relationship_habits import Habits
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,7 @@ class RelationshipState:
     trust: float = 0.0
     affection: float = 0.0
     resentment: float = 0.0
+    habits: Habits = field(default_factory=Habits)
 
     def adjust(
         self,
@@ -704,6 +706,9 @@ class UserStateStore:
             return
 
         state.emotions.decay(elapsed_seconds)
+        # За три дня затихает половина осадка. Пауза не снижает доверие.
+        state.relationship.resentment *= 0.5 ** (elapsed_seconds / (3 * 86400))
+        state.relationship.habits.prune(now)
         state.emotions_updated_at = now
 
     @staticmethod

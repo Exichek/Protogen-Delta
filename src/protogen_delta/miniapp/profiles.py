@@ -37,6 +37,7 @@ from protogen_delta.services.appearance_image import (
 from protogen_delta.services.blocking_work import WorkRunner
 from protogen_delta.services.fetishes import FetishTriggers, detect_fetishes
 from protogen_delta.services.memory import MemoryService
+from protogen_delta.services.relationship import relationship_view
 from protogen_delta.services.response_engine import (
     AppearanceAnalysisError,
     ResponseBusyError,
@@ -174,6 +175,9 @@ class ProfileRoutes:
         if self._memory is None:
             raise web.HTTPServiceUnavailable(text="Память временно недоступна")
         async with self._user_states.use(user.id) as state:
+            relationship = relationship_view(
+                state.relationship, self._user_states.wall_clock()
+            )
             emotions = state.emotions.memory
             levels = {
                 label: round(100 * getattr(emotions, key))
@@ -189,6 +193,7 @@ class ProfileRoutes:
         return web.json_response(
             {
                 "levels": levels,
+                "relationship": relationship,
                 "arousal": arousal,
                 "events": events,
                 "entries": [

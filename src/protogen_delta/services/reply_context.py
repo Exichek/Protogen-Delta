@@ -2,6 +2,7 @@
 
 import logging
 import re
+from dataclasses import replace
 
 from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.emoticons import emoticon_guidance
@@ -101,7 +102,11 @@ class ReplyContextBuilder(ReplyPrompts):
         )
 
         state_context = build_state_context(
-            user_state,
+            (
+                replace(user_state, relationship=analysis.change.state)
+                if analysis.change
+                else user_state
+            ),
             dialogue_at=(
                 None if is_rp or mood == "horny" else self._user_states.wall_clock()
             ),
@@ -116,6 +121,8 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
             ),
         )
+        if analysis.change is not None and analysis.change.cue:
+            state_context.insert(1, analysis.change.cue)
         if (
             self._companion_activity is not None
             and use_personal_facts

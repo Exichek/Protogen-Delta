@@ -102,7 +102,9 @@ def test_sarcasm_is_not_a_reward(text: str) -> None:
     assert not possible_irony("Переведи «" + text + "»")
 
 
-def test_genuine_praise_and_roleplay_are_unchanged() -> None:
+def test_genuine_praise_and_roleplay_keep_joy_but_only_dialogue_changes_affection() -> (
+    None
+):
     for text, rp in [
         ("Спасибо, теперь работает!", False),
         ("Класс, опять всё сломалось", True),
@@ -111,7 +113,8 @@ def test_genuine_praise_and_roleplay_are_unchanged() -> None:
         apply_interaction_effects(
             state, mood="sweet", text=text, insult_type="none", at=10, is_rp=rp
         )
-        assert state.emotions.memory.joy and state.relationship.affection
+        assert state.emotions.memory.joy
+        assert bool(state.relationship.affection) is not rp
 
 
 def test_promise_and_position_respect_boundaries() -> None:

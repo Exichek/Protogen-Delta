@@ -146,6 +146,10 @@ def build_state_context(
     relationship = user_state.relationship
     emotions = user_state.emotions
 
+    if not relationship.habits.teasing and not user_state.roleplay_active:
+        context.insert(
+            0, "Собеседник просил обходиться без подколов. Можно шутить о ситуации."
+        )
     if relationship.familiarity >= 0.60:
         context.append(
             "Дельта уже хорошо знаком с пользователем и может естественно "

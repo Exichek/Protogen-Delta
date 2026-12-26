@@ -10,6 +10,7 @@ from typing import cast
 from protogen_delta.core.appearance_profile import AppearanceProfile
 from protogen_delta.core.appearance_species import AppearanceSpecies
 from protogen_delta.core.emotional_memory import EmotionalMemory
+from protogen_delta.core.relationship_habits import Habits
 from protogen_delta.core.user_state import (
     ContentMode,
     ConversationTurn,
@@ -200,6 +201,7 @@ class UserStateRepository:
                         history,
                         history_updated_at,
                         emotional_memory,
+                        habits,
                         delta_default_profile
                     FROM {table}
                     WHERE {where}
@@ -254,6 +256,7 @@ class UserStateRepository:
             history,
             history_updated_at,
             emotional_memory,
+            habits,
             delta_default_profile,
         ) = row
 
@@ -282,6 +285,7 @@ class UserStateRepository:
                 trust=trust,
                 affection=affection,
                 resentment=resentment,
+                habits=Habits.decode(habits),
             ),
             emotions_updated_at=emotions_updated_at,
             roleplay_active=bool(roleplay_active) and not age_restricted,
@@ -489,9 +493,10 @@ class UserStateRepository:
                     ),
                 )
                 connection.execute(
-                    f"UPDATE {table} SET emotional_memory=?,delta_default_profile=? WHERE {where}",
+                    f"UPDATE {table} SET emotional_memory=?,habits=?,delta_default_profile=? WHERE {where}",
                     (
                         emotions.memory.encode(),
+                        relationship.habits.encode(),
                         (
                             AppearanceProfile.decode(delta_default_profile)
                             or AppearanceProfile()
@@ -595,6 +600,7 @@ class UserStateRepository:
                     ("history", "TEXT NOT NULL DEFAULT '[]'"),
                     ("history_updated_at", "REAL NOT NULL DEFAULT 0"),
                     ("emotional_memory", "TEXT NOT NULL DEFAULT '{}'"),
+                    ("habits", "TEXT NOT NULL DEFAULT '{}'"),
                 ):
                     if name not in history_columns:
                         connection.execute(

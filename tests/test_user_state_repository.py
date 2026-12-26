@@ -359,7 +359,7 @@ def test_user_state_store_decays_emotions_after_restart(
     assert restored.relationship.familiarity == pytest.approx(0.80)
     assert restored.relationship.trust == pytest.approx(0.70)
     assert restored.relationship.affection == pytest.approx(0.60)
-    assert restored.relationship.resentment == pytest.approx(0.40)
+    assert restored.relationship.resentment == pytest.approx(0.40 * 0.5 ** (5 / 72))
 
     assert restored.emotions_updated_at == pytest.approx(
         LATER_TIMESTAMP,
