@@ -5,6 +5,11 @@ from collections.abc import Awaitable, Sequence
 from time import time
 from typing import Callable
 
+from protogen_delta.core.conversation_threads import (
+    thread_change,
+    thread_hint,
+    thread_relevant,
+)
 from protogen_delta.core.emoticons import STYLE_KEY, extract_emoticons
 from protogen_delta.core.initiative_followup import (
     closed_followup_topics,
@@ -19,6 +24,7 @@ from protogen_delta.core.speech_style import SPEECH_KEY, speech_sample
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
+from protogen_delta.repositories.delta_notes import DeltaNotesRepository
 from protogen_delta.repositories.initiative_followups import (
     InitiativeFollowupsRepository,
 )
@@ -42,6 +48,7 @@ class MemoryService:
         *,
         clock: Callable[[], float] = time,
         facts: UserFactsService | None = None,
+        notebook: DeltaNotesRepository | None = None,
         creator_messages: CreatorMessagesRepository | None = None,
         dialogue_archive: DialogueArchiveService | None = None,
         favorites: FavoritesService | None = None,
@@ -53,6 +60,7 @@ class MemoryService:
         self._repository = repository
         self._clock = clock
         self.facts = facts
+        self.notebook = notebook
         self._creator_messages = creator_messages
         self.dialogue_archive = dialogue_archive
         self.favorites = favorites
@@ -69,8 +77,19 @@ class MemoryService:
         return {
             key: value
             for key, value in values.items()
-            if key not in {STYLE_KEY, SPEECH_KEY}
+            if key not in {STYLE_KEY, SPEECH_KEY} and not key.startswith("thread:")
         }
+
+    async def thread_context(
+        self, user_id: int, message: str, *, has_image: bool = False
+    ) -> str:
+        change = thread_change(message) if not has_image else None
+        if not change and not thread_relevant(message, has_image=has_image):
+            return ""
+        values = await self._repository.conversation_threads(
+            user_id, self._clock(), change
+        )
+        return "" if change else thread_hint(message, values, has_image=has_image)
 
     async def clear_decisions(self, user_id: int) -> None:
         await self._repository.clear_decisions(user_id)
@@ -156,6 +175,10 @@ class MemoryService:
         self, user_id: int, sources: tuple[str, ...], *, forget_all: bool = False
     ) -> None:
         for owner in self.dialogue_members(user_id):
+            if self.notebook is not None:
+                await self.notebook.forget_sources(
+                    owner, sources, forget_all=forget_all
+                )
             if forget_all:
                 await self.clear_decisions(owner)
             if self.followups is not None and (sources or forget_all):

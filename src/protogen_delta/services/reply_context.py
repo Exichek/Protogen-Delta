@@ -24,7 +24,11 @@ from protogen_delta.services.conversation_grounding import (
 )
 from protogen_delta.services.delivery_ledger import recovery_context
 from protogen_delta.services.delta_notes import DeltaNotesService
-from protogen_delta.services.dialogue_quality import dialogue_cues, promise_evidence
+from protogen_delta.services.dialogue_quality import (
+    conversation_pace,
+    dialogue_cues,
+    promise_evidence,
+)
 from protogen_delta.services.fetishes import (
     FetishRole,
     FetishRoleClassifier,
@@ -46,7 +50,10 @@ from protogen_delta.services.rp_speech_style import roleplay_speech_style
 from protogen_delta.services.scene_continuity import scene_continuity_context
 from protogen_delta.services.source_access import SourceAccess
 from protogen_delta.services.state_context import build_state_context
-from protogen_delta.services.turn_contract import turn_contract_context
+from protogen_delta.services.turn_contract import (
+    turn_contract_context,
+    unquoted_control_text,
+)
 from protogen_delta.services.visual_reply_context import append_visual_reply_context
 
 logger = logging.getLogger(__name__)
@@ -114,7 +121,9 @@ class ReplyContextBuilder(ReplyPrompts):
             and not is_rp
             and not request.outgoing
         ):
-            if activity_context := await self._companion_activity.context(user_id):
+            if activity_context := await self._companion_activity.context(
+                user_id, unquoted_control_text("\n".join(request.controls))
+            ):
                 state_context.append(activity_context)
         if (
             self._delta_notes is not None
@@ -122,9 +131,37 @@ class ReplyContextBuilder(ReplyPrompts):
             and request.controls
             and not is_rp
         ):
-            if notes_context := await self._delta_notes.context(user_id):
+            query = unquoted_control_text("\n".join(request.controls))
+            if notes_context := await self._delta_notes.context(user_id, query):
                 state_context.append(notes_context)
-        if not is_rp and mood != "horny" and not user_state.roleplay_active:
+        if (
+            self._memory is not None
+            and use_personal_facts
+            and remember_history
+            and not is_rp
+            and not user_state.roleplay_active
+            and not capability_overview
+            and not request.outgoing
+            and not request.pending_review
+            and not request.model_message_override
+            and attachment_text is None
+            and not fact_update.forgotten
+            and not fact_update.removed_sources
+            and not fact_update.failed
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+            and (request.sources[0].allow_facts or bool(images))
+            and not request.sources[0].reply_target_present
+        ):
+            try:
+                thread = await self._memory.thread_context(
+                    user_id, request.sources[0].text, has_image=bool(images)
+                )
+                if isinstance(thread, str) and thread:
+                    state_context.append(thread)
+            except Exception:
+                logger.warning("Недоступны открытые темы разговора")
+        if not is_rp and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if opinion := opinion_context(own_message):
                 state_context.append(opinion)
@@ -145,6 +182,21 @@ class ReplyContextBuilder(ReplyPrompts):
                     ),
                     user_id,
                 )
+                if (
+                    not technical_topic
+                    and not request.outgoing
+                    and not request.model_message_override
+                    and not request.pending_review
+                ):
+                    if pace := conversation_pace(
+                        own_message,
+                        (
+                            tuple(user_state.history)
+                            if remember_history and use_personal_facts
+                            else ()
+                        ),
+                    ):
+                        cues.append(pace)
                 state_context[:0] = cues
         sender = current_sender.get()
         state_context.insert(
@@ -371,7 +423,6 @@ class ReplyContextBuilder(ReplyPrompts):
         if (
             not is_rp
             and not user_state.roleplay_active
-            and mood != "horny"
             and not current_fetishes
             and not capability_overview
             and not images
@@ -394,6 +445,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 and request.sources[0].allow_facts
                 and not request.sources[0].reply_target_present
                 and not request.outgoing
+                and mood != "horny"
                 and not user_state.age_restricted
             ):
                 previous = user_state.history[-1] if user_state.history else None

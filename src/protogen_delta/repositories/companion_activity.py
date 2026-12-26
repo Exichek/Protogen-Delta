@@ -35,6 +35,17 @@ class CompanionActivityRepository:
                 "(user_id INTEGER PRIMARY KEY, source_index INTEGER NOT NULL, "
                 "position INTEGER NOT NULL, revision TEXT NOT NULL)"
             )
+            cursor_columns = {
+                row[1]
+                for row in db.execute("PRAGMA table_info(companion_activity_cursor)")
+            }
+            if "path" not in cursor_columns:
+                db.execute(
+                    "ALTER TABLE companion_activity_cursor ADD COLUMN path TEXT NOT NULL DEFAULT ''"
+                )
+                db.execute(
+                    "ALTER TABLE companion_activity_cursor ADD COLUMN digest TEXT NOT NULL DEFAULT ''"
+                )
             columns = {
                 row[1]
                 for row in db.execute("PRAGMA table_info(companion_activity_settings)")
@@ -58,13 +69,21 @@ class CompanionActivityRepository:
             )
 
     async def cursor(self, user_id: int) -> tuple[int, int, str]:
-        def read() -> tuple[int, int, str]:
+        index, position, revision, _, _ = await self.bookmark(user_id)
+        return index, position, revision
+
+    async def bookmark(self, user_id: int) -> tuple[int, int, str, str, str]:
+        def read() -> tuple[int, int, str, str, str]:
             with closing(sqlite3.connect(self.path)) as db:
                 row = db.execute(
-                    "SELECT source_index,position,revision FROM companion_activity_cursor WHERE user_id=?",
+                    "SELECT source_index,position,revision,path,digest FROM companion_activity_cursor WHERE user_id=?",
                     (user_id,),
                 ).fetchone()
-                return (int(row[0]), int(row[1]), str(row[2])) if row else (0, 0, "")
+                return (
+                    (int(row[0]), int(row[1]), str(row[2]), str(row[3]), str(row[4]))
+                    if row
+                    else (0, 0, "", "", "")
+                )
 
         return await asyncio.to_thread(read)
 
@@ -189,6 +208,7 @@ class CompanionActivityRepository:
         summary: str,
         reaction: str,
         cursor: tuple[int, int, str] | None = None,
+        bookmark: tuple[str, str] = ("", ""),
     ) -> bool:
         def write() -> bool:
             with closing(sqlite3.connect(self.path)) as db, db:
@@ -209,10 +229,11 @@ class CompanionActivityRepository:
                 )
                 if cursor is not None:
                     db.execute(
-                        "INSERT INTO companion_activity_cursor VALUES(?,?,?,?) ON CONFLICT(user_id) "
+                        "INSERT INTO companion_activity_cursor(user_id,source_index,position,revision,path,"
+                        "digest) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) "
                         "DO UPDATE SET source_index=excluded.source_index,position=excluded.position,"
-                        "revision=excluded.revision",
-                        (user_id, *cursor),
+                        "revision=excluded.revision,path=excluded.path,digest=excluded.digest",
+                        (user_id, *cursor, *bookmark),
                     )
                 db.execute(
                     "DELETE FROM companion_activity_log WHERE user_id=? AND id NOT IN "

@@ -116,3 +116,40 @@ def memory_terms(text: str, *, limit: int = 128) -> tuple[str, ...]:
 def memory_index_text(text: str) -> str:
     """Сохранить нормализованный текст отдельно от оригинального эпизода."""
     return " ".join(memory_terms(text))
+
+
+# Расширяем запрос, а не индекс. Исправление и удаление фактов используют
+# только исходные слова, поэтому близкие по теме сообщения остаются целы.
+_RELATED = (
+    ("велосипед", "велик", "велосипеды", "двухколёсный"),
+    (
+        "рисунок",
+        "арт",
+        "иллюстрация",
+        "портрет",
+        "мордочка",
+        "дорисую",
+        "нарисовал",
+        "эскиз",
+    ),
+    ("визор", "мордочка", "дисплей", "наниты"),
+    ("гифка", "гиф", "gif", "анимация", "мимика", "моргание"),
+    ("игра", "игрушка", "геймплей", "рпг", "rpg"),
+    ("музыка", "трек", "песня", "плейлист", "саундтрек"),
+    ("программирование", "исходники", "код", "исходник"),
+    ("шутка", "прикол", "мем"),
+)
+_RELATED_TERMS = tuple(memory_terms(" ".join(group)) for group in _RELATED)
+
+
+def related_terms(terms: tuple[str, ...]) -> tuple[str, ...]:
+    original = set(terms)
+    return tuple(
+        dict.fromkeys(
+            word
+            for group in _RELATED_TERMS
+            if original.intersection(group)
+            for word in group
+            if word not in original
+        )
+    )[:16]

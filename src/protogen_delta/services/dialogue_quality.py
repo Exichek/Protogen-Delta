@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.repositories.dialogue_archive import DialogueArchiveRepository
 
@@ -156,6 +157,86 @@ async def promise_evidence(
         "Сверь тему и более поздние поправки. "
         + json.dumps(fragments, ensure_ascii=False)
     )
+
+
+def conversation_pace(message: str, history: Sequence[ConversationTurn]) -> str:
+    """Выбирать форму отклика по текущей реплике, не обрезая готовый текст."""
+    text = unquoted_control_text(message).strip()
+    if (
+        not text
+        or len(text) > 160
+        or re.search(
+            r"\b(?:объясни|разбер\w*|разбери|подроб\w*|почему|сравни|напиши|помоги|"
+            r"расскажи|найди|проверь|инструкци\w*|переведи|покажи|посоветуй|составь|"
+            r"нарисуй|сделай|придумай|продолж\w*|как\s+(?:сделать|работает))\b",
+            text,
+            re.I,
+        )
+    ):
+        return ""
+    if re.search(
+        r"\b(?:без советов|просто (?:выслушай|ною|пожаловаться)|устал[аи]?|умаялся|грустно|вымотал(?:ся|ась))\b",
+        text,
+        re.I,
+    ):
+        return (
+            "Сейчас важнее выслушать. Откликнись на конкретную деталь, без плана действий и "
+            "расспросов, если помощи не просили."
+        )
+    if (
+        not possible_irony(text)
+        and re.search(
+            r"\b(?:ура+|заработало|получилось|починил[аи]?|дорисовал[аи]?|наконец (?:готово|сделал[аи]?))\b",
+            text,
+            re.I,
+        )
+        and not re.search(r"\b(?:не|нет|опять|но|сломал\w*)\b|\?", text, re.I)
+    ):
+        return "Подхвати новость одной живой реакцией на результат. Не превращай её в разбор или новое задание."
+    if re.fullmatch(
+        r"(?:ну\s+)?(?:ага|угу|ок(?:ей)?|ладно|спс|спасибо|понял[аи]?|договорились|спокойной ночи|до завтра)[\W_3]*",
+        text,
+        re.I,
+    ):
+        if history and history[-1].assistant_message.rstrip().endswith("?"):
+            return ""
+        return (
+            "Разговор может закончиться здесь. Если за репликой нет просьбы, хватит короткого "
+            "отклика без нового вопроса."
+        )
+    if casual_affection(text) or re.fullmatch(
+        r"(?:(?:милый|дельт\w*|эй|ну)[,\s]+)?(?:привет\w*|ты (?:тут|здесь|как)|ку|"
+        r"(?:я )?(?:просто )?соскучил(?:ся|ась)|обними(?: меня)?|скучаю|хех\w*|а?ха(?:ха)+)[\W_3]*",
+        text,
+        re.I,
+    ):
+        return (
+            "Короткий контакт. Если нет отдельной просьбы, ответь одной тёплой или шутливой "
+            "репликой в своём духе. Не разыгрывай сцену и не объясняй шутку."
+        )
+    previous = list(history[-2:])
+    if (
+        len(text) <= 75
+        and "?" not in text
+        and len(previous) == 2
+        and all(
+            len(t.user_message) <= 90
+            and not (
+                t.context_closed
+                or t.proactive
+                or t.outside_roleplay
+                or t.technical_topic_closed
+                or t.outgoing_id
+            )
+            for t in previous
+        )
+    ):
+        return (
+            "Быстрая переписка. Поддержи темп и подхвати одну деталь своими словами. "
+            "Необязательный пересказ и завершающий вопрос можно пропустить. Если есть задача, "
+            "реши её полностью."
+        )
+    return ""
 
 
 def dialogue_cues(

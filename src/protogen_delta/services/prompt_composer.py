@@ -422,28 +422,7 @@ class PromptComposer:
         if live_turns <= 0 or summary_chars <= 0 or history_chars <= 0:
             raise ValueError("Лимиты истории должны быть больше нуля")
         turns = [turn for turn in history if not turn.context_closed]
-        older = turns[:-live_turns]
         recent = turns[-live_turns:]
-
-        summary = ""
-        if older:
-            lines = ["Краткое содержание более ранней части текущего диалога:"]
-            for turn in older:
-                user = " ".join(turn.user_message.split())[:350]
-                assistant = " ".join(turn.assistant_message.split())[:350]
-                if turn.proactive:
-                    lines.append(
-                        f"- Самостоятельная реплика Дельты: {assistant!r}; без входящей реплики на этом ходе."
-                    )
-                else:
-                    author = (
-                        f"Пользователь Telegram ID {turn.sender_id}"
-                        if turn.sender_id
-                        else "Пользователь"
-                    )
-                    lines.append(f"- {author}: {user!r}; Дельта: {assistant!r}")
-            summary = "\n".join(lines)[:summary_chars].rstrip()
-
         kept: list[ConversationTurn] = []
         used = 0
         for turn in reversed(recent):
@@ -473,7 +452,49 @@ class PromptComposer:
             kept.append(turn)
             used += size
         kept.reverse()
+        # Ходы, вытесненные из подробной части по длине, тоже участвуют.
+        older = turns[: len(turns) - len(kept)]
+        summary = PromptComposer._history_summary(older, summary_chars)
         return HistorySelection(summary=summary, recent=tuple(kept))
+
+    @staticmethod
+    def _history_summary(turns: Sequence[ConversationTurn], budget: int) -> str:
+        header = "Краткое содержание более ранней части текущего диалога:"
+        remaining = budget - len(header)
+        lines: list[str] = []
+        # Отдаём место каждому ходу, при тесном бюджете сохраняем самые свежие.
+        count = max(1, remaining // 110)
+        selected = turns[-count:]
+        for turn in reversed(selected):
+            prefix = (
+                "- Самостоятельная реплика Дельты: "
+                if turn.proactive
+                else (
+                    f"- Пользователь Telegram ID {turn.sender_id}: "
+                    if turn.sender_id
+                    else "- Пользователь: "
+                )
+            )
+            room = remaining // (len(selected) - len(lines)) - len(prefix) - 1
+            if room < 12:
+                break
+            answer = repr(" ".join(turn.assistant_message.split()))
+            if turn.proactive:
+                line = prefix + PromptComposer._shorten(answer, min(352, room))
+            else:
+                user = repr(" ".join(turn.user_message.split()))
+                room -= len("; Дельта: ")
+                if room < 2:
+                    break
+                user_limit = min(352, max(room // 2, room - len(answer)))
+                left = PromptComposer._shorten(user, user_limit)
+                right = PromptComposer._shorten(answer, min(352, room - len(left)))
+                line = f"{prefix}{left}; Дельта: {right}"
+            line = line.replace("\n", " ")
+            if len(line) + 1 <= remaining:
+                lines.append(line)
+                remaining -= len(line) + 1
+        return "\n".join([header, *reversed(lines)]) if lines else ""
 
     @staticmethod
     def recent_reply_style(

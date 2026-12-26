@@ -13,6 +13,7 @@ from random import uniform
 from typing import Literal
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.conversation_threads import TTL as THREAD_TTL
 from protogen_delta.core.emoticons import STYLE_KEY, TOKENS, decode_emoticons
 from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
@@ -23,6 +24,7 @@ from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
     memory_index_text,
     memory_terms,
+    related_terms,
 )
 from protogen_delta.core.speech_style import SPEECH_KEY, decode_speech
 from protogen_delta.repositories.initiative import (
@@ -103,6 +105,52 @@ class MemoriesRepository:
                     (user_id,),
                 )
             )
+
+    async def conversation_threads(
+        self, user_id: int, now: float, change: tuple[str, str] | None
+    ) -> dict[str, str]:
+        """Хранить только идентификатор темы и время в области владельца."""
+
+        def update() -> dict[str, str]:
+            with closing(self._connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%' AND "
+                    "CAST(value AS REAL) <= ?",
+                    (user_id, now - THREAD_TTL),
+                )
+                if change:
+                    action, topic = change
+                    if action == "open":
+                        db.execute(
+                            "INSERT OR REPLACE INTO shared_decisions(user_id,field,value) VALUES(?,?,?)",
+                            (user_id, "thread:" + topic, str(now)),
+                        )
+                    elif action == "clear":
+                        db.execute(
+                            "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
+                            (user_id,),
+                        )
+                    elif action == "last":
+                        db.execute(
+                            "DELETE FROM shared_decisions WHERE rowid=(SELECT rowid FROM shared_decisions WHERE "
+                            "user_id=? AND field LIKE 'thread:%' ORDER BY CAST(value AS REAL) DESC,rowid DESC "
+                            "LIMIT 1)",
+                            (user_id,),
+                        )
+                    elif action == "close":
+                        db.execute(
+                            "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                            (user_id, "thread:" + topic),
+                        )
+                return dict(
+                    db.execute(
+                        "SELECT field,value FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
+                        (user_id,),
+                    )
+                )
+
+        return await asyncio.to_thread(update)
 
     async def emoticon_style(
         self,
@@ -185,7 +233,10 @@ class MemoriesRepository:
         terms = memory_terms(query, limit=16)
         if limit <= 0 or not terms:
             return []
-        return await asyncio.to_thread(self._search_sync, user_id, terms, limit)
+        matches = await asyncio.to_thread(self._search_sync, user_id, terms, limit)
+        if not matches and (extra := related_terms(terms)):
+            matches = await asyncio.to_thread(self._search_sync, user_id, extra, limit)
+        return matches
 
     def _search_sync(
         self, user_id: int, terms: tuple[str, ...], limit: int
@@ -399,6 +450,11 @@ class MemoriesRepository:
 
     def _forget_sources_sync(self, user_id: int, sources: tuple[str, ...]) -> None:
         with closing(self._connect()) as connection, connection:
+            if sources:
+                connection.execute(
+                    "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
+                    (user_id,),
+                )
             needles = tuple(source.casefold() for source in sources if source)
             term_sets = tuple(set(memory_terms(source)) for source in sources if source)
             for field, value in connection.execute(

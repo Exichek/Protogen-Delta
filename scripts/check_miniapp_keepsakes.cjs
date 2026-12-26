@@ -46,6 +46,10 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
       }
       if(path.startsWith('/api/delta-notes')){
         assert.equal(request.headers()['x-telegram-init-data'],'test-init');
+        if(method==='PUT'){
+          assert.match(path,/^\/api\/delta-notes\/n\/(hide|show)$/);
+          notes[0].hidden=path.endsWith('/hide');
+        }
         if(method==='DELETE')notes=path==='/api/delta-notes'?[]:notes.filter(note=>!path.endsWith('/'+note.id));
         return route.fulfill({json:{entries:notes,limit:100}});
       }
@@ -100,6 +104,15 @@ const assetRoot = path.join(__dirname,'../src/protogen_delta/miniapp/static');
       await page.setViewportSize({width,height:900});
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    await page.evaluate(()=>window.nextConfirm=false);
+    await page.getByRole('button',{name:'Не использовать в чате',exact:true}).click();
+    await page.getByText('Скрыта от Дельты',{exact:false}).waitFor();
+    await page.getByRole('button',{name:'Вернуть в разговор'}).click();
+    assert.equal(notes[0].hidden,true);
+    await page.evaluate(()=>window.nextConfirm=true);
+    await page.getByRole('button',{name:'Вернуть в разговор'}).click();
+    await page.getByRole('button',{name:'Не использовать в чате'}).waitFor();
+    assert.equal(notes[0].hidden,false);
     await page.evaluate(()=>window.nextConfirm=false);
     await page.getByRole('button',{name:'Удалить заметку',exact:true}).click();
     assert.equal(notes.length,1);

@@ -102,6 +102,38 @@ def build_state_context(
                 break
         for event in recent:
             tone = _RECENT_TONE.get(event.kind)
+            if event.kind in {"repair", "progress"}:
+                earlier = next(
+                    (
+                        e
+                        for e in reversed(memory.events)
+                        if e.at < event.at
+                        and event.at - e.at <= 7200
+                        and e.kind
+                        in {
+                            "repair",
+                            "progress",
+                            "conflict",
+                            "frustration",
+                            "worry",
+                            "sadness",
+                        }
+                    ),
+                    None,
+                )
+                if earlier and event.kind == "repair" and earlier.kind == "conflict":
+                    context.append(
+                        "После ссоры уже было примирение. Дай теплу вернуться, не требуй новых оправданий."
+                    )
+                elif (
+                    earlier
+                    and event.kind == "progress"
+                    and earlier.kind in {"frustration", "worry"}
+                ):
+                    context.append(
+                        "После недавней трудности есть результат. Если речь о том же деле, раздели облегчение. "
+                        "Не предлагай заново решать уже решённое."
+                    )
             if tone:
                 context.append(
                     "Недавний разговор слегка меняет твою интонацию. "

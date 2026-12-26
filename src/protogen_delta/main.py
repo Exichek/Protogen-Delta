@@ -426,6 +426,7 @@ async def main() -> None:
         memory = MemoryService(
             memories_repository,
             facts=UserFactsService(facts_repository, deepseek),
+            notebook=delta_notes.repository,
             creator_messages=creator_messages_repository,
             dialogue_archive=dialogue_archive,
             favorites=favorites,

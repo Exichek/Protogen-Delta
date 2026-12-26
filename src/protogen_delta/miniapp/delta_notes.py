@@ -21,12 +21,17 @@ class DeltaNotesRoutes:
             web.get("/api/delta-notes", self.handle),
             web.delete("/api/delta-notes", self.handle),
             web.delete("/api/delta-notes/{id}", self.handle),
+            web.put("/api/delta-notes/{id}/{mode:hide|show}", self.handle),
         ]
 
     async def handle(self, request: web.Request) -> web.Response:
         user = self.authenticate(request)
         if self.service is None:
             raise web.HTTPServiceUnavailable(text="Записная книжка пока недоступна.")
+        if request.method == "PUT":
+            await self.service.repository.set_hidden(
+                user.id, request.match_info["id"], request.match_info["mode"] == "hide"
+            )
         if request.method == "DELETE":
             await self.service.repository.delete(user.id, request.match_info.get("id"))
         return web.json_response(

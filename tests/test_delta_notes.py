@@ -133,6 +133,15 @@ def test_notebook_api_is_private_and_can_clear_without_touching_other_owners(
             assert not (
                 await (await client.get("/api/delta-notes", headers=other)).json()
             )["entries"]
+            url = "/api/delta-notes/" + note.id
+            assert (await client.put(url + "/hide")).status == 401
+            await client.put(url + "/hide", headers=other)
+            assert await service.repository.get(42, note.id)
+            data = await (await client.put(url + "/hide", headers=headers)).json()
+            assert data["entries"][0][
+                "hidden"
+            ] and not await service.repository.entries(42)
+            await client.put(url + "/show", headers=headers)
             await client.delete("/api/delta-notes/" + note.id, headers=other)
             assert await service.repository.get(42, note.id)
             assert (
@@ -225,8 +234,8 @@ def test_notebook_clear_fences_an_inflight_model_save(
 
     original_context = notes.context
 
-    async def delayed_context(user_id: int) -> str:
-        text = await original_context(user_id)
+    async def delayed_context(user_id: int, query: str | None = None) -> str:
+        text = await original_context(user_id, query)
         if clear_during == "context":
             started.set()
             await release.wait()
