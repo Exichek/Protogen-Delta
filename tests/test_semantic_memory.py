@@ -202,3 +202,44 @@ def test_real_reply_path_and_style_opt_out(tmp_path: Path) -> None:
         assert "говорит «воть»" not in prompt and "не копировать" in prompt
 
     asyncio.run(run())
+
+
+def test_generic_requests_do_not_pull_a_thematic_guess() -> None:
+    assert not eligible_query("Нужен хороший рецепт мороженого")
+    assert not eligible_query("Составь план поездки в горы")
+    assert eligible_query("Напомни, какой рецепт мы тогда обсуждали?")
+    assert eligible_query("Подскажи, как зовут моего любимого пса?")
+
+
+def test_common_stems_do_not_resurface_unrelated_episodes(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        await repo.remember(
+            1, "topic", "В субботу иду на концерт любимой группы", 1, ordinary=True
+        )
+        await repo.remember(
+            1,
+            "topic",
+            "Ночью опять не мог уснуть из-за шума у соседей",
+            2,
+            ordinary=True,
+        )
+        for semantic in [None, fake_model(tmp_path)]:
+            memory = MemoryService(repo, semantic=semantic)
+            for question in (
+                "Есть идеи для рисунка?",
+                "Что я теперь могу испечь без духовки?",
+            ):
+                assert not await memory.context(1, question, ordinary=True)
+            assert "концерт" in str(
+                await memory.context(1, "На какой концерт я иду?", ordinary=True)
+            )
+            assert "уснуть" in str(
+                await memory.context(
+                    1, "Напомни, что я говорил про соседей?", ordinary=True
+                )
+            )
+        await repo.remember(1, "topic", "Собираю новый ПК", 3, ordinary=True)
+        assert await repo.search(1, "ПК", ordinary=True)
+
+    asyncio.run(run())

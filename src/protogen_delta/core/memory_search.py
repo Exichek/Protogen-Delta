@@ -113,6 +113,31 @@ def memory_terms(text: str, *, limit: int = 128) -> tuple[str, ...]:
     return tuple(terms)
 
 
+def recall_terms(text: str) -> tuple[str, ...]:
+    """Отсеять служебные слова и неоднозначные основы в подсказках личной беседы."""
+    terms = memory_terms(text, limit=16)
+    return tuple(
+        term
+        for term in terms
+        if term
+        not in {
+            "мог",
+            "можеш",
+            "можн",
+            "теб",
+            "себ",
+            "сво",
+            "тогд",
+            "дума",
+            "зна",
+            "напомн",
+            "подскаж",
+            "нуж",
+        }
+        and (term != "ид" or len(terms) == 1)
+    )
+
+
 def memory_index_text(text: str) -> str:
     """Сохранить нормализованный текст отдельно от оригинального эпизода."""
     return " ".join(memory_terms(text))

@@ -34,9 +34,22 @@ def verified(path: Path, expected: str) -> bool:
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
+_REQUEST = re.compile(
+    r"\b(?:нуж(?:ен|на|но|ны)|посоветуй|порекомендуй|подбери|придумай|составь|подскажи|"
+    r"найди|покажи|какие есть|есть идеи|как (?:сделать|приготовить|выбрать|настроить))\b",
+    re.I,
+)
+_RECALL = re.compile(
+    r"\b(?:помнишь|напомни|вспомни\w*|обсуждали|говорили|раньше|тогда|прошл\w*|"
+    r"любим\w*|нрави\w*|мо[ийяеё]|наши?|у меня|у нас)\b",
+    re.I,
+)
+
+
 def eligible_query(text: str) -> bool:
     return (
         12 <= len(text) <= 400
+        and (not _REQUEST.search(text) or bool(_RECALL.search(text)))
         and len([t for t in memory_terms(text) if len(t) >= 3]) >= 2
         and not re.search(
             r"\b(?:забудь|не вспоминай|не надо вспоминать|удали|ты ошибся|ты перепутал|"
