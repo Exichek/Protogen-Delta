@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from dotenv import dotenv_values
 
-from protogen_delta.config.prompt_loader import PROMPTS_DIR, load_prompt
+from protogen_delta.config.prompt_loader import PROMPTS_DIR
 from protogen_delta.config.settings import Settings
 from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.sender import Sender, current_sender
@@ -164,13 +164,13 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
     return cases
 
 
-def prompt_inventory() -> dict[str, Any]:
+def prompt_inventory(root: Path = PROMPTS_DIR) -> dict[str, Any]:
     """Опознать версию всех TXT без пользовательской истории и секретов."""
     files = {
-        path.relative_to(PROMPTS_DIR)
+        path.relative_to(root)
         .as_posix(): hashlib.sha256(path.read_text(encoding="utf-8").strip().encode())
         .hexdigest()
-        for path in sorted(PROMPTS_DIR.rglob("*.txt"))
+        for path in sorted(root.rglob("*.txt"))
     }
     revision = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     return {"revision": revision, "files": files}
@@ -204,9 +204,18 @@ async def evaluate(
     prompt_contract: Literal["legacy", "single"] = "single",
     example_contract: ExampleContract = "legacy",
     stop_on_error: bool = False,
+    prompts_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Прогнать общую сборку без Telegram, рабочих баз и внешних инструментов."""
-    config = load_response_configuration(settings, fetish_triggers={}, fetish_names={})
+    root = prompts_dir or PROMPTS_DIR
+
+    def prompt(name: str) -> str:
+        filename = name if name.endswith(".txt") else name + ".txt"
+        return (root / filename).read_text(encoding="utf-8").strip()
+
+    config = load_response_configuration(
+        settings, fetish_triggers={}, fetish_names={}, loader=prompt
+    )
     # Оценка речи не должна обещать неподключённые в стенде функции рабочего бота.
     config = replace(
         config,
@@ -226,7 +235,7 @@ async def evaluate(
         "example_contract": example_contract,
         "history_scope": "synthetic_scenario_ram",
         "state_clock": {"kind": "synthetic", "epoch": _STATE_EPOCH, "step_seconds": 60},
-        "prompts": prompt_inventory(),
+        "prompts": prompt_inventory(root),
         "cases_sha256": hashlib.sha256(
             json.dumps(cases, ensure_ascii=False, sort_keys=True).encode()
         ).hexdigest(),
@@ -257,23 +266,23 @@ async def evaluate(
             prepare_state(states.get(1), case.get("initial", {}))
             engine = MeasuredResponseEngine(
                 service,
-                InsultClassifier(service, load_prompt("insult_classification")),
-                MoodClassifier(service, load_prompt("mood_classification")),
-                FetishRoleClassifier(
-                    service, load_prompt("fetish_role_classification")
-                ),
+                InsultClassifier(service, prompt("insult_classification")),
+                MoodClassifier(service, prompt("mood_classification")),
+                FetishRoleClassifier(service, prompt("fetish_role_classification")),
                 BotState(),
                 states,
                 config,
                 example_contract=example_contract,
                 example_guidance=(
-                    load_example_guidance() if example_contract == "guidance" else None
+                    load_example_guidance(loader=prompt)
+                    if example_contract == "guidance"
+                    else None
                 ),
                 interaction_classifier=InteractionClassifier(
                     service,
-                    load_prompt("mood_classification"),
-                    load_prompt("insult_classification"),
-                    favorite_prompt=load_prompt("favorite_selection"),
+                    prompt("mood_classification"),
+                    prompt("insult_classification"),
+                    favorite_prompt=prompt("favorite_selection"),
                     prompt_contract=prompt_contract,
                 ),
             )
@@ -412,6 +421,8 @@ async def main() -> None:
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--run-model", action="store_true")
+    parser.add_argument("--prompts-dir", type=Path)
+    parser.add_argument("--stop-on-error", action="store_true")
     credentials = parser.add_mutually_exclusive_group()
     credentials.add_argument("--env-file", type=Path)
     credentials.add_argument("--use-environment", action="store_true")
@@ -474,6 +485,8 @@ async def main() -> None:
             output=args.output,
             prompt_contract=args.prompt_contract,
             example_contract=args.example_contract,
+            prompts_dir=args.prompts_dir,
+            stop_on_error=args.stop_on_error,
         )
     finally:
         await service.close()

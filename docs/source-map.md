@@ -39,6 +39,10 @@
 | Разговорный стиль и собственные предпочтения | `core/shared_memories.py` |
 | Признаки перенимаемой манеры речи | `core/speech_style.py` |
 | Причины и связи настроения | `core/emotional_memory.py` |
+| Сохранённые привычки и отклик | `core/relationship_habits.py` |
+| Придуманные Дельтой привычки | `core/original_habits.py` |
+| Привязка отклика к конкретному ответу | `core/habit_feedback.py` |
+| Полученные штатные реакции Telegram | `core/telegram_feedback.py` |
 
 ## Файлы, память и интернет
 
