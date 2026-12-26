@@ -24,6 +24,7 @@ from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
     memory_index_text,
     memory_terms,
+    recall_terms,
     related_terms,
 )
 from protogen_delta.core.speech_style import SPEECH_KEY, decode_speech
@@ -243,9 +244,11 @@ class MemoriesRepository:
         """Вернуть последние эпизоды от новых к старым."""
         return await asyncio.to_thread(self._recent_sync, user_id, limit)
 
-    async def search(self, user_id: int, query: str, limit: int = 3) -> list[Memory]:
+    async def search(
+        self, user_id: int, query: str, limit: int = 3, *, ordinary: bool = False
+    ) -> list[Memory]:
         """Искать во всех эпизодах этого пользователя, учитывая важность."""
-        terms = memory_terms(query, limit=16)
+        terms = recall_terms(query) if ordinary else memory_terms(query, limit=16)
         if limit <= 0 or not terms:
             return []
         matches = await asyncio.to_thread(self._search_sync, user_id, terms, limit)

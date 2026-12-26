@@ -7,7 +7,7 @@ from collections.abc import Callable
 from time import time
 
 from protogen_delta.core.delta_notes import notes_generation, notes_owner, notes_written
-from protogen_delta.core.memory_search import memory_terms, related_terms
+from protogen_delta.core.memory_search import memory_terms, recall_terms, related_terms
 from protogen_delta.repositories.delta_notes import (
     MAX_DELTA_NOTES,
     DeltaNote,
@@ -106,24 +106,16 @@ class DeltaNotesService:
             return notes[:2]
         terms = tuple(
             w
-            for w in memory_terms(query, limit=16)
+            for w in recall_terms(query)
             if len(w) >= 3
             and w
             not in {
-                "теб",
-                "себ",
-                "сво",
-                "тогд",
                 "нов",
-                "зна",
-                "мог",
-                "можеш",
                 "этот",
                 "сам",
                 "вот",
                 "был",
                 "дел",
-                "дума",
                 "записа",
                 "заметк",
             }

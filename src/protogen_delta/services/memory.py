@@ -19,7 +19,7 @@ from protogen_delta.core.initiative_followup import (
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
-from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.core.memory_search import memory_terms, recall_terms
 from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
 from protogen_delta.core.user_state import UserStateStore
@@ -289,10 +289,12 @@ class MemoryService:
             if self.favorites is not None
             else []
         )
-        selected = await self._repository.search(user_id, query, limit=limit)
+        selected = await self._repository.search(
+            user_id, query, limit=limit, ordinary=ordinary
+        )
         by_meaning = False
         if ordinary and self.semantic is not None:
-            terms = set(memory_terms(query))
+            terms = set(recall_terms(query))
             if eligible_query(query) and (
                 not selected
                 or len(terms.intersection(memory_terms(selected[0].text))) < 2
@@ -313,7 +315,7 @@ class MemoryService:
                     ):
                         selected = (selected[:1] + [found] + selected[1:])[:limit]
                         by_meaning = found in selected
-        elif not selected:
+        elif not selected and not ordinary:
             selected = await self._repository.recent(user_id, limit=limit)
         if not selected:
             return self._bounded(favorite_context, char_limit)
