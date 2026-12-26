@@ -1,11 +1,20 @@
 """Короткая память о повторяющихся ситуациях без копий сообщений."""
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 
+from protogen_delta.core.habit_feedback import (
+    REPLY_WINDOW,
+    Feedback,
+    Preference,
+    Review,
+    answer_digest,
+    answer_text,
+)
 from protogen_delta.core.original_habits import INTERVAL as INTERVAL
 from protogen_delta.core.original_habits import MONTH as MONTH
-from protogen_delta.core.original_habits import Originals
+from protogen_delta.core.original_habits import Originals, keywords
 
 HABITS = {
     "morning": "По утрам Дельта делится одной мыслью, с которой хочется начать день.",
@@ -15,6 +24,17 @@ HABITS = {
     "quiet": "В трудный момент Дельта сначала слушает и даёт выговориться.",
     "gesture": "На ласку Дельта иногда отвечает короткой реакцией ушей или визора.",
     "progress": "Когда что-то получается, Дельта подмечает конкретную маленькую победу.",
+}
+
+
+VARIANTS = {
+    "morning": "По утрам Дельта коротко подхватывает первую тему собеседника без напутствий.",
+    "night": "Перед сном Дельта просто желает доброй ночи одной фразой без украшений.",
+    "play": "Дельта откликается на шутку короткой улыбкой и оставляет собеседнику последнюю реплику.",
+    "opinion": "Дельта называет свой выбор одной фразой, подробности оставляет до вопроса.",
+    "quiet": "В трудный момент Дельта коротко выражает поддержку без пересказа чужих переживаний.",
+    "gesture": "На ласку Дельта отвечает тёплыми словами без описания движений.",
+    "progress": "Дельта отмечает, что помогло добиться результата, без торжественных поздравлений.",
 }
 
 
@@ -31,6 +51,86 @@ class Habits:
     teasing: bool = True
     originals: Originals = field(default_factory=Originals)
 
+    pending: str = ""
+    digest: str = ""
+    preferences: dict[str, Preference] = field(default_factory=dict)
+
+    def description(self, key: str) -> str:
+        pref = self.preferences.get(key)
+        return VARIANTS[key] if pref and pref.adapted else HABITS[key]
+
+    def ready(self, key: str, at: float) -> bool:
+        pref = self.preferences.get(key)
+        return not pref or not pref.muted(at)
+
+    def suggest(self, key: str, at: float) -> str:
+        self.pending, self.suggested, self.digest = key, at, ""
+        return self.preferences.get(key, Preference()).cue()
+
+    def delivered(self, reply: str) -> None:
+        if self.pending and not self.digest and reply:
+            self.digest = answer_digest(reply)
+        else:
+            self.pending = self.digest = ""
+
+    def review(self, reply: str, at: float) -> Review | None:
+        key = self.pending
+        if (
+            not key
+            or not 0 <= at - self.suggested <= REPLY_WINDOW
+            or self.digest != answer_digest(reply)
+        ):
+            return None
+        answer = answer_text(reply)
+        if key in self.formed(at):
+            return Review(key, self.description(key), answer)
+        for item in self.originals.items:
+            if item.id == key and at - item.last < MONTH:
+                return Review(key, item.description, answer, item.topic)
+        return None
+
+    def react(self, review: Review, feedback: Feedback, at: float) -> None:
+        """Один сигнал на показ. Повторная неудача меняет поведение или убирает его."""
+        key = review.key
+        item = next((x for x in self.originals.items if x.id == key), None)
+        if not item and key not in self.formed(at):
+            return
+        pref = self.preferences.setdefault(key, Preference())
+        pref.at = at
+        if feedback.reaction == "like":
+            pref.score = min(2, max(pref.score, 0) + 1)
+            return
+        if feedback.reaction == "miss" and pref.score >= 0:
+            pref.score = -1
+            return
+        if feedback.reaction != "stop":
+            if item is None and not pref.adapted:
+                pref.adapted, pref.score = True, 0
+                return
+            idea = feedback.revision
+            if (
+                item
+                and idea
+                and idea.topic == item.topic
+                and not (
+                    self.originals.blocked.keys() & keywords(idea.description).keys()
+                )
+                and all(
+                    i.description.casefold() != idea.description.casefold()
+                    for i in self.originals.items
+                )
+            ):
+                item.description = idea.description
+                item.last = at
+                pref.adapted, pref.score = True, 0
+                return
+        if item:
+            self.originals.remove(key, at)
+            self.preferences.pop(key, None)
+        else:
+            pref.stopped = True
+            self.occasions.pop(key, None)
+
     def remember(self, key: str, at: float) -> None:
         times = self.occasions.setdefault(key, [])
         if times and at - times[-1] < INTERVAL:
@@ -40,18 +140,27 @@ class Habits:
 
     def prune(self, at: float) -> None:
         self.originals.prune(at)
+        valid = HABITS.keys() | {i.id for i in self.originals.items}
+        self.preferences = {
+            k: v
+            for k, v in self.preferences.items()
+            if k in valid and at - v.at < MONTH
+        }
+        if self.pending not in valid or at - self.suggested > REPLY_WINDOW:
+            self.pending = self.digest = ""
         self.occasions = {
             key: [t for t in times if at - t < MONTH]
             for key, times in self.occasions.items()
             if times and at - times[-1] < MONTH
         }
 
-    def formed(self, at: float) -> list[str]:
+    def formed(self, at: float, *, include_paused: bool = False) -> list[str]:
         return [
             key
             for key in HABITS
             if sum(0 <= at - t < MONTH for t in self.occasions.get(key, ())) >= 3
             and (key != "play" or self.teasing)
+            and (include_paused or self.ready(key, at))
         ]
 
     def encode(self) -> str:
@@ -73,7 +182,22 @@ class Habits:
             if not isinstance(data, dict):
                 return cls()
             data["originals"] = Originals.decode(data.get("originals"))
+            prefs = data.pop("preferences", {})
             habits = cls(**data)
+            valid = HABITS.keys() | {i.id for i in habits.originals.items}
+            if isinstance(prefs, dict):
+                habits.preferences = {
+                    k: pref
+                    for k, v in prefs.items()
+                    if k in valid and (pref := Preference.decode(v))
+                }
+            if (
+                not isinstance(habits.pending, str)
+                or habits.pending not in valid
+                or not isinstance(habits.digest, str)
+                or not re.fullmatch("[a-f0-9]{24}", habits.digest)
+            ):
+                habits.pending = habits.digest = ""
         except ValueError, TypeError, RecursionError:
             return cls()
         if (
