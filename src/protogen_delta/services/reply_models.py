@@ -91,10 +91,14 @@ class _ReplyInput:
     notes_generation: int | None = None
 
     def ordinary(
-        self, gates: _ReplyGates, analysis: _MessageAnalysis, *, social: bool = False
+        self,
+        gates: _ReplyGates,
+        analysis: _MessageAnalysis | None,
+        *,
+        social: bool = False,
     ) -> bool:
         """Выделить прямую личную речь. Для отношений допустимы ещё конфликты и бытовые жесты."""
-        facts = analysis.fact_update
+        facts = analysis.fact_update if analysis else FactsUpdate()
         text = gates.user_message
         return (
             self.use_personal_facts
@@ -104,9 +108,15 @@ class _ReplyInput:
             and not gates.is_rp
             and not gates.technical_topic
             and not gates.capability_overview
-            and analysis.mood != "horny"
             and (
-                social or (analysis.mood != "angry" and analysis.insult_type == "none")
+                analysis is None
+                or (
+                    analysis.mood != "horny"
+                    and (
+                        social
+                        or (analysis.mood != "angry" and analysis.insult_type == "none")
+                    )
+                )
             )
             and not (
                 facts.forgotten

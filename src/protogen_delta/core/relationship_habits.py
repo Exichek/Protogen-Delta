@@ -3,8 +3,10 @@
 import json
 from dataclasses import asdict, dataclass, field
 
-MONTH = 30 * 86400
-INTERVAL = 4 * 3600
+from protogen_delta.core.original_habits import INTERVAL as INTERVAL
+from protogen_delta.core.original_habits import MONTH as MONTH
+from protogen_delta.core.original_habits import Originals
+
 HABITS = {
     "morning": "По утрам Дельта делится одной мыслью, с которой хочется начать день.",
     "night": "Перед сном Дельта прощается коротко и тепло, без новых вопросов.",
@@ -27,6 +29,7 @@ class Habits:
     conflict: float = -1
     suggested: float = -1
     teasing: bool = True
+    originals: Originals = field(default_factory=Originals)
 
     def remember(self, key: str, at: float) -> None:
         times = self.occasions.setdefault(key, [])
@@ -36,6 +39,7 @@ class Habits:
         self.occasions[key] = times[-5:]
 
     def prune(self, at: float) -> None:
+        self.originals.prune(at)
         self.occasions = {
             key: [t for t in times if at - t < MONTH]
             for key, times in self.occasions.items()
@@ -51,7 +55,7 @@ class Habits:
         ]
 
     def encode(self) -> str:
-        return json.dumps(asdict(self), separators=(",", ":"))
+        return json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":"))
 
     @classmethod
     def decode(cls, value: str) -> Habits:
@@ -62,12 +66,13 @@ class Habits:
                 and 0 <= n <= 253402300799
             )
 
-        if not isinstance(value, str) or len(value) > 4096:
+        if not isinstance(value, str) or len(value) > 24576:
             return cls()
         try:
             data = json.loads(value)
             if not isinstance(data, dict):
                 return cls()
+            data["originals"] = Originals.decode(data.get("originals"))
             habits = cls(**data)
         except ValueError, TypeError, RecursionError:
             return cls()

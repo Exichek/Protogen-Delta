@@ -234,6 +234,12 @@
     #delta-relationship h3 {margin:0 0 .45em}
     #delta-relationship p {line-height:1.45;margin:.45em 0;overflow-wrap:anywhere}
     #delta-habits {padding-inline-start:1.15em;margin:.5em 0;line-height:1.4}
+    #delta-originals {display:grid;gap:8px;margin:10px 0}
+    #delta-originals:empty {display:none}
+    #delta-originals article {border-radius:12px;padding:12px;background:var(--tg-theme-bg-color,#0c1420);overflow-wrap:anywhere}
+    #delta-originals article>div {display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #delta-originals strong {font-size:14px;color:var(--tg-theme-link-color,#bcaaff)}
+    #delta-originals button {width:auto;min-height:38px;margin:0;padding:7px 12px;font-size:14px}
     #delta-habits li::marker {color:var(--tg-theme-link-color,#b99eff)}
     #delta-relationship .muted {font-size:14px}
     #delta-relationship details {margin-top:12px}
@@ -317,10 +323,13 @@
       <h3 id="delta-relationship-heading">Как мы общаемся</h3>
       <p id="delta-relationship-summary"></p>
       <h4>Привычки Дельты</h4>
+      <div id="delta-originals"></div>
+      <p class="muted" id="delta-habit-status" role="status"></p>
       <ul id="delta-habits"></ul>
       <p id="delta-habits-empty" class="muted">Пока присматриваюсь к тому, что у нас повторяется.</p>
       <details><summary>Как это меняется</summary>
         <p class="muted">Привычке нужны три похожих случая за 30 дней с перерывами от четырёх часов. Если ситуация перестанет повторяться, привычка постепенно уйдёт. Пауза в общении не снижает доверие.</p>
+        <p class="muted">Дельта может сам придумать до шести привычек на ваши частые темы. Кнопка «Убрать» удалит привычку и на 30 дней отключит её тему.</p>
         <p class="muted" id="delta-teasing"></p>
       </details>
     </section>

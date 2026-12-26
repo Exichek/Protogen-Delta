@@ -133,6 +133,7 @@ class ProfileRoutes:
         return [
             web.get("/api/memory", self._memory_view),
             web.put("/api/memory/articles", self._articles),
+            web.delete("/api/memory/habits/{habit_id}", self._remove_habit),
             web.get("/api/profile", self._get_profile),
             web.patch("/api/profile", self._update_profile),
             web.delete("/api/profile/roleplay", self._delete_roleplay_profile),
@@ -168,6 +169,20 @@ class ProfileRoutes:
             )
         return web.json_response(
             {"enabled": body["enabled"]}, headers={"Cache-Control": "no-store"}
+        )
+
+    async def _remove_habit(self, request: web.Request) -> web.Response:
+        user = self._authenticate(request)
+        if self._memory is None:
+            raise web.HTTPServiceUnavailable(text="Память временно недоступна")
+        async with self._user_states.use(user.id) as state:
+            originals = state.relationship.habits.originals
+            if not originals.remove(
+                request.match_info["habit_id"], self._user_states.wall_clock()
+            ):
+                raise web.HTTPNotFound(text="Привычка уже недоступна. Обнови список.")
+        return web.json_response(
+            {"removed": True}, headers={"Cache-Control": "no-store"}
         )
 
     async def _memory_view(self, request: web.Request) -> web.Response:
