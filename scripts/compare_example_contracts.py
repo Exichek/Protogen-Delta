@@ -26,7 +26,9 @@ CASES_PATH = Path(__file__).with_name("example_contract_cases.json")
 class FixedLabelsService(EvaluationService):
     """Сравнивать только сборку примеров, не случайность повторной классификации."""
 
-    async def classify_interaction(self, system_prompt: str, user_message: str) -> str:
+    async def classify_interaction(
+        self, system_prompt: str, user_message: str, *, with_habit: bool = False
+    ) -> str:
         """Одинаковая нейтральная метка для обеих сборок, без сетевого запроса."""
         self.trace["fixed_classifications"] = (
             self.trace.get("fixed_classifications", 0) + 1
