@@ -216,13 +216,28 @@ class MemoriesRepository:
         created_at: float,
         *,
         importance: int = 1,
+        ordinary: bool = False,
     ) -> None:
         """Сохранить эпизод; при переполнении сначала удалять менее важные."""
         if type(importance) is not int or not 1 <= importance <= 3:
             raise ValueError("importance должен быть целым числом от 1 до 3")
         await asyncio.to_thread(
-            self._remember_sync, user_id, kind, text, created_at, importance
+            self._remember_sync, user_id, kind, text, created_at, importance, ordinary
         )
+
+    async def ordinary(self, user_id: int) -> list[Memory]:
+        """Только подтверждённые собственные реплики из обычного личного чата."""
+
+        def load() -> list[Memory]:
+            with closing(self._connect()) as db:
+                rows = db.execute(
+                    "SELECT kind,text,created_at,importance FROM memories WHERE user_id=? "
+                    "AND ordinary=1 AND kind IN ('topic','funny') ORDER BY created_at DESC,id DESC LIMIT 100",
+                    (user_id,),
+                )
+                return [Memory(*row) for row in rows]
+
+        return await asyncio.to_thread(load)
 
     async def recent(self, user_id: int, limit: int = 8) -> list[Memory]:
         """Вернуть последние эпизоды от новых к старым."""
@@ -494,6 +509,7 @@ class MemoriesRepository:
         text: str,
         created_at: float,
         importance: int,
+        ordinary: bool,
     ) -> None:
         clean = " ".join(text.split())[:500]
         if not clean:
@@ -501,11 +517,12 @@ class MemoriesRepository:
         with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
-                INSERT INTO memories(user_id, kind, text, created_at, search_text, importance)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO memories(user_id, kind, text, created_at, search_text, importance, ordinary)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, kind, text) DO UPDATE SET
                     created_at = excluded.created_at,
-                    importance = MAX(memories.importance, excluded.importance)
+                    importance = MAX(memories.importance, excluded.importance),
+                    ordinary = excluded.ordinary
                 """,
                 (
                     user_id,
@@ -514,6 +531,7 @@ class MemoriesRepository:
                     created_at,
                     memory_index_text(clean),
                     importance,
+                    ordinary,
                 ),
             )
             connection.execute(
@@ -872,6 +890,10 @@ class MemoriesRepository:
             if "search_text" not in columns:
                 connection.execute(
                     "ALTER TABLE memories ADD COLUMN search_text TEXT NOT NULL DEFAULT ''"
+                )
+            if "ordinary" not in columns:
+                connection.execute(
+                    "ALTER TABLE memories ADD COLUMN ordinary INTEGER NOT NULL DEFAULT 0"
                 )
             if "importance" not in columns:
                 connection.execute(

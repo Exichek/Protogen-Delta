@@ -91,6 +91,7 @@ class ReplyContextBuilder(ReplyPrompts):
         appearance_change = gates.appearance_change
         insult_type, mood = analysis.insult_type, analysis.mood
         fact_context, fact_update = analysis.fact_context, analysis.fact_update
+        ordinary = request.ordinary(gates, analysis)
         adult_allowed = (
             user_state.content_mode == "adult"
             and not user_state.age_restricted
@@ -132,7 +133,9 @@ class ReplyContextBuilder(ReplyPrompts):
             and not is_rp
         ):
             query = unquoted_control_text("\n".join(request.controls))
-            if notes_context := await self._delta_notes.context(user_id, query):
+            if notes_context := await self._delta_notes.context(
+                user_id, query, ordinary=ordinary
+            ):
                 state_context.append(notes_context)
         if (
             self._memory is not None
@@ -295,6 +298,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     user_id,
                     user_message,
                     char_limit=self._config.memory_chars,
+                    ordinary=ordinary,
                 )
                 if (
                     self._memory.dialogue_archive is not None
@@ -460,6 +464,22 @@ class ReplyContextBuilder(ReplyPrompts):
                             )
                         if saved:
                             state_context.insert(1, saved)
+                        if (
+                            ordinary
+                            and not change
+                            and "style" not in values
+                            and values.get("imitate") != "Отключено"
+                        ):
+                            words = await self._memory.familiar_words(
+                                user_id,
+                                own,
+                                [
+                                    t.assistant_message
+                                    for t in tuple(user_state.history)[-5:]
+                                ],
+                            )
+                            if isinstance(words, str) and words:
+                                state_context.append(words)
                 except Exception:
                     logger.warning("Недоступны договорённости диалога")
                     if change:

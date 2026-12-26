@@ -1486,6 +1486,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     user_message,
                     insult_type=insult_type,
                     mood=mood,
+                    ordinary=request.ordinary(gates, analysis),
                 )
             except Exception:
                 logger.exception(

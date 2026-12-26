@@ -19,8 +19,9 @@ from protogen_delta.core.initiative_followup import (
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
+from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.shared_memories import decision
-from protogen_delta.core.speech_style import SPEECH_KEY, speech_sample
+from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
@@ -35,6 +36,7 @@ from protogen_delta.services.favorites import FavoritesService
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
 from protogen_delta.services.prompt_composer import PromptComposer
+from protogen_delta.services.semantic_memory import SemanticMemory, eligible_query
 from protogen_delta.services.turn_contract import closes_technical_topic
 from protogen_delta.services.user_facts import UserFactsService
 
@@ -48,6 +50,7 @@ class MemoryService:
         *,
         clock: Callable[[], float] = time,
         facts: UserFactsService | None = None,
+        semantic: SemanticMemory | None = None,
         notebook: DeltaNotesRepository | None = None,
         creator_messages: CreatorMessagesRepository | None = None,
         dialogue_archive: DialogueArchiveService | None = None,
@@ -60,6 +63,7 @@ class MemoryService:
         self._repository = repository
         self._clock = clock
         self.facts = facts
+        self.semantic = semantic
         self.notebook = notebook
         self._creator_messages = creator_messages
         self.dialogue_archive = dialogue_archive
@@ -93,6 +97,12 @@ class MemoryService:
 
     async def clear_decisions(self, user_id: int) -> None:
         await self._repository.clear_decisions(user_id)
+
+    async def familiar_words(
+        self, user_id: int, query: str, replies: Sequence[str]
+    ) -> str:
+        prior = await self._repository.ordinary(user_id)
+        return familiar_words(query, [m.text for m in prior[:32]], replies)
 
     async def emoticon_style(
         self, user_id: int, messages: Sequence[str]
@@ -189,6 +199,8 @@ class MemoryService:
             if self.favorites is not None:
                 await self.favorites.repository.forget_sources(owner, sources)
             await self._repository.forget_sources(owner, sources)
+            if self.semantic is not None:
+                await self.semantic.forget(owner)
             if owner != user_id:
                 if self.facts is not None:
                     await self.facts.repository.forget_sources(owner, sources)
@@ -207,6 +219,7 @@ class MemoryService:
         *,
         insult_type: InsultType,
         mood: MoodType | None,
+        ordinary: bool = False,
     ) -> None:
         """Сохранить активность и один наиболее значимый тип эпизода."""
         now = self._clock()
@@ -223,7 +236,9 @@ class MemoryService:
             r"\s*(?:пожалуйста[,\s]+)?(?:запомни|remember)\b", text, re.I
         )
         importance = 3 if requested else 1
-        await self._repository.remember(user_id, kind, text, now, importance=importance)
+        await self._repository.remember(
+            user_id, kind, text, now, importance=importance, ordinary=ordinary
+        )
 
     async def observe_followups(self, user_id: int, messages: Sequence[str]) -> None:
         """Обновлять детерминированные поводы до классификации и генерации ответа."""
@@ -264,6 +279,7 @@ class MemoryService:
         *,
         limit: int = 3,
         char_limit: int = 2000,
+        ordinary: bool = False,
     ) -> list[str]:
         """Найти релевантные эпизоды; без совпадений использовать недавние."""
         if limit <= 0 or char_limit <= 0:
@@ -274,7 +290,30 @@ class MemoryService:
             else []
         )
         selected = await self._repository.search(user_id, query, limit=limit)
-        if not selected:
+        by_meaning = False
+        if ordinary and self.semantic is not None:
+            terms = set(memory_terms(query))
+            if eligible_query(query) and (
+                not selected
+                or len(terms.intersection(memory_terms(selected[0].text))) < 2
+            ):
+                candidates = [
+                    item
+                    for item in await self._repository.ordinary(user_id)
+                    if len(item.text) >= 12
+                ]
+                index = await self.semantic.best(
+                    user_id, query, [item.text for item in candidates]
+                )
+                if index is not None:
+                    found = candidates[index]
+                    if (
+                        found not in selected
+                        and found in await self._repository.ordinary(user_id)
+                    ):
+                        selected = (selected[:1] + [found] + selected[1:])[:limit]
+                        by_meaning = found in selected
+        elif not selected:
             selected = await self._repository.recent(user_id, limit=limit)
         if not selected:
             return self._bounded(favorite_context, char_limit)
@@ -288,6 +327,12 @@ class MemoryService:
             "Они могут быть устаревшими. Учитывай их естественно и упоминай только "
             "когда это уместно; не выдавай за текущие факты:"
         ]
+        if by_meaning:
+            lines.insert(
+                len(favorite_context),
+                "Среди эпизодов есть сходство по смыслу. Сверь тему и действующих лиц. "
+                "Если связь сомнительна или есть более свежая поправка, пропусти догадку.",
+            )
         lines.extend(f"- {labels[item.kind]}: {item.text!r}" for item in selected)
         result: list[str] = []
         used = 0
@@ -313,6 +358,8 @@ class MemoryService:
         """Полностью удалить эпизодическую память и настройки пользователя."""
         for owner in self.dialogue_members(user_id):
             await self._repository.delete_user(owner)
+            if self.semantic is not None:
+                await self.semantic.forget(owner)
             if self.extra_cleanup is not None:
                 await self.extra_cleanup(owner)
             if self.favorites is not None:

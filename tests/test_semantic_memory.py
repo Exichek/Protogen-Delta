@@ -1,0 +1,200 @@
+"""Проверки смыслового поиска и естественных отсылок без сети и платных вызовов."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+import numpy as np
+import pytest
+from test_response_engine import TEST_USER_ID, _create_engine
+
+from protogen_delta.core.reply_capture import ReplySource, current_reply_sources
+from protogen_delta.core.shared_memories import shared_context
+from protogen_delta.core.speech_style import familiar_words
+from protogen_delta.repositories.delta_notes import DeltaNotesRepository
+from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.services.delta_notes import DeltaNotesService
+from protogen_delta.services.memory import MemoryService
+from protogen_delta.services.semantic_memory import (
+    FILES,
+    SemanticMemory,
+    Vector,
+    _Encoder,
+    eligible_query,
+    filename,
+    verified,
+)
+
+QUERY = "Удалось ли восстановить потерянные фотографии?"
+PHOTO = "Весь вечер пытался вернуть удалённые снимки"
+DOG = "Мой пёс боится грозы, прячется под кровать"
+
+
+def fake_model(folder: Path) -> SemanticMemory:
+    def encode(texts: list[str]) -> Vector:
+        return np.asarray(
+            [[1, 0] if "снимки" in text or text == QUERY else [0, 1] for text in texts],
+            dtype=np.float32,
+        )
+
+    model = SemanticMemory(folder)
+    encoder = Mock()
+    encoder.encode.side_effect = encode
+    model._encoder = encoder
+    return model
+
+
+def test_gate_and_local_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not eligible_query("Привет!")
+    assert not eligible_query("Ты перепутал потерянные фотографии")
+    assert eligible_query(QUERY)
+    monkeypatch.delenv("HF_HOME", raising=False)
+    assert SemanticMemory.installed() is None
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    assert SemanticMemory.installed() is None
+    root = tmp_path / "delta-e5-v1"
+    root.mkdir()
+    for path, digest in FILES.items():
+        dest = root / filename(path)
+        dest.write_text("test", encoding="utf-8")
+        assert not verified(dest, digest)
+    service = SemanticMemory.installed()
+    assert service is not None
+    assert asyncio.run(service.best(1, QUERY, [PHOTO])) is None
+    assert service._disabled
+
+
+def test_mask_and_normalization(tmp_path: Path) -> None:
+    ort, tokens = Mock(), Mock()
+    ort.InferenceSession.return_value.run.return_value = [
+        np.asarray([[[3.0, 4.0], [90.0, 5.0]]])
+    ]
+    batch = tokens.Tokenizer.from_file.return_value.encode_batch
+    batch.return_value = [Mock(attention_mask=[1, 0], ids=[3, 1])]
+    module = "protogen_delta.services.semantic_memory"
+    with (
+        patch(module + ".verified", return_value=True),
+        patch(module + ".import_module", side_effect=[ort, tokens]),
+    ):
+        encoder = _Encoder(tmp_path)
+        assert np.allclose(encoder.encode([PHOTO]), [[0.6, 0.8]])
+        batch.assert_called_once_with(["query: " + PHOTO])
+
+
+def test_margin_owner_and_deletion(tmp_path: Path) -> None:
+    async def run() -> None:
+        semantic = fake_model(tmp_path)
+        assert await semantic.best(1, QUERY, []) is None
+        assert await semantic.best(1, QUERY, [DOG]) is None
+        assert await semantic.best(1, QUERY, [DOG, PHOTO]) == 1
+        assert await semantic.best(1, QUERY, [PHOTO, PHOTO + " вчера"]) is None
+        assert await semantic.best(2, QUERY, [PHOTO]) == 0
+        assert {k[0] for k in semantic._cache} == {1, 2}
+        await semantic.forget(1)
+        assert {k[0] for k in semantic._cache} == {2}
+        with semantic._lock:
+            assert await semantic.best(2, QUERY, [PHOTO]) is None
+        with patch.object(semantic, "_best", side_effect=TimeoutError):
+            assert await semantic.best(2, QUERY, [PHOTO]) is None
+        assert not semantic._disabled
+
+    asyncio.run(run())
+
+
+def test_legacy_and_deleted_episodes_are_not_candidates(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        memory = MemoryService(repo, semantic=fake_model(tmp_path))
+        await repo.remember(7, "topic", PHOTO, 1)
+        await repo.remember(7, "grievance", "обидные снимки", 1, ordinary=True)
+        await repo.remember(8, "topic", PHOTO, 2, ordinary=True)
+        await repo.remember(7, "topic", DOG, 3, ordinary=True)
+        assert not await memory.context(7, QUERY, ordinary=True)
+        await memory.note_message(
+            7, PHOTO, ordinary=True, insult_type="none", mood="neutral"
+        )
+        context = await memory.context(7, QUERY, ordinary=True)
+        assert (
+            PHOTO in str(context)
+            and DOG not in str(context)
+            and "по смыслу" in str(context)
+        )
+        await repo.forget_sources(7, (PHOTO,))
+        assert not await memory.context(7, QUERY, ordinary=True)
+        assert PHOTO in str(await memory.context(8, QUERY, ordinary=True))
+        await memory.delete_user(8)
+        assert not await memory.context(8, QUERY, ordinary=True)
+
+    asyncio.run(run())
+
+
+def test_hidden_notes_never_return_by_similarity(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = DeltaNotesRepository(tmp_path)
+        notes = DeltaNotesService(repo, semantic=fake_model(tmp_path))
+        note = await repo.save(7, "Вчера", PHOTO, "conversation", "", 12, 0)
+        assert not await notes.context(7, QUERY)
+        assert PHOTO in await notes.context(7, QUERY, ordinary=True)
+        assert not await notes.context(9, QUERY, ordinary=True)
+        await repo.set_hidden(7, note.id, True)
+        assert not await notes.context(7, QUERY, ordinary=True)
+        await repo.set_hidden(7, note.id, False)
+
+        async def hide(*args: object) -> int:
+            await repo.set_hidden(7, note.id, True)
+            return 0
+
+        assert notes.semantic is not None
+        with patch.object(notes.semantic, "best", new=AsyncMock(side_effect=hide)):
+            assert not await notes.context(7, QUERY, ordinary=True)
+
+    asyncio.run(run())
+
+
+def test_joke_needs_details_and_timing() -> None:
+    values = {"joke": "Чайник в космосе"}
+    assert "Чайник" in shared_context("Опять чайник улетел в космос", values)
+    for query in [
+        "Включил чайник",
+        "Мне плохо, чайник в космосе",
+        "«Чайник в космосе»",
+        "Хватит про чайник в космосе",
+    ]:
+        assert "Чайник" not in shared_context(query, values)
+    prior = ["воть и я", "воть так", "воть оно", "дома", "привет"]
+    assert "воть" in familiar_words("Как погодка?", prior, [])
+    for query in ["воть", "серьёзно, послушай", "мне грустно"]:
+        assert not familiar_words(query, prior, [])
+    assert not familiar_words("что нового?", prior, ["воть"])
+    assert not familiar_words("что нового?", ["воть так"] * 6, [])
+    assert not familiar_words(
+        "что нового?", ["«воть»", "воть 1", "воть 2", "вчера", "сегодня"], []
+    )
+
+
+def test_real_reply_path_and_style_opt_out(tmp_path: Path) -> None:
+    async def run() -> None:
+        engine, _, api, *_ = _create_engine()
+        repo = MemoriesRepository(tmp_path)
+        memory = MemoryService(repo, semantic=fake_model(tmp_path))
+        engine._memory = memory
+        for message in [PHOTO, DOG, "воть и я", "воть оно", "воть так"]:
+            await engine.respond(TEST_USER_ID, message)
+        token = current_reply_sources.set(
+            (ReplySource("Это переслали", "Это переслали", False, False),)
+        )
+        try:
+            await engine.respond(TEST_USER_ID, "Это переслали")
+        finally:
+            current_reply_sources.reset(token)
+        assert len(await repo.ordinary(TEST_USER_ID)) == 5
+        await engine.respond(TEST_USER_ID, QUERY)
+        prompt = api.chat.await_args.kwargs["system_prompt"]
+        assert "сходство по смыслу" in prompt
+        assert "говорит «воть»" in prompt
+        await engine.respond(TEST_USER_ID, "Не копируй мою речь")
+        await engine.respond(TEST_USER_ID, "Пойдём гулять?")
+        prompt = api.chat.await_args.kwargs["system_prompt"]
+        assert "говорит «воть»" not in prompt and "не копировать" in prompt
+
+    asyncio.run(run())

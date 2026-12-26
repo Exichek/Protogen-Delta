@@ -130,6 +130,7 @@ from protogen_delta.services.reminders import ReminderService
 from protogen_delta.services.reply_supplements import ReplySupplements
 from protogen_delta.services.response_configuration import load_response_configuration
 from protogen_delta.services.response_engine import ResponseEngine
+from protogen_delta.services.semantic_memory import SemanticMemory
 from protogen_delta.services.shazam_music import create_music_recognizer
 from protogen_delta.services.source_access import SourceAccess
 from protogen_delta.services.speech import SpeechTranscriber
@@ -389,7 +390,10 @@ async def main() -> None:
         keepsakes = KeepsakeService(
             bot, KeepsakesRepository(settings.data_dir), native_work
         )
-        delta_notes = DeltaNotesService(DeltaNotesRepository(settings.data_dir))
+        semantic = SemanticMemory.installed()
+        delta_notes = DeltaNotesService(
+            DeltaNotesRepository(settings.data_dir), semantic=semantic
+        )
         deepseek = DeepSeekService(
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
@@ -427,6 +431,7 @@ async def main() -> None:
             memories_repository,
             facts=UserFactsService(facts_repository, deepseek),
             notebook=delta_notes.repository,
+            semantic=semantic,
             creator_messages=creator_messages_repository,
             dialogue_archive=dialogue_archive,
             favorites=favorites,

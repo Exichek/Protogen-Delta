@@ -508,12 +508,14 @@ def test_response_engine_recognizes_creator_and_uses_long_term_memory() -> None:
         TEST_USER_ID,
         "Помнишь тот мем?",
         char_limit=2000,
+        ordinary=True,
     )
     memory.note_message.assert_awaited_once_with(
         TEST_USER_ID,
         "Помнишь тот мем?",
         insult_type="none",
         mood="neutral",
+        ordinary=True,
     )
 
 
@@ -534,6 +536,7 @@ def test_response_engine_keeps_replying_when_memory_storage_fails() -> None:
         TEST_USER_ID,
         "Привет",
         char_limit=2000,
+        ordinary=True,
     )
     memory.note_message.assert_awaited_once()
 
