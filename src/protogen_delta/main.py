@@ -65,6 +65,7 @@ from protogen_delta.handlers.safety import AgeSafetyMiddleware
 from protogen_delta.handlers.sender import SenderMiddleware
 from protogen_delta.handlers.start import create_start_router
 from protogen_delta.handlers.stickers import create_sticker_admin_router
+from protogen_delta.handlers.telegram_feedback import register_telegram_feedback
 from protogen_delta.handlers.text import create_text_router
 from protogen_delta.handlers.unknown_command import create_unknown_command_router
 from protogen_delta.handlers.utilities import create_utilities_router
@@ -312,6 +313,7 @@ async def main() -> None:
             persistence=user_state_repository,
             shared_dialogue=shared_dialogue,
         )
+        register_telegram_feedback(dispatcher, user_states)
         creator_messages = CreatorMessageService(
             bot, creator_messages_repository, user_states
         )

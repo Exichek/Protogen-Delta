@@ -160,7 +160,16 @@ class InteractionClassifier:
             if review and self._review_prompt:
                 payload["review"] = review.payload()
                 response = await self._deepseek.classify_interaction(
-                    self._review_prompt,
+                    self._review_prompt
+                    + (
+                        " Есть дополнительный сигнал review.telegram_vote — реакция Telegram на весь answer. "
+                        "Сначала проверь прямой текстовый отклик. Если он есть, учитывай только его. "
+                        "Иначе, только если в answer явно проявилась привычка и именно она основное содержание ответа, "
+                        "можно использовать реакцию Telegram. Тогда верни в feedback точную цитату quote, "
+                        "reaction ровно из telegram_vote и evidence равное telegram. При сомнении feedback=null."
+                        if review.telegram_vote
+                        else ""
+                    ),
                     json.dumps(payload, ensure_ascii=False),
                     with_habit=True,
                 )

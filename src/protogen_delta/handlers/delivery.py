@@ -19,7 +19,7 @@ from protogen_delta.core.message_utils import (
     split_message,
     split_reply,
 )
-from protogen_delta.core.reaction_receipt import reaction_receipt
+from protogen_delta.core.reaction_receipt import delivered_parts, reaction_receipt
 from protogen_delta.core.reply_capture import current_reply_capture
 from protogen_delta.core.reply_formatting import format_reply_parts
 from protogen_delta.services.message_reactions import MessageReactionService
@@ -113,9 +113,19 @@ def create_reply_delivery(
                 else:
                     text, entities = formatted[index]
                     if entities:
-                        await message.answer(text, entities=entities, parse_mode=None)
+                        result = await message.answer(
+                            text, entities=entities, parse_mode=None
+                        )
                     else:
-                        await message.answer(text)
+                        result = await message.answer(text)
+                    parts = delivered_parts.get()
+                    if (
+                        parts is not None
+                        and isinstance(result, Message)
+                        and result.chat.id == message.chat.id
+                        and result.message_id > 0
+                    ):
+                        delivered_parts.set((*parts, result.message_id))
                 sent += 1
             gif_service = current_face_gifs.get()
             gif_sent = False

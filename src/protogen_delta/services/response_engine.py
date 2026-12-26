@@ -23,6 +23,7 @@ from protogen_delta.core.llm_budget import LlmBudgetError, user_scoped
 from protogen_delta.core.log_context import bind_log_context
 from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.reaction_receipt import (
+    delivered_parts,
     reaction_receipt_scope,
     with_reaction_receipt,
 )
@@ -42,6 +43,7 @@ from protogen_delta.core.roleplay import (
 )
 from protogen_delta.core.sender import current_sender
 from protogen_delta.core.state import BotState
+from protogen_delta.core.telegram_feedback import TelegramFeedback
 from protogen_delta.core.user_state import (
     ConversationTurn,
     StateKey,
@@ -631,6 +633,19 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         and not prepared.forgotten
                         and chat_id is None
                         else ""
+                    )
+                    user_state.relationship.habits.telegram = TelegramFeedback.track(
+                        (
+                            (delivered_parts.get() or ())
+                            if prepared.remember_history
+                            and not prepared.error
+                            and not prepared.forgotten
+                            and not user_state.age_restricted
+                            and not user_state.roleplay_active
+                            else ()
+                        ),
+                        reply,
+                        self._user_states.wall_clock(),
                     )
                     self._register_reply(user_state)
                     if prepared.remember_history:
