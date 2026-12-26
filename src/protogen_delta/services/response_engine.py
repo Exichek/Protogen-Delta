@@ -17,6 +17,7 @@ from protogen_delta.core.conversation_safety import (
 from protogen_delta.core.delta_notes import notes_scope
 from protogen_delta.core.face_gifs import own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
+from protogen_delta.core.habit_feedback import Feedback, Review
 from protogen_delta.core.keepsakes import keepsake_scope
 from protogen_delta.core.llm_budget import LlmBudgetError, user_scoped
 from protogen_delta.core.log_context import bind_log_context
@@ -76,7 +77,10 @@ from protogen_delta.services.deepseek import (
 from protogen_delta.services.delivery_ledger import current_delivery
 from protogen_delta.services.delta_notes import DELTA_NOTE_TOOLS, DeltaNotesService
 from protogen_delta.services.dialogue_archive import dialogue_owner
-from protogen_delta.services.dialogue_quality import clean_repeated_paragraphs
+from protogen_delta.services.dialogue_quality import (
+    clean_repeated_paragraphs,
+    possible_irony,
+)
 from protogen_delta.services.fetishes import FetishRoleClassifier
 from protogen_delta.services.insults import InsultClassifier, InsultType
 from protogen_delta.services.interaction_classification import InteractionClassifier
@@ -93,7 +97,7 @@ from protogen_delta.services.prompt_composer import (
 from protogen_delta.services.public_github import GITHUB_TOOLS, PublicGithubReader
 from protogen_delta.services.reasoning_policy import needs_reasoning
 from protogen_delta.services.recent_visuals import RecentVisuals
-from protogen_delta.services.relationship import with_original_habit
+from protogen_delta.services.relationship import with_feedback, with_original_habit
 from protogen_delta.services.release_journal import ReleaseJournal, is_release_question
 from protogen_delta.services.reply_context import ReplyContextBuilder
 from protogen_delta.services.reply_models import (
@@ -619,6 +623,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if prepared.user_message is not None:
                     if prepared.relationship is not None:
                         user_state.relationship = prepared.relationship
+                    user_state.relationship.habits.delivered(
+                        reply
+                        if prepared.relationship is not None
+                        and prepared.remember_history
+                        and not prepared.error
+                        and not prepared.forgotten
+                        and chat_id is None
+                        else ""
+                    )
                     self._register_reply(user_state)
                     if prepared.remember_history:
                         if not prepared.forgotten:
@@ -1050,6 +1063,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         mood: MoodType | None
         favorite: FavoriteReason | None = None
         idea: HabitIdea | None = None
+        review: Review | None = None
+        feedback: Feedback | None = None
         at = self._user_states.wall_clock()
         reasoning = False
 
@@ -1066,12 +1081,27 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if prior is not None and not prior.proactive and not is_rp
                 else ""
             )
+            ordinary = request.ordinary(gates, None)
+            habits = user_state.relationship.habits
+            if (
+                ordinary
+                and prior
+                and not prior.proactive
+                and not prior.context_closed
+                and not possible_irony(user_message)
+            ):
+                review = habits.review(prior.assistant_message, at)
             topics = (
-                user_state.relationship.habits.originals.candidates(user_message, at)
-                if request.ordinary(gates, None)
+                habits.originals.candidates(user_message, at)
+                if ordinary and not review
                 else ()
             )
-            if topics:
+            if review:
+                interaction = await self._interaction_classifier.classify(
+                    user_message, reasoning_context=reasoning_context, review=review
+                )
+                feedback = interaction.feedback
+            elif topics:
                 interaction = await self._interaction_classifier.classify(
                     user_message,
                     reasoning_context=reasoning_context,
@@ -1152,7 +1182,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             insult_type, mood, fact_context, fact_update, favorite, reasoning
         )
         if change is not None and request.ordinary(gates, analysis, social=True):
-            if (
+            if review and feedback and not reasoning:
+                change = with_feedback(change, review, feedback, at)
+            elif (
                 request.ordinary(gates, analysis)
                 and mood is not None
                 and not reasoning

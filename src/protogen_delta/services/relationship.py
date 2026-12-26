@@ -4,8 +4,8 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 
+from protogen_delta.core.habit_feedback import Feedback, Preference, Review
 from protogen_delta.core.original_habits import HabitIdea
-from protogen_delta.core.relationship_habits import HABITS
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.speech_style import SERIOUS_TONE
 from protogen_delta.core.user_state import RelationshipState
@@ -83,11 +83,22 @@ def relationship_summary(state: RelationshipState) -> str:
 
 
 def relationship_view(state: RelationshipState, at: float) -> dict[str, object]:
+    h = state.habits
+
+    def label(key: str) -> str:
+        return h.preferences.get(key, Preference()).label(at)
+
+    def basic(key: str) -> str:
+        return h.description(key) + (" · " + label(key) if label(key) else "")
+
     return {
         "summary": relationship_summary(state),
-        "habits": [HABITS[key] for key in state.habits.formed(at)],
+        "habits": [basic(key) for key in h.formed(at, include_paused=True)],
         "teasing": state.habits.teasing,
-        "originals": [i.public() for i in state.habits.originals.items],
+        "originals": [
+            i.public() | ({"status": label(i.id)} if label(i.id) else {})
+            for i in h.originals.items
+        ],
     }
 
 
@@ -174,7 +185,7 @@ def advance(
     key = _situation(text, mood, "progress" in kinds)
     if key == "play" and not h.teasing:
         key = ""
-    if at is not None and key:
+    if at is not None and key and h.ready(key, at):
         h.remember(key, at)
     if key != "quiet" and (at is None or h.positive < 0 or at - h.positive >= 900):
         positive = False
@@ -204,10 +215,14 @@ def advance(
             or (state.resentment < 0.15 and (h.conflict < 0 or at - h.conflict >= 7200))
         )
     ):
+        variant = h.preferences.get(key)
+        cue = h.description(key) if variant and variant.adapted else _CUES[key]
         hints.append(
-            "Твоя привычка в этом разговоре. " + _CUES[key] + " Текущая просьба важнее."
+            "Твоя привычка в этом разговоре. "
+            + cue
+            + h.suggest(key, at)
+            + " Текущая просьба важнее."
         )
-        h.suggested = at
     if re.search(
         r"\b(?:какие у тебя (?:появились )?привычки|наши привычки|что у нас за привычки|"
         r"как ты (?:сейчас )?ко мне относишься|как ты относишься ко мне|что ты ко мне чувствуешь)\b",
@@ -220,7 +235,7 @@ def advance(
             "На вопрос об отношениях ответь своими словами, без баллов и выдуманных эпизодов. "
             + relationship_summary(state)
             + " "
-            + " ".join(HABITS[k] for k in h.formed(at or 0))
+            + " ".join(h.description(k) for k in h.formed(at or 0))
         )
     return RelationshipChange(state, " ".join(hints))
 
@@ -244,11 +259,36 @@ def with_original_habit(
     ):
         return change
     item = h.originals.observe(text, at, idea)
-    if not item or (h.suggested >= 0 and at - h.suggested < 3600):
+    if (
+        not item
+        or not h.ready(item.id, at)
+        or (h.suggested >= 0 and at - h.suggested < 3600)
+    ):
         return change
-    h.suggested = at
-    cue = h.originals.context([item]) + (
-        " Если тема действительно та же, можешь ненавязчиво проявить привычку своими словами. "
-        "Не объявляй её и не подменяй ею ответ. Если не подходит или человек против, пропусти."
+    cue = (
+        h.originals.context([item])
+        + h.suggest(item.id, at)
+        + (
+            " Если тема действительно та же, можешь ненавязчиво проявить привычку своими словами. "
+            "Не объявляй её и не подменяй ею ответ. Если не подходит или человек против, пропусти."
+        )
     )
     return RelationshipChange(state, (change.cue + " " + cue).strip())
+
+
+def with_feedback(
+    change: RelationshipChange, review: Review, feedback: Feedback, at: float
+) -> RelationshipChange:
+    """Не отвечать на отзыв повторением приёма или просьбой об оценке."""
+    h = change.state.habits
+    h.pending = h.digest = ""
+    h.react(review, feedback, at)
+    cue = (
+        "Собеседнику понравился конкретный приём. Не повторяй его тут же."
+        if feedback.reaction == "like"
+        else "Собеседнику не подошёл этот приём. Прими отклик спокойно, не спорь и не повторяй приём."
+    )
+    return RelationshipChange(
+        change.state,
+        cue + " Ответь по сути, без обсуждения внутренних настроек и просьб об оценке.",
+    )

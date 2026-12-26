@@ -181,6 +181,7 @@ class ProfileRoutes:
                 request.match_info["habit_id"], self._user_states.wall_clock()
             ):
                 raise web.HTTPNotFound(text="Привычка уже недоступна. Обнови список.")
+            state.relationship.habits.prune(self._user_states.wall_clock())
         return web.json_response(
             {"removed": True}, headers={"Cache-Control": "no-store"}
         )

@@ -460,7 +460,12 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
         }catch(error){hint.textContent=error.message;remove.disabled=false;}
         finally{memoryBusy=false;articles.disabled=false;}
       });
-      head.append(title,remove);card.append(head,body);return card;
+      head.append(title,remove);card.append(head,body);
+      if(item.status){
+        const status=document.createElement("small");
+        status.textContent=item.status;card.append(status);
+      }
+      return card;
     }));
   }
   async function loadMemory(){
