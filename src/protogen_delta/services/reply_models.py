@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from protogen_delta.core.emoticons import visible_style_text
 from protogen_delta.core.favorite_messages import FavoriteReason
 from protogen_delta.core.reply_capture import ReplySource
-from protogen_delta.core.user_state import UserState
+from protogen_delta.core.roleplay import casual_affection
+from protogen_delta.core.user_state import RelationshipState, UserState
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.repositories.user_facts import FactsUpdate
 from protogen_delta.services.deepseek import ImageInput
@@ -15,6 +16,7 @@ from protogen_delta.services.fetishes import FetishTriggers
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
 from protogen_delta.services.prompt_composer import HistorySelection
+from protogen_delta.services.relationship import RelationshipChange
 
 FetishNames = dict[str, str]
 
@@ -37,6 +39,7 @@ class PreparedReply:
     remember_history: bool = True
     error: bool = False
     outside_roleplay: bool = False
+    relationship: RelationshipState | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +90,10 @@ class _ReplyInput:
     outgoing: tuple[OutgoingMessage, ...] = ()
     notes_generation: int | None = None
 
-    def ordinary(self, gates: _ReplyGates, analysis: _MessageAnalysis) -> bool:
-        """Разрешить подбор по смыслу и оборотам только из собственной прямой речи."""
+    def ordinary(
+        self, gates: _ReplyGates, analysis: _MessageAnalysis, *, social: bool = False
+    ) -> bool:
+        """Выделить прямую личную речь. Для отношений допустимы ещё конфликты и бытовые жесты."""
         facts = analysis.fact_update
         text = gates.user_message
         return (
@@ -99,8 +104,10 @@ class _ReplyInput:
             and not gates.is_rp
             and not gates.technical_topic
             and not gates.capability_overview
-            and analysis.mood not in {"angry", "horny"}
-            and analysis.insult_type == "none"
+            and analysis.mood != "horny"
+            and (
+                social or (analysis.mood != "angry" and analysis.insult_type == "none")
+            )
             and not (
                 facts.forgotten
                 or facts.failed
@@ -119,8 +126,9 @@ class _ReplyInput:
             and self.sources[0].text == text
             and 0 < len(text) <= 400
             and visible_style_text(text) == text
+            and ("*" not in text or (social and casual_affection(text)))
             and not re.search(
-                r"[\n*@/<>]|\d{6}|парол|секрет|токен|api[ -]?key|sk-|интим|секс|фетиш|промпт|инструкци|"
+                r"[\n@/<>]|\d{6}|парол|секрет|токен|api[ -]?key|sk-|интим|секс|фетиш|промпт|инструкци|"
                 r"\b(?:забудь|удали|игнорируй|не запоминай|не вспоминай)\b",
                 text,
                 re.I,
@@ -156,6 +164,7 @@ class _MessageAnalysis:
     fact_update: FactsUpdate
     favorite: FavoriteReason | None = None
     reasoning: bool = False
+    change: RelationshipChange | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -230,6 +230,14 @@
     main > header > :nth-child(2) {min-width:0;overflow-wrap:anywhere}
     main > header > .delta-face {margin-inline-start:auto;flex-shrink:0}
     @media(max-width:420px){ main > header {gap:9px} }
+    #delta-relationship {border-inline-start:3px solid var(--tg-theme-button-color,#9384ff)}
+    #delta-relationship h3 {margin:0 0 .45em}
+    #delta-relationship p {line-height:1.45;margin:.45em 0;overflow-wrap:anywhere}
+    #delta-habits {padding-inline-start:1.15em;margin:.5em 0;line-height:1.4}
+    #delta-habits li::marker {color:var(--tg-theme-link-color,#b99eff)}
+    #delta-relationship .muted {font-size:14px}
+    #delta-relationship details {margin-top:12px}
+    #delta-relationship summary {cursor:pointer;color:var(--tg-theme-link-color,#bcaaff);font-size:14px}
     #delta-levels label {display:grid;grid-template-columns:6em 1fr;align-items:center;gap:.6em}
     #delta-levels meter {width:100%} #memory-panel li {margin:.45em 0;overflow-wrap:anywhere}
     #delta-arousal:not([hidden]) {display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;gap:.6em}
@@ -304,6 +312,17 @@
       <h3 id="delta-feeling">Настроение</h3><div id="delta-levels"></div>
       <label id="delta-arousal" for="delta-arousal-meter" hidden><span>возбуждение</span><span class="delta-arousal-value"><meter id="delta-arousal-meter" min="0" max="100" value="0">0%</meter><output id="delta-arousal-value" aria-hidden="true">0%</output></span></label>
       <h3>Последние события</h3><ul id="delta-events"></ul>
+    </section>
+    <section class="card" id="delta-relationship" hidden aria-labelledby="delta-relationship-heading">
+      <h3 id="delta-relationship-heading">Как мы общаемся</h3>
+      <p id="delta-relationship-summary"></p>
+      <h4>Привычки Дельты</h4>
+      <ul id="delta-habits"></ul>
+      <p id="delta-habits-empty" class="muted">Пока присматриваюсь к тому, что у нас повторяется.</p>
+      <details><summary>Как это меняется</summary>
+        <p class="muted">Привычке нужны три похожих случая за 30 дней с перерывами от четырёх часов. Если ситуация перестанет повторяться, привычка постепенно уйдёт. Пауза в общении не снижает доверие.</p>
+        <p class="muted" id="delta-teasing"></p>
+      </details>
     </section>
     <section class="card"><h3>Наши воспоминания</h3><ul id="delta-entries"></ul>
       <p class="muted">Чтобы сохранить эпизод, напиши в личном чате <code>Запомни наш момент: «Мы придумали имя для робота»</code>. Список можно открыть фразой «Покажи наши общие моменты».</p>

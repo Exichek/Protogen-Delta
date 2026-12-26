@@ -446,6 +446,20 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
       setFace(dominant);
       renderArousal(data.arousal);
+      const bond=document.querySelector("#delta-relationship"), relation=data.relationship;
+      if(bond){
+        bond.hidden=!relation;
+        if(relation){
+          document.querySelector("#delta-relationship-summary").textContent=relation.summary;
+          const empty=relation.habits.length===0;
+          document.querySelector("#delta-habits-empty").hidden=!empty;
+          document.querySelector("#delta-habits").hidden=empty;
+          showList("#delta-habits",relation.habits,"");
+          document.querySelector("#delta-teasing").textContent=relation.teasing
+            ?"Если подколы надоели, напиши в личном чате «Давай без подколов»."
+            :"Подколы отключены. Чтобы вернуть их, напиши «Можешь снова подкалывать меня».";
+        }
+      }
       document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{
         const label=document.createElement("label"),meter=document.createElement("meter");
         meter.max=100;meter.value=value;meter.textContent=value+"%";label.append(name,meter);return label;

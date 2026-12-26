@@ -25,6 +25,13 @@ def test_private_memory_and_controls(tmp_path: Path) -> None:
             EmotionalEvent("support", 123, False, "личная цитата")
         )
         state.emotions.memory.curiosity = 0.42
+        now = states.wall_clock()
+        state.relationship.habits.occasions["night"] = [
+            now - 86400,
+            now - 43200,
+            now - 1,
+        ]
+        state.relationship.habits.teasing = False
         for n in range(14):
             change = decision(
                 f"Запомни наш момент: «Вместе решили задачу {n}»", None, 42
@@ -41,6 +48,8 @@ def test_private_memory_and_controls(tmp_path: Path) -> None:
             payload = await (await client.get("/api/memory", headers=headers)).json()
             assert len(payload["entries"]) == 12 and payload["levels"]["интерес"] == 42
             assert "личная цитата" not in str(payload)
+            assert "Перед сном" in payload["relationship"]["habits"][0]
+            assert not payload["relationship"]["teasing"]
             other = await (
                 await client.get(
                     "/api/memory",
@@ -48,6 +57,10 @@ def test_private_memory_and_controls(tmp_path: Path) -> None:
                 )
             ).json()
             assert other["entries"] == [] and other["events"] == []
+            assert (
+                other["relationship"]["habits"] == []
+                and other["relationship"]["teasing"]
+            )
             assert (
                 await client.put("/api/memory/articles", json={"enabled": False})
             ).status == 401

@@ -919,7 +919,7 @@ def test_user_state_store_decays_persistent_emotions_by_wall_time() -> None:
     assert state.relationship.familiarity == pytest.approx(0.7)
     assert state.relationship.trust == pytest.approx(0.6)
     assert state.relationship.affection == pytest.approx(0.5)
-    assert state.relationship.resentment == pytest.approx(0.4)
+    assert state.relationship.resentment == pytest.approx(0.4 * 0.5 ** (5 / 72))
 
     persistence.save.assert_awaited_once_with(
         123,

@@ -615,6 +615,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         operation.completed = True
                         operation.answering = False
                 if prepared.user_message is not None:
+                    if prepared.relationship is not None:
+                        user_state.relationship = prepared.relationship
                     self._register_reply(user_state)
                     if prepared.remember_history:
                         if not prepared.forgotten:
@@ -1083,8 +1085,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 ),
             )
 
-        apply_interaction_effects(
+        change = apply_interaction_effects(
             user_state,
+            defer_relationship=True,
             is_rp=is_rp,
             mood=mood,
             insult_type=insult_type,
@@ -1127,9 +1130,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and not capability_overview
             and needs_reasoning(user_message, reasoning)
         )
-        return _MessageAnalysis(
+        analysis = _MessageAnalysis(
             insult_type, mood, fact_context, fact_update, favorite, reasoning
         )
+        if change is not None and request.ordinary(gates, analysis, social=True):
+            return replace(analysis, change=change)
+        return analysis
 
     async def _call_reply_model(
         self,
@@ -1503,6 +1509,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             ),
             forgotten=fact_update.forgotten,
             remember_history=remember_history,
+            relationship=analysis.change.state if analysis.change else None,
             outside_roleplay=request.user_state.roleplay_active
             and gates.technical_topic
             and not gates.is_rp,

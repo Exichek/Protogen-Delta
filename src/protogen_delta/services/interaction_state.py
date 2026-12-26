@@ -6,6 +6,7 @@ from protogen_delta.core.user_state import UserState
 from protogen_delta.services.dialogue_quality import possible_irony
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
+from protogen_delta.services.relationship import RelationshipChange, advance, apology
 
 _RESULT = re.compile(
     r"\b(?:получилось|заработало|исправил[аи]?|сделал[аи]?|готово|"
@@ -41,12 +42,10 @@ def apply_interaction_effects(
     at: float | None = None,
     creator: bool = False,
     is_rp: bool = False,
-) -> None:
+    defer_relationship: bool = False,
+) -> RelationshipChange | None:
     """Применить накопительные последствия сообщения."""
-    user_state.relationship.adjust(
-        familiarity=0.01,
-    )
-
+    kinds: list[str] = []
     personal = insult_type in {"direct", "question"}
     dialogue = not (is_rp or user_state.roleplay_active or mood == "horny")
     ironic = dialogue and possible_irony(text)
@@ -59,11 +58,6 @@ def apply_interaction_effects(
         user_state.emotions.adjust(
             warmth=0.10,
             irritation=-0.03,
-        )
-        user_state.relationship.adjust(
-            trust=0.01,
-            affection=0.03,
-            resentment=-0.01,
         )
 
     elif mood == "horny":
@@ -89,21 +83,11 @@ def apply_interaction_effects(
             irritation=0.10,
             warmth=-0.03,
         )
-        user_state.relationship.adjust(
-            trust=-0.05,
-            affection=-0.03,
-            resentment=0.08,
-        )
 
     elif insult_type == "question":
         user_state.emotions.adjust(
             irritation=0.06,
             warmth=-0.02,
-        )
-        user_state.relationship.adjust(
-            trust=-0.03,
-            affection=-0.02,
-            resentment=0.05,
         )
 
     if at is not None:
@@ -114,24 +98,18 @@ def apply_interaction_effects(
             text,
             flags=re.S,
         ).casefold()
-        kinds: list[str] = []
         if personal or (mood == "angry" and not dialogue):
             kinds.append("conflict")
         elif frustrated:
             kinds.append("frustration")
         elif not ironic:
-            if dialogue and re.search(
-                r"(?:^|[.!]\s*)(?:дельта,\s*)?(?:извини|прости|извиняюсь|я погорячил(?:ся|ась))"
-                r"(?: меня)?(?: за (?:грубость|резкость))?[.!…]*\s*$",
-                plain.strip(),
-            ):
+            if dialogue and apology(plain):
                 for event in reversed(user_state.emotions.memory.events):
                     if event.kind == "repair" or not 0 <= at - event.at <= 86400:
                         break
                     if event.kind == "conflict":
                         kinds.append("repair")
                         user_state.emotions.adjust(irritation=-0.08)
-                        user_state.relationship.adjust(resentment=-0.03)
                         break
             if mood == "sweet" or re.search(
                 r"\b(?:спасибо|благодарю|молодец)\b", plain
@@ -160,8 +138,21 @@ def apply_interaction_effects(
             re.I,
         ):
             snippet = ""
-        positive = user_state.emotions.memory.observe(
+        user_state.emotions.memory.observe(
             tuple(kinds), at, creator=creator, source=snippet
         )
-        if creator and positive:
-            user_state.relationship.adjust(trust=0.003, affection=0.005)
+    if not dialogue:
+        return None
+    change = advance(
+        user_state.relationship,
+        text=text,
+        mood=mood,
+        insult=insult_type,
+        kinds=kinds,
+        creator=creator,
+        at=at,
+        ironic=ironic,
+    )
+    if not defer_relationship:
+        user_state.relationship = change.state
+    return change
