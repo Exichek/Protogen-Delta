@@ -722,6 +722,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     or None
                 )
             except Exception:
+                release_offered = False
                 logger.warning("Журнал сборки временно недоступен")
         github_context = ""
         if self._github_reader is not None and not is_rp:

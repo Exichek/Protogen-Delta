@@ -166,3 +166,22 @@ def test_new_version_offers_notice_again(
         assert await ReleaseJournal(tmp_path, frozenset({7})).notice(7)
 
     asyncio.run(run())
+
+
+def test_notice_read_failure_does_not_consume_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        engine, _, api, *_ = _create_engine()
+        journal = ReleaseJournal(tmp_path, frozenset({7}))
+        engine._release_journal = journal
+        original = journal.notice
+        monkeypatch.setattr(journal, "notice", AsyncMock(side_effect=OSError("test")))
+        await engine.respond(7, "Привет")
+        assert not journal._seen(7)
+        monkeypatch.setattr(journal, "notice", original)
+        await engine.respond(7, "Привет")
+        assert _MARK in api.chat.await_args.kwargs["system_prompt"]
+        assert journal._seen(7)
+
+    asyncio.run(run())
