@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.services.turn_contract import unquoted_control_text
 
 MSK = timezone(timedelta(hours=3))
@@ -129,6 +130,26 @@ def closed_followup_topics(text: str) -> tuple[str, ...]:
     ):
         return ("discussion",)
     return followup_topics(text) if completed or rejected or cancelled else ()
+
+
+def closes_discussion(text: str, source: str) -> bool:
+    """Применять отказ к названной теме. Без названия допускается явное закрытие беседы."""
+    topic = discussion_topic(source)
+    if not topic:
+        return False
+    terms = set(memory_terms(text))
+    known = set(memory_terms("книга фильм музыка проект дизайн рисунок рассказ"))
+    named = terms.intersection(known)
+    if named:
+        return bool(named.intersection(memory_terms(topic)))
+    return bool(
+        re.fullmatch(
+            r"(?:мы уже обсудили|тему закрыли|не (?:возвращайся|возвращаемся|будем возвращаться)|"
+            r"не надо возвращаться|давай не будем продолжать)(?: к (?:этому|теме))?[.! ]*",
+            text.strip(),
+            re.I,
+        )
+    )
 
 
 def closed_followup_days(text: str, now: float) -> tuple[str, ...] | None:
