@@ -141,10 +141,21 @@ class MemoriesRepository:
                             (user_id, user_id),
                         )
                     elif action == "close":
-                        db.execute(
-                            "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
-                            (user_id, "thread:" + topic),
-                        )
+                        if "@" in topic:
+                            db.execute(
+                                "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                                (user_id, "thread:" + topic),
+                            )
+                        else:
+                            matches = db.execute(
+                                "SELECT field FROM shared_decisions WHERE user_id=? AND (field=? OR field LIKE ?)",
+                                (user_id, "thread:" + topic, "thread:" + topic + "@%"),
+                            ).fetchall()
+                            if len(matches) == 1:
+                                db.execute(
+                                    "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                                    (user_id, matches[0][0]),
+                                )
                 return dict(
                     db.execute(
                         "SELECT field,value FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",

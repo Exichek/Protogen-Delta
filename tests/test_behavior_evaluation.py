@@ -622,3 +622,36 @@ def test_bad_seed_is_rejected_before_model(
     path.write_text(json.dumps([case]), encoding="utf-8")
     with pytest.raises(ValueError):
         evaluation.load_cases(path)
+
+
+def test_long_warmup_and_restart_keep_boundary_without_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        DeepSeekService,
+        "_complete",
+        AsyncMock(side_effect=AssertionError("Сеть запрещена")),
+    )
+    cases = evaluation.load_cases(Path("scripts/long_pause_cases.json"))
+
+    async def run() -> None:
+        service = _service(max_calls=16)
+        try:
+            report = await evaluation.evaluate(
+                cases, service, _settings(), output=tmp_path / "report.json"
+            )
+            assert report["calls"] == 16 and not report["budget_exceeded"]
+            assert all(row["checks"] == "passed" for row in report["results"])
+            assert all(
+                not row["teasing_allowed"]
+                for row in report["results"]
+                if row["case"] == "boundary_after_pause"
+            )
+            assert report["results"][0]["elapsed_seconds"] > 3 * 86400
+            assert report["results"][2]["elapsed_seconds"] > 4 * 86400
+            assert report["results"][0]["restarted"]
+            assert report["warmup_mode"] == "preview_without_network"
+        finally:
+            await service.close()
+
+    asyncio.run(run())
