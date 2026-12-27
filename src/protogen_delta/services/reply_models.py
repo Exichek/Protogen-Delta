@@ -175,6 +175,7 @@ class _MessageAnalysis:
     favorite: FavoriteReason | None = None
     reasoning: bool = False
     change: RelationshipChange | None = None
+    arousal_before: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
