@@ -319,11 +319,15 @@ class ReplyContextBuilder(ReplyPrompts):
 
         if self._memory is not None and use_personal_facts and not capability_overview:
             try:
+                trace_changes = ordinary and not any(
+                    turn.context_closed for turn in user_state.history
+                )
                 memory_context = await self._memory.context(
                     user_id,
                     user_message,
                     char_limit=self._config.memory_chars,
                     ordinary=ordinary,
+                    trace_changes=trace_changes,
                 )
                 if (
                     self._memory.dialogue_archive is not None
@@ -332,8 +336,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     archived_context = await self._memory.dialogue_archive.context(
                         user_id,
                         user_message,
-                        trace_changes=ordinary
-                        and not any(turn.context_closed for turn in user_state.history),
+                        trace_changes=trace_changes,
                     )
                     memory_context = archived_context + memory_context
                     if (
