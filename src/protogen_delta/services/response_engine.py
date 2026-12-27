@@ -717,6 +717,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         self._recent_visuals.forget(user_id)
                     if (
                         self._release_journal is not None
+                        and prepared.release_offered
                         and use_personal_facts
                         and chat_id is None
                     ):
@@ -896,7 +897,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if isinstance(result, PreparedReply):
             return result
-        return await self._postprocess_reply(request, gates, analysis, result)
+        prepared = await self._postprocess_reply(request, gates, analysis, result)
+        return replace(
+            prepared, release_offered=context.release_offered and not prepared.error
+        )
 
     async def _apply_reply_gates(
         self, request: _ReplyInput
