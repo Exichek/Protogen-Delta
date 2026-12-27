@@ -10,6 +10,7 @@ from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.speech_style import SERIOUS_TONE
 from protogen_delta.core.user_state import RelationshipState
 from protogen_delta.services.dialogue_quality import possible_irony
+from protogen_delta.services.turn_contract import unquoted_control_text
 
 CHARACTER_GUIDANCE = (
     "Близость позволяет быть откровеннее и теплее. Собственные вкусы, интересы и позицию "
@@ -52,6 +53,35 @@ _CUES = {
 class RelationshipChange:
     state: RelationshipState
     cue: str = ""
+
+
+def teasing_preference(text: str) -> bool | None:
+    """Разобрать прямую просьбу в собственной реплике, в том числе внутри предложения."""
+    visible = unquoted_control_text(text)
+    if (
+        visible != text
+        or "?" in visible
+        or re.search(
+            r"\b(?:если|может|возможно|наверное|он|она|они|скажи|попросил\w*)\b",
+            visible,
+            re.I,
+        )
+    ):
+        return None
+    if re.search(
+        r"(?:^|[.!;,):]\s*|\s+)(?:только\s+)?(?:давай\s+)?(?:без подколов|не подкалывай(?: меня)?|"
+        r"(?:хватит|перестань|прекрати)\s+(?:меня\s+)?подкалывать)(?:\s+(?:пожалуйста|сейчас|пока))?[.! )]*$",
+        visible,
+        re.I,
+    ):
+        return False
+    if re.fullmatch(
+        r"(?:можно|можешь|давай)\s+снова\s+подкалывать(?: меня)?[.! ]*",
+        visible.strip(),
+        re.I,
+    ):
+        return True
+    return None
 
 
 def apology(text: str) -> bool:
@@ -164,21 +194,19 @@ def advance(
             state,
             "Скажи прямо, что именно задело, если уместно. Без ответного оскорбления.",
         )
-    if re.fullmatch(
-        r"(?:давай )?(?:без подколов|не подкалывай меня|не подкалывай)[.!]*",
-        text.strip(),
-        re.I,
-    ):
-        h.teasing = False
-        h.occasions.pop("play", None)
+    preference = teasing_preference(text)
+    if preference is not None:
+        h.teasing = preference
+        if not preference:
+            h.occasions.pop("play", None)
         return RelationshipChange(
-            state, "Собеседник попросил больше не подкалывать его. Учитывай это."
+            state,
+            (
+                "Собеседник попросил больше не подкалывать его. Учитывай это."
+                if not preference
+                else ""
+            ),
         )
-    if re.fullmatch(
-        r"(?:можно снова шутить|можешь снова подкалывать меня)[.!]*", text.strip(), re.I
-    ):
-        h.teasing = True
-        return RelationshipChange(state)
     if not ironic and apology(text):
         if at is not None and h.conflict >= 0 and 0 <= at - h.conflict <= 86400:
             h.conflict = -1
