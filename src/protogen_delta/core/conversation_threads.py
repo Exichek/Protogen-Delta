@@ -1,5 +1,6 @@
 """Незаконченные совместные темы. Не ставят напоминаний и не создают отправок."""
 
+import hashlib
 import re
 from collections.abc import Mapping
 
@@ -91,11 +92,18 @@ def thread_change(message: str) -> tuple[str, str] | None:
 
 
 def _topics(text: str) -> list[str]:
-    return [
+    topics = [
         key
         for key, (pattern, _) in _TOPICS.items()
         if re.search(r"\b(?:" + pattern + r")\b", text, re.I)
     ]
+    name = re.search(
+        r"\b[Рр]исун(?:ок|ка|ку|ком|ке)\s+([А-ЯЁ][а-яё]{2,23})(?=$|[\s.!,:?])", text
+    )
+    if name and "art" in topics:
+        title = hashlib.sha256(name[1].casefold().encode()).hexdigest()[:16]
+        topics = [("art@" + title if key == "art" else key) for key in topics]
+    return topics
 
 
 def thread_relevant(message: str, *, has_image: bool) -> bool:
@@ -110,7 +118,8 @@ def thread_hint(message: str, values: Mapping[str, str], *, has_image: bool) -> 
     active = [
         key.removeprefix(PREFIX)
         for key in values
-        if key.startswith(PREFIX) and key.removeprefix(PREFIX) in _TOPICS
+        if key.startswith(PREFIX)
+        and key.removeprefix(PREFIX).partition("@")[0] in _TOPICS
     ]
     relevant = _topics(text)
     if not relevant and not (_CONTINUE.fullmatch(text) or (has_image and not text)):
@@ -118,14 +127,14 @@ def thread_hint(message: str, values: Mapping[str, str], *, has_image: bool) -> 
     candidates = [
         key
         for key in active
-        if (not relevant or key in relevant)
+        if (not relevant or key in relevant or key.partition("@")[0] in relevant)
         and (not has_image or key not in {"music", "story"})
     ]
     if len(candidates) != 1:
         return ""
     return (
         "Возможная связь с недавним планом собеседника — "
-        + _TOPICS[candidates[0]][1]
+        + _TOPICS[candidates[0].partition("@")[0]][1]
         + ". "
         "Сверь с текущими словами и доступным вложением. Это не доказательство выполнения или содержания файла. "
         "Если связь неясна, не навязывай её. Не обещай напомнить."

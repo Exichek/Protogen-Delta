@@ -24,6 +24,7 @@ from protogen_delta.repositories.dialogue_archive import (
     DialogueMessage,
 )
 from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.repositories.user_state import UserStateRepository
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.evaluation import EvaluationService
 from protogen_delta.services.fetishes import FetishRoleClassifier
@@ -50,11 +51,14 @@ _INITIAL_FIELDS = {
     "proactive",
     "emotions",
     "episodes",
+    "warmup",
     "relationship",
 }
 _EMOTIONS = {"joy", "curiosity", "sadness", "anxiety", "confidence", "tiredness"}
 _STEP_FIELDS = {
     "message",
+    "pause_seconds",
+    "restart",
     "required",
     "forbidden",
     "prompt_required",
@@ -123,6 +127,16 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
         for field in ("roleplay_stopword", "delta_appearance", "proactive"):
             if field in initial and not isinstance(initial[field], str):
                 raise ValueError("Нужно строковое начальное состояние")
+        warmup = initial.get("warmup", [])
+        if (
+            not isinstance(warmup, list)
+            or len(warmup) > 40
+            or any(
+                not isinstance(item, str) or not 1 <= len(item) <= 400
+                for item in warmup
+            )
+        ):
+            raise ValueError("Нужны до 40 коротких реплик бесплатной предыстории")
         episodes = initial.get("episodes", [])
         if (
             not isinstance(episodes, list)
@@ -161,6 +175,12 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
                 raise ValueError("Неизвестные поля хода")
             if not isinstance(step.get("message"), str) or not step["message"].strip():
                 raise ValueError("У хода нет сообщения")
+            if (
+                type(step.get("restart", False)) is not bool
+                or type(step.get("pause_seconds", 0)) is not int
+                or not 0 <= step.get("pause_seconds", 0) <= 30 * 86400
+            ):
+                raise ValueError("Неверная пауза или признак перезапуска")
             for field in (
                 "required",
                 "forbidden",
@@ -266,10 +286,19 @@ async def evaluate(
         "example_contract": example_contract,
         "history_scope": (
             "synthetic_scenario_ram_and_temporary_sqlite"
-            if any(case.get("initial", {}).get("episodes") for case in cases)
+            if any(
+                case.get("initial", {}).get("episodes")
+                or case.get("initial", {}).get("warmup")
+                or any(
+                    step.get("restart") or step.get("pause_seconds")
+                    for step in case["steps"]
+                )
+                for case in cases
+            )
             else "synthetic_scenario_ram"
         ),
         "state_clock": {"kind": "synthetic", "epoch": _STATE_EPOCH, "step_seconds": 60},
+        "warmup_mode": "preview_without_network",
         "prompts": prompt_inventory(root),
         "cases_sha256": hashlib.sha256(
             json.dumps(cases, ensure_ascii=False, sort_keys=True).encode()
@@ -295,38 +324,65 @@ async def evaluate(
     try:
         for case_index, case in enumerate(cases):
             elapsed = [0.0]
-            states = UserStateStore(
-                clock=lambda: elapsed[0],
-                wall_clock=lambda: _STATE_EPOCH + elapsed[0],
+            data = Path(temporary.name) / str(case_index)
+            timeline = bool(
+                case.get("initial", {}).get("warmup")
+                or any(
+                    step.get("restart") or step.get("pause_seconds")
+                    for step in case["steps"]
+                )
             )
-            prepare_state(states.get(1), case.get("initial", {}))
-            engine = MeasuredResponseEngine(
-                service,
-                InsultClassifier(service, prompt("insult_classification")),
-                MoodClassifier(service, prompt("mood_classification")),
-                FetishRoleClassifier(service, prompt("fetish_role_classification")),
-                BotState(),
-                states,
-                config,
-                example_contract=example_contract,
-                example_guidance=(
-                    load_example_guidance(loader=prompt)
-                    if example_contract == "guidance"
-                    else None
-                ),
-                interaction_classifier=InteractionClassifier(
-                    service,
-                    prompt("mood_classification"),
-                    prompt("insult_classification"),
-                    favorite_prompt=prompt("favorite_selection"),
-                    prompt_contract=prompt_contract,
-                ),
-            )
-            if episodes := case.get("initial", {}).get("episodes"):
+
+            def make_states() -> UserStateStore:
+                return UserStateStore(
+                    clock=lambda: elapsed[0],
+                    wall_clock=lambda: _STATE_EPOCH + elapsed[0],
+                    persistence=UserStateRepository(data) if timeline else None,
+                )
+
+            states = make_states()
+            if timeline:
+                async with states.use(1) as owner:
+                    prepare_state(owner, case.get("initial", {}))
+            else:
+                prepare_state(states.get(1), case.get("initial", {}))
+
+            def make_engine(
+                active_service: EvaluationService,
+            ) -> MeasuredResponseEngine:
+                return MeasuredResponseEngine(
+                    active_service,
+                    InsultClassifier(active_service, prompt("insult_classification")),
+                    MoodClassifier(active_service, prompt("mood_classification")),
+                    FetishRoleClassifier(
+                        active_service, prompt("fetish_role_classification")
+                    ),
+                    BotState(),
+                    states,
+                    config,
+                    example_contract=example_contract,
+                    example_guidance=(
+                        load_example_guidance(loader=prompt)
+                        if example_contract == "guidance"
+                        else None
+                    ),
+                    interaction_classifier=InteractionClassifier(
+                        active_service,
+                        prompt("mood_classification"),
+                        prompt("insult_classification"),
+                        favorite_prompt=prompt("favorite_selection"),
+                        prompt_contract=prompt_contract,
+                    ),
+                )
+
+            engine = make_engine(service)
+            if timeline or case.get("initial", {}).get("episodes"):
                 data = Path(temporary.name) / str(case_index)
                 memories = MemoriesRepository(data)
                 archive = DialogueArchiveRepository(data)
-                for episode_index, text in enumerate(episodes):
+                for episode_index, text in enumerate(
+                    case.get("initial", {}).get("episodes", [])
+                ):
                     stamp = _STATE_EPOCH - 600 + episode_index
                     await memories.remember(1, "topic", text, stamp, ordinary=True)
                     await archive.save(
@@ -339,8 +395,50 @@ async def evaluate(
                         archive, frozenset({1}), data
                     ),
                 )
+            warmup = case.get("initial", {}).get("warmup", [])
+            if warmup:
+                preview_service = EvaluationService(
+                    run_model=False,
+                    max_calls=200,
+                    api_key="preview-no-network",
+                    model=settings.llm_model,
+                    base_url=settings.llm_base_url,
+                )
+                preview_engine = make_engine(preview_service)
+                preview_engine._memory = engine._memory
+                try:
+                    for seed_index, message in enumerate(warmup):
+                        answer = await preview_engine.respond(1, message)
+                        if engine._memory and engine._memory.dialogue_archive:
+                            archive = engine._memory.dialogue_archive.repository
+                            stamp = _STATE_EPOCH + elapsed[0]
+                            await archive.save(
+                                1,
+                                DialogueMessage(
+                                    f"warmup:{seed_index}:u", "user", message, stamp
+                                ),
+                            )
+                            await archive.save(
+                                1,
+                                DialogueMessage(
+                                    f"warmup:{seed_index}:a",
+                                    "assistant",
+                                    answer,
+                                    stamp + 0.1,
+                                ),
+                            )
+                        elapsed[0] += 60
+                finally:
+                    await preview_service.close()
             for index, step in enumerate(case["steps"], 1):
-                elapsed[0] = (index - 1) * 60.0
+                if index > 1:
+                    elapsed[0] += 60
+                elapsed[0] += step.get("pause_seconds", 0)
+                if step.get("restart"):
+                    memory = engine._memory
+                    states = make_states()
+                    engine = make_engine(service)
+                    engine._memory = memory
                 engine.assemblies.clear()
                 generation_failed = [False]
 
@@ -419,6 +517,10 @@ async def evaluate(
                         "case": case["id"],
                         "category": case["category"],
                         "step": index,
+                        "warmup_turns": len(warmup),
+                        "elapsed_seconds": elapsed[0],
+                        "restarted": step.get("restart", False),
+                        "teasing_allowed": states.get(1).relationship.habits.teasing,
                         "message": step["message"],
                         "reply": (
                             reply
