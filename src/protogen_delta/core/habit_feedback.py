@@ -54,6 +54,13 @@ class Feedback:
             raw.get("evidence"),
             raw.get("reaction"),
         )
+        if re.fullmatch(
+            r"\W*(?:(?:а |но )?я )?(?:не соглас(?:ен|на)(?: с тобой)?|"
+            r"считаю иначе|предпочитаю другое)[.! ]*",
+            message,
+            re.I,
+        ):
+            return None
         if (
             not isinstance(reaction, str)
             or reaction not in {"like", "miss", "stop", "change"}
