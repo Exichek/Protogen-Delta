@@ -377,6 +377,12 @@ class ReplyContextBuilder(ReplyPrompts):
 
         scene_context: list[str] = []
 
+        if ordinary and not user_state.delta_appearance and not appearance_change:
+            if detail := self._prompt_composer.visor_followup(
+                user_message, tuple(user_state.history), user_id
+            ):
+                state_context.insert(1, detail)
+
         if user_state.delta_appearance and not capability_overview:
             (scene_context if is_rp else state_context).append(
                 "Текущий облик Дельты, выбранный пользователем: "
