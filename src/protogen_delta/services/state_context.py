@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.user_state import UserState
+from protogen_delta.services.relationship import CHARACTER_GUIDANCE
 
 _RECENT_TONE = {
     "frustration": "Будь собранным и терпеливым, без обиды и подколов.",
@@ -206,6 +207,11 @@ def build_state_context(
             "Дельта уже некоторое время общается с пользователем и не "
             "воспринимает его как совершенно незнакомого собеседника."
         )
+
+    if not user_state.roleplay_active and (
+        relationship.trust >= 0.25 or relationship.affection >= 0.20
+    ):
+        context.append(CHARACTER_GUIDANCE)
 
     if relationship.trust >= 0.60:
         context.append("Между Дельтой и пользователем сформировалось заметное доверие.")
