@@ -139,6 +139,45 @@ def test_promise_and_position_respect_boundaries() -> None:
         assert "пример" not in str(dialogue_cues(query, [turn], 7))
 
 
+def test_position_follows_topic_after_interruption() -> None:
+    async def run() -> None:
+        engine, _, model, *_ = _create_engine()
+        for question, answer in [
+            ("Ты за какую концовку в игре?", "Я бы выбрал спасение экипажа."),
+            ("Ну ты и герой, ахаха", "А то. И плащ не помял."),
+            ("Серьёзно, просто выслушай, мне плохо", "Я рядом."),
+            ("Что больше любишь к чаю?", "Я предпочитаю пирог с вишней."),
+            ("Ты всё ещё считаешь, что экипаж стоит спасать?", "Да."),
+        ]:
+            model.chat.return_value = answer
+            await engine.respond(7, question)
+            prompt = model.chat.await_args.kwargs["system_prompt"]
+            if "просто выслушай" in question:
+                assert "без списка советов" in prompt
+        cue = next(line for line in prompt.splitlines() if "Прежняя позиция" in line)
+        assert "спасение экипажа" in cue and "пирог" not in cue
+
+    asyncio.run(run())
+
+
+def test_position_does_not_guess_an_unrelated_opinion() -> None:
+    turns = [
+        ConversationTurn("А какой пирог?", "Я бы выбрал пирог с вишней."),
+        ConversationTurn("А теперь?", "Я бы выбрал пирог с яблоками."),
+    ]
+    assert "Прежняя позиция" not in str(
+        dialogue_cues("Ты передумал насчёт экипажа?", turns, 7)
+    )
+    cues = str(dialogue_cues("Как считаешь, какой пирог?", turns, 7))
+    assert "яблоками" in cues and "вишней" not in cues
+    assert "яблоками" in str(dialogue_cues("Ты передумал?", turns, 7))
+    assert "Прежняя позиция" not in str(
+        dialogue_cues(
+            "Ты передумал?", [*turns, ConversationTurn("Привет", "Привет")], 7
+        )
+    )
+
+
 def test_listening_and_repeated_questions() -> None:
     turns = [ConversationTurn("Да", "Что ещё?"), ConversationTurn("Нет", "Почему?")]
     cues = " ".join(dialogue_cues("Просто выслушай", turns, 7))
