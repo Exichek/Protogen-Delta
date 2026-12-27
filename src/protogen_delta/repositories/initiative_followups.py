@@ -11,6 +11,7 @@ from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_followup import (
     closed_followup_days,
     closed_followup_topics,
+    closes_discussion,
     closes_followups,
     extract_followup_plan,
     followup_preference,
@@ -78,6 +79,18 @@ class InitiativeFollowupsRepository:
                     )
                     continue
                 for topic in closed_followup_topics(visible):
+                    if topic == "discussion":
+                        rows = db.execute(
+                            "SELECT id,source FROM initiative_followups WHERE user_id=? AND topic=? AND closed_at=0",
+                            (user_id, topic),
+                        ).fetchall()
+                        for row_id, source in rows:
+                            if closes_discussion(visible, source):
+                                db.execute(
+                                    "UPDATE initiative_followups SET closed_at=? WHERE user_id=? AND id=?",
+                                    (now, user_id, row_id),
+                                )
+                        continue
                     days = closed_followup_days(visible, now)
                     if days == ():
                         continue

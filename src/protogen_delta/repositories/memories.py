@@ -135,9 +135,10 @@ class MemoriesRepository:
                     elif action == "last":
                         db.execute(
                             "DELETE FROM shared_decisions WHERE rowid=(SELECT rowid FROM shared_decisions WHERE "
-                            "user_id=? AND field LIKE 'thread:%' ORDER BY CAST(value AS REAL) DESC,rowid DESC "
-                            "LIMIT 1)",
-                            (user_id,),
+                            "user_id=? AND field LIKE 'thread:%' AND "
+                            "(SELECT COUNT(*) FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%')=1 "
+                            "ORDER BY CAST(value AS REAL) DESC,rowid DESC LIMIT 1)",
+                            (user_id, user_id),
                         )
                     elif action == "close":
                         db.execute(
