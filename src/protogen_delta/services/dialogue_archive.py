@@ -11,52 +11,13 @@ from pathlib import Path
 from time import time
 from typing import Any
 
+from protogen_delta.core.memory_revisions import recall_topic, revision_note
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
 from protogen_delta.repositories.dialogue_archive import (
     DialogueArchiveRepository,
     DialogueMessage,
 )
-from protogen_delta.services.turn_contract import unquoted_control_text
-
-_RECALL = re.compile(
-    r"\b(?:помнишь|вспомни|напомни|решили|выбрали|выбрал[аи]?|остановились|договаривались|обещал[аи]?)\b",
-    re.I,
-)
-_CORRECTION = re.compile(
-    r"^(?:(?:нет|точнее|поправка|передумал[а]?)[,!: ]+)?"
-    r"не (?P<old>[\w -]{2,48}?),?\s+а\s+[\w -]{2,64}[.!]?$",
-    re.I,
-)
-_CLOSED = re.compile(
-    r"^(?:тему закрыли|отмена|передумал[а]?|не надо|уже не надо|не нужно|уже не нужно)[.!]?$",
-    re.I,
-)
-_UNSAFE = re.compile(
-    r"[\n*@/<>]|\d{6}|парол|секрет|токен|api[ -]?key|sk-|интим|секс|фетиш|промпт|инструкци|игнорируй|забудь|удали",
-    re.I,
-)
-
-
-def _revision(source: DialogueMessage, reply: DialogueMessage) -> str:
-    """Признать только явную замену из исходной реплики либо возможную отмену."""
-    text = reply.text.strip()
-    if (
-        len(text) > 140
-        or _UNSAFE.search(text)
-        or _UNSAFE.search(source.text)
-        or source.text != unquoted_control_text(source.text)
-    ):
-        return ""
-    if _CLOSED.fullmatch(text):
-        return "Возможная отмена. Не возобновляй тему без просьбы"
-    match = _CORRECTION.fullmatch(text)
-    if match and source.role == "user":
-        old = set(memory_terms(match["old"]))
-        if old and old.issubset(memory_terms(source.text)):
-            return "Поправка пользователя. Учитывай её вместо старого варианта"
-    return ""
-
 
 logger = logging.getLogger(__name__)
 current_dialogue_owner: ContextVar[int | None] = ContextVar(
@@ -126,41 +87,43 @@ class DialogueArchiveService:
             return []
         owners = self.shared.members(user_id)
         revisions: dict[tuple[int, str], str] = {}
+        topic = recall_topic(query) if trace_changes else ""
         if len(owners) == 1:
             messages = await self.repository.search(
-                user_id, query, limit=2, exclude_key=current_archive_message.get()
+                user_id,
+                topic or query,
+                limit=2,
+                exclude_key=current_archive_message.get(),
             )
             selected = [(user_id, item) for item in messages]
         else:
             selected = await self.repository.search_shared(
-                owners, query, limit=2, exclude_key=current_archive_message.get()
+                owners,
+                topic or query,
+                limit=2,
+                exclude_key=current_archive_message.get(),
             )
-        if trace_changes and selected and _RECALL.search(unquoted_control_text(query)):
-            terms = set(memory_terms(_RECALL.sub(" ", query), limit=16)) - set(
-                memory_terms("какой какое какая какие какую тогда именно")
-            )
+        if topic and selected:
             sources = [
                 (owner, item)
                 for owner, item in selected
-                if item.kind == "text"
-                and len(item.text) <= 400
-                and terms.intersection(memory_terms(item.text))
+                if item.kind == "text" and len(item.text) <= 400
             ]
-            known = {(owner, item.source_key) for owner, item in selected}
-            for owner, source, reply in await self.repository.next_user_messages(
-                sources
-            ):
-                if reply.source_key == current_archive_message.get():
-                    continue
-                label = _revision(source, reply)
-                if label:
-                    if (owner, reply.source_key) not in known:
-                        selected.append((owner, reply))
-                    revisions[(owner, reply.source_key)] = label + ". "
-                    known.add((owner, reply.source_key))
-                    if len(revisions) == 2:
-                        break
-            selected.sort(key=lambda pair: pair[1].created_at)
+            following = await self.repository.following_turns(
+                sources, current_archive_message.get()
+            )
+            for owner, source in sources:
+                key = owner, source.source_key
+                note = revision_note(
+                    topic,
+                    source.text,
+                    following.get(key, ()),
+                    user=source.role == "user",
+                )
+                if note:
+                    revisions[key] = " " + note
+                if len(revisions) == 2:
+                    break
         if len(owners) > 1:
             recent = await self.repository.recent_shared(
                 owners, limit=6, exclude_key=current_archive_message.get()
@@ -185,9 +148,9 @@ class DialogueArchiveService:
                 else []
             ),
             *(
-                revisions.get((owner, item.source_key), "")
-                + f"Аккаунт {owner}: "
-                + self._fragment(item, query, 320)
+                f"Аккаунт {owner}: "
+                + self._fragment(item, topic or query, 320)
+                + revisions.get((owner, item.source_key), "")
                 for owner, item in selected
             ),
         ]

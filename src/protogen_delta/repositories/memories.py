@@ -240,6 +240,34 @@ class MemoriesRepository:
 
         return await asyncio.to_thread(load)
 
+    async def following_episodes(
+        self, user_id: int, sources: list[Memory]
+    ) -> dict[Memory, list[tuple[str, float]]]:
+        """Лишь соседние обычные реплики владельца. Другие режимы прерывают цепочку."""
+
+        def load() -> dict[Memory, list[tuple[str, float]]]:
+            result: dict[Memory, list[tuple[str, float]]] = {}
+            with closing(self._connect()) as db:
+                for source in sources[:3]:
+                    rows = db.execute(
+                        "SELECT m.ordinary,m.kind,m.text,m.created_at "
+                        "FROM memories s JOIN memories m ON m.user_id=s.user_id "
+                        "WHERE s.user_id=? AND s.kind=? AND s.text=? AND s.created_at=? AND s.ordinary=1 "
+                        "AND s.kind IN ('topic','funny') AND (m.created_at,m.id)>=(s.created_at,s.id) "
+                        "AND m.created_at<=s.created_at+600 ORDER BY m.created_at,m.id LIMIT 4",
+                        (user_id, source.kind, source.text, source.created_at),
+                    )
+                    if rows.fetchone() is None:
+                        continue
+                    result[source] = []
+                    for ordinary, kind, text, at in rows:
+                        if not ordinary or kind not in {"topic", "funny"}:
+                            break
+                        result[source].append((text, at))
+            return result
+
+        return await asyncio.to_thread(load)
+
     async def recent(self, user_id: int, limit: int = 8) -> list[Memory]:
         """Вернуть последние эпизоды от новых к старым."""
         return await asyncio.to_thread(self._recent_sync, user_id, limit)

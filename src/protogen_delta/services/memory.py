@@ -19,6 +19,11 @@ from protogen_delta.core.initiative_followup import (
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
+from protogen_delta.core.memory_revisions import (
+    recall_topic,
+    revision_note,
+    source_time,
+)
 from protogen_delta.core.memory_search import memory_terms, recall_terms
 from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
@@ -280,6 +285,7 @@ class MemoryService:
         limit: int = 3,
         char_limit: int = 2000,
         ordinary: bool = False,
+        trace_changes: bool = True,
     ) -> list[str]:
         """Найти релевантные эпизоды; без совпадений использовать недавние."""
         if limit <= 0 or char_limit <= 0:
@@ -289,15 +295,17 @@ class MemoryService:
             if self.favorites is not None
             else []
         )
+        topic = recall_topic(query) if ordinary and trace_changes else ""
         selected = await self._repository.search(
-            user_id, query, limit=limit, ordinary=ordinary
+            user_id, topic or query, limit=limit, ordinary=ordinary
         )
         by_meaning = False
         if ordinary and self.semantic is not None:
-            terms = set(recall_terms(query))
+            terms = set(recall_terms(topic or query))
             if eligible_query(query) and (
                 not selected
-                or len(terms.intersection(memory_terms(selected[0].text))) < 2
+                or len(terms.intersection(memory_terms(selected[0].text)))
+                < (min(2, len(terms)) if topic else 2)
             ):
                 candidates = [
                     item
@@ -335,7 +343,18 @@ class MemoryService:
                 "Среди эпизодов есть сходство по смыслу. Сверь тему и действующих лиц. "
                 "Если связь сомнительна или есть более свежая поправка, пропусти догадку.",
             )
-        lines.extend(f"- {labels[item.kind]}: {item.text!r}" for item in selected)
+        following = {}
+        if topic and not (
+            self.dialogue_archive and self.dialogue_archive.enabled_for(user_id)
+        ):
+            following = await self._repository.following_episodes(user_id, selected)
+        for item in selected:
+            line = f"- {labels[item.kind]}: {item.text!r}"
+            if item in following and (
+                note := revision_note(topic, item.text, following[item])
+            ):
+                line = f"- Пользователь {source_time(item.created_at)} {item.text!r} {note}"
+            lines.append(line)
         result: list[str] = []
         used = 0
         for line in lines:
