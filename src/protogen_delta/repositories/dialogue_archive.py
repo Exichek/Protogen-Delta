@@ -198,6 +198,36 @@ class DialogueArchiveRepository:
                 )
             ]
 
+    async def next_user_messages(
+        self, sources: list[tuple[int, DialogueMessage]]
+    ) -> list[tuple[int, DialogueMessage, DialogueMessage]]:
+        """Найти ближайшую реплику автора после совпадения и возможного ответа."""
+
+        def load() -> list[tuple[int, DialogueMessage, DialogueMessage]]:
+            result = []
+            with closing(self._connect()) as db:
+                for owner, source in sources:
+                    self._owner(owner)
+                    rows = db.execute(
+                        "SELECT m.source_key,m.role,m.text,m.created_at,m.kind "
+                        "FROM dialogue_messages s JOIN dialogue_messages m ON m.user_id=s.user_id "
+                        "WHERE s.user_id=? AND s.source_key=? AND s.created_at=? AND s.text=? "
+                        "AND (m.created_at,m.id)>(s.created_at,s.id) AND m.created_at<=s.created_at+600 "
+                        "ORDER BY m.created_at,m.id LIMIT 2",
+                        (owner, source.source_key, source.created_at, source.text),
+                    ).fetchall()
+                    for row in rows:
+                        if row[4] != "text":
+                            break
+                        if row[1] == "user":
+                            result.append((owner, source, DialogueMessage(*row)))
+                            break
+                        if source.role == "assistant":
+                            break
+            return result
+
+        return await asyncio.to_thread(load)
+
     async def get_message(self, owner: int, key: str) -> DialogueMessage | None:
         self._owner(owner)
 
