@@ -329,7 +329,10 @@ class ReplyContextBuilder(ReplyPrompts):
                     and not user_state.age_restricted
                 ):
                     archived_context = await self._memory.dialogue_archive.context(
-                        user_id, user_message
+                        user_id,
+                        user_message,
+                        trace_changes=ordinary
+                        and not any(turn.context_closed for turn in user_state.history),
                     )
                     memory_context = archived_context + memory_context
                     if (
