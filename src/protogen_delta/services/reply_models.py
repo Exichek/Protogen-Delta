@@ -40,6 +40,7 @@ class PreparedReply:
     error: bool = False
     outside_roleplay: bool = False
     relationship: RelationshipState | None = None
+    release_offered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,3 +184,4 @@ class _ReplyContext:
     prompt: str
     history: HistorySelection
     github_active: bool = False
+    release_offered: bool = False

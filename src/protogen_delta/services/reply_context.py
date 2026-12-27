@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 
 from protogen_delta.core.conversation_safety import reference_is_child
+from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
@@ -38,7 +39,7 @@ from protogen_delta.services.fetishes import (
 from protogen_delta.services.initiative_context import initiative_reply_context
 from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.public_github import PublicGithubReader
-from protogen_delta.services.release_journal import ReleaseJournal
+from protogen_delta.services.release_journal import ReleaseJournal, is_release_question
 from protogen_delta.services.reply_models import (
     _MessageAnalysis,
     _ReplyContext,
@@ -679,6 +680,7 @@ class ReplyContextBuilder(ReplyPrompts):
             or request.pending_review
             or (user_state.history and user_state.history[-1].outside_roleplay)
         )
+        release_offered = False
         if (
             self._release_journal is not None
             and use_personal_facts
@@ -695,13 +697,32 @@ class ReplyContextBuilder(ReplyPrompts):
                 journal = await self._release_journal.context(
                     user_id, question=user_message
                 )
+                notice = ""
+                if journal:
+                    release_offered = is_release_question(user_message)
+                    if (
+                        ordinary
+                        and not analysis.reasoning
+                        and not SERIOUS_TONE.search(user_message)
+                        and not request.delivery_context_present
+                        and not re.search(
+                            r"\b(?:не надо|хватит|не хочу|не сейчас|без новостей)\b",
+                            user_message,
+                            re.I,
+                        )
+                    ):
+                        notice = await self._release_journal.notice(user_id)
+                        release_offered = release_offered or bool(notice)
                 trusted_input_context = (
                     "\n\n".join(
-                        part for part in (trusted_input_context, journal) if part
+                        part
+                        for part in (trusted_input_context, journal, notice)
+                        if part
                     )
                     or None
                 )
             except Exception:
+                release_offered = False
                 logger.warning("Журнал сборки временно недоступен")
         github_context = ""
         if self._github_reader is not None and not is_rp:
@@ -786,7 +807,7 @@ class ReplyContextBuilder(ReplyPrompts):
             ),
         )
 
-        return _ReplyContext(prompt, history, bool(github_context))
+        return _ReplyContext(prompt, history, bool(github_context), release_offered)
 
     def _append_scene_context(
         self,
