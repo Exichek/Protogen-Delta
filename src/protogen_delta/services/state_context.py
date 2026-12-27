@@ -1,7 +1,9 @@
 """Преобразование накопленного состояния в естественный контекст для модели."""
 
+import re
 from datetime import datetime, timezone
 
+from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.user_state import UserState
 
@@ -17,10 +19,54 @@ _RECENT_TONE = {
 }
 
 
+_DECLINE = re.compile(
+    r"\b(?:стоп|нет|хватит|отстань|перестань|прекрати|потом|не сейчас|не надо|не хочу|"
+    r"не проси|не трогай|не буду|не сегодня|не до этого|без (?:ласк\w*|флирта|нежност\w*)|"
+    r"давай без|сменим тему|закрыли тему|не (?:гладь|обнимай|приставай|флиртуй))\b",
+    re.I,
+)
+_TOUCH = re.compile(
+    r"\b(?:погла\w*|глади\w*|почеш\w*|чеш\w*|почеса\w*|за ушком|за ухом|обним\w*|"
+    r"прижм\w*|прижать|приласк\w*|ласки|ласку|нежности|почух\w*)\b",
+    re.I,
+)
+
+
+def affection_cue(state: UserState, message: str, before: float) -> str:
+    """Предложить один жест при росте шкалы, с паузой после просьбы или отказа."""
+    # Те же проценты, что видны в Mini App, с учётом затухания между репликами.
+    old, now = round(100 * before), round(100 * state.emotions.arousal)
+    if not any(old < level <= now for level in (25, 70)):
+        return ""
+    if (
+        SERIOUS_TONE.search(message)
+        or _DECLINE.search(message)
+        or state.emotions.irritation >= 0.25
+    ):
+        return ""
+    for turn in reversed(list(state.history)[-8:]):
+        if turn.context_closed:
+            break
+        if _DECLINE.search(turn.user_message) or _TOUCH.search(turn.assistant_message):
+            return ""
+    gesture = (
+        "попроси немного ласки, подходящей твоему нынешнему облику"
+        if state.delta_appearance
+        else "попроси погладить тебя или почесать за ухом"
+    )
+    return (
+        "Если флирт взаимный и момент подходит, сам коротко " + gesture + ". "
+        "Скажи своими словами в тоне разговора, без упоминания шкалы. "
+        "Если тебя уже гладят, можешь попросить ещё чуть-чуть. "
+        "Оставь собеседнику выбор, не описывай его действия и не начинай RP."
+    )
+
+
 def build_state_context(
     user_state: UserState,
     *,
     include_intimate: bool = False,
+    in_scene: bool = True,
     show_system: bool = False,
     include_sources: bool = True,
     dialogue_at: float | None = None,
@@ -218,7 +264,11 @@ def build_state_context(
                 "поддразнивание и двусмысленные намёки. Сохраняй согласованную "
                 "манеру общения и учитывай реакцию собеседника."
             )
-        if emotions.arousal >= 0.75:
+        if not in_scene:
+            context.append(
+                "Вы флиртуете в переписке. Сохрани этот формат без автоматического перехода в RP."
+            )
+        elif emotions.arousal >= 0.75:
             context.append(
                 "В уже установленной интимной сцене возбуждение Дельты очень "
                 "сильное. Он может действовать смелее, настойчивее и инициативнее, "

@@ -246,7 +246,10 @@
     #delta-relationship summary {cursor:pointer;color:var(--tg-theme-link-color,#bcaaff);font-size:14px}
     #delta-levels label {display:grid;grid-template-columns:6em 1fr;align-items:center;gap:.6em}
     #delta-levels meter {width:100%} #memory-panel li {margin:.45em 0;overflow-wrap:anywhere}
-    #delta-arousal:not([hidden]) {display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;gap:.6em}
+    #delta-arousal details {margin:8px 0 0;font-size:14px;line-height:1.45}
+    #delta-arousal summary {cursor:pointer;color:var(--tg-theme-link-color,#bcaaff)}
+    #delta-arousal details p {margin:6px 0}
+    #delta-arousal label {display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;gap:.6em}
     .delta-arousal-value {display:flex;align-items:center;gap:8px;min-width:0}
     .delta-arousal-value meter {width:100%;min-width:0}
     #delta-arousal-value {min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
@@ -316,7 +319,14 @@
     <h2>Память и настроение</h2>
     <section class="card">
       <h3 id="delta-feeling">Настроение</h3><div id="delta-levels"></div>
-      <label id="delta-arousal" for="delta-arousal-meter" hidden><span>возбуждение</span><span class="delta-arousal-value"><meter id="delta-arousal-meter" min="0" max="100" value="0">0%</meter><output id="delta-arousal-value" aria-hidden="true">0%</output></span></label>
+      <div id="delta-arousal" hidden>
+        <label for="delta-arousal-meter"><span>возбуждение</span><span class="delta-arousal-value"><meter id="delta-arousal-meter" min="0" max="100" value="0">0%</meter><output id="delta-arousal-value" aria-hidden="true">0%</output></span></label>
+        <details>
+          <summary>Как это влияет на Дельту?</summary>
+          <p>Когда вы флиртуете, Дельта иногда сам просит погладить его или почесать за ухом. Можно просто понежиться без перехода в RP.</p>
+          <p>Со временем шкала снижается на 2 процентных пункта в час.</p>
+        </details>
+      </div>
       <h3>Последние события</h3><ul id="delta-events"></ul>
     </section>
     <section class="card" id="delta-relationship" hidden aria-labelledby="delta-relationship-heading">

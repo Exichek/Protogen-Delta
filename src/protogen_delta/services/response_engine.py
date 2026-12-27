@@ -1145,6 +1145,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 ),
             )
 
+        arousal_before = user_state.emotions.arousal
         change = apply_interaction_effects(
             user_state,
             defer_relationship=True,
@@ -1194,7 +1195,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and needs_reasoning(user_message, reasoning)
         )
         analysis = _MessageAnalysis(
-            insult_type, mood, fact_context, fact_update, favorite, reasoning
+            insult_type,
+            mood,
+            fact_context,
+            fact_update,
+            favorite,
+            reasoning,
+            arousal_before=arousal_before,
         )
         if change is not None and request.ordinary(gates, analysis, social=True):
             if review and feedback and not reasoning:

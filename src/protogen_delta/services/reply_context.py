@@ -50,7 +50,7 @@ from protogen_delta.services.rp_profile_context import saved_character_context
 from protogen_delta.services.rp_speech_style import roleplay_speech_style
 from protogen_delta.services.scene_continuity import scene_continuity_context
 from protogen_delta.services.source_access import SourceAccess
-from protogen_delta.services.state_context import build_state_context
+from protogen_delta.services.state_context import affection_cue, build_state_context
 from protogen_delta.services.turn_contract import (
     turn_contract_context,
     unquoted_control_text,
@@ -110,6 +110,7 @@ class ReplyContextBuilder(ReplyPrompts):
             dialogue_at=(
                 None if is_rp or mood == "horny" else self._user_states.wall_clock()
             ),
+            in_scene=is_rp or user_state.roleplay_active,
             include_intimate=adult_allowed
             and not technical_topic
             and (is_rp or mood == "horny"),
@@ -466,6 +467,18 @@ class ReplyContextBuilder(ReplyPrompts):
             and request.sources[0].allow_controls
         ):
             own = request.sources[0].text
+            if (
+                adult_allowed
+                and mood == "horny"
+                and insult_type == "none"
+                and not analysis.reasoning
+                and not request.delivery_context_present
+                and not fact_update.removed_values
+                and not fact_update.removed_sources
+                and request.ordinary(gates, None, social=True)
+            ):
+                if affection := affection_cue(user_state, own, analysis.arousal_before):
+                    state_context.insert(1, affection)
             if not appearance_profile_context(user_state, conversation=True):
                 if cue := character_cue(own):
                     state_context.insert(1, cue)
