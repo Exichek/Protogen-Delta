@@ -8,6 +8,7 @@ import os
 import re
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from dotenv import dotenv_values
@@ -18,10 +19,17 @@ from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.state import BotState
 from protogen_delta.core.user_state import ConversationTurn, UserState, UserStateStore
+from protogen_delta.repositories.dialogue_archive import (
+    DialogueArchiveRepository,
+    DialogueMessage,
+)
+from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.evaluation import EvaluationService
 from protogen_delta.services.fetishes import FetishRoleClassifier
 from protogen_delta.services.insults import InsultClassifier
 from protogen_delta.services.interaction_classification import InteractionClassifier
+from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.mood import MoodClassifier
 from protogen_delta.services.prompt_assembly import BlockMeasure
 from protogen_delta.services.prompt_composer import ExampleContract
@@ -41,6 +49,8 @@ _INITIAL_FIELDS = {
     "delta_appearance",
     "proactive",
     "emotions",
+    "episodes",
+    "relationship",
 }
 _EMOTIONS = {"joy", "curiosity", "sadness", "anxiety", "confidence", "tiredness"}
 _STEP_FIELDS = {
@@ -113,6 +123,26 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
         for field in ("roleplay_stopword", "delta_appearance", "proactive"):
             if field in initial and not isinstance(initial[field], str):
                 raise ValueError("Нужно строковое начальное состояние")
+        episodes = initial.get("episodes", [])
+        if (
+            not isinstance(episodes, list)
+            or len(episodes) > 32
+            or any(
+                not isinstance(item, str) or not 1 <= len(item) <= 400
+                for item in episodes
+            )
+        ):
+            raise ValueError("Нужны до 32 коротких синтетических эпизодов")
+        relationship = initial.get("relationship", {})
+        if (
+            not isinstance(relationship, dict)
+            or set(relationship) - {"trust", "affection", "familiarity", "resentment"}
+            or any(
+                type(value) not in {int, float} or not 0 <= value <= 1
+                for value in relationship.values()
+            )
+        ):
+            raise ValueError("Некорректное начальное отношение")
         emotions = initial.get("emotions", {})
         if (
             not isinstance(emotions, dict)
@@ -191,6 +221,7 @@ def prepare_state(state: UserState, initial: dict[str, Any]) -> None:
     state.roleplay_stopword = initial.get("roleplay_stopword", "стоп")
     state.delta_appearance = initial.get("delta_appearance", "")
     state.emotions.memory.adjust(**initial.get("emotions", {}))
+    state.relationship.adjust(**initial.get("relationship", {}))
     if initial.get("proactive"):
         state.history.append(ConversationTurn("", initial["proactive"], proactive=True))
 
@@ -233,7 +264,11 @@ async def evaluate(
         "model": settings.llm_model,
         "prompt_contract": prompt_contract,
         "example_contract": example_contract,
-        "history_scope": "synthetic_scenario_ram",
+        "history_scope": (
+            "synthetic_scenario_ram_and_temporary_sqlite"
+            if any(case.get("initial", {}).get("episodes") for case in cases)
+            else "synthetic_scenario_ram"
+        ),
         "state_clock": {"kind": "synthetic", "epoch": _STATE_EPOCH, "step_seconds": 60},
         "prompts": prompt_inventory(root),
         "cases_sha256": hashlib.sha256(
@@ -256,8 +291,9 @@ async def evaluate(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
+    temporary = TemporaryDirectory(prefix="delta-evaluation-")
     try:
-        for case in cases:
+        for case_index, case in enumerate(cases):
             elapsed = [0.0]
             states = UserStateStore(
                 clock=lambda: elapsed[0],
@@ -286,6 +322,23 @@ async def evaluate(
                     prompt_contract=prompt_contract,
                 ),
             )
+            if episodes := case.get("initial", {}).get("episodes"):
+                data = Path(temporary.name) / str(case_index)
+                memories = MemoriesRepository(data)
+                archive = DialogueArchiveRepository(data)
+                for episode_index, text in enumerate(episodes):
+                    stamp = _STATE_EPOCH - 600 + episode_index
+                    await memories.remember(1, "topic", text, stamp, ordinary=True)
+                    await archive.save(
+                        1, DialogueMessage(f"seed:{episode_index}", "user", text, stamp)
+                    )
+                engine._memory = MemoryService(
+                    memories,
+                    clock=lambda: _STATE_EPOCH + elapsed[0],
+                    dialogue_archive=DialogueArchiveService(
+                        archive, frozenset({1}), data
+                    ),
+                )
             for index, step in enumerate(case["steps"], 1):
                 elapsed[0] = (index - 1) * 60.0
                 engine.assemblies.clear()
@@ -410,7 +463,10 @@ async def evaluate(
                 ):
                     return report
     finally:
-        save()
+        try:
+            save()
+        finally:
+            temporary.cleanup()
     return report
 
 

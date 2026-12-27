@@ -560,3 +560,65 @@ def test_character_scenarios_keep_history_and_personal_prompt_source(
         str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.txt")
     }
     transport.assert_not_awaited()
+
+
+def test_seeded_memory_preview_uses_temporary_storage_and_no_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tempfile import TemporaryDirectory
+
+    roots = []
+
+    def temporary(**kwargs: Any) -> Any:
+        result = TemporaryDirectory(**kwargs)
+        roots.append(Path(result.name))
+        return result
+
+    monkeypatch.setattr(evaluation, "TemporaryDirectory", temporary)
+    transport = AsyncMock(side_effect=AssertionError("Сеть запрещена"))
+    monkeypatch.setattr(DeepSeekService, "_complete", transport)
+    cases = evaluation.load_cases(Path("scripts/living_review_cases.json"))
+    cases = [case for case in cases if case["id"] == "memory_after_gap"]
+
+    async def run() -> None:
+        service = _service(max_calls=8)
+        try:
+            report = await evaluation.evaluate(
+                cases, service, _settings(), output=tmp_path / "report.json"
+            )
+            assert report["calls"] == 8 and not report["budget_exceeded"]
+            assert all(item["checks"] == "passed" for item in report["results"])
+            assert "temporary_sqlite" in report["history_scope"]
+        finally:
+            await service.close()
+
+    asyncio.run(run())
+    assert roots and all(not root.exists() for root in roots)
+    transport.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "initial",
+    [
+        {"episodes": ["x"] * 33},
+        {"episodes": [123]},
+        {"episodes": [""]},
+        {"relationship": {"trust": True}},
+        {"relationship": {"trust": 2}},
+        {"relationship": {"unknown": 0.2}},
+    ],
+)
+def test_bad_seed_is_rejected_before_model(
+    tmp_path: Path, initial: dict[str, Any]
+) -> None:
+    case = {
+        "id": "seed",
+        "category": "Проверка",
+        "criteria": ["Проверка"],
+        "initial": initial,
+        "steps": [{"message": "Привет"}],
+    }
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps([case]), encoding="utf-8")
+    with pytest.raises(ValueError):
+        evaluation.load_cases(path)

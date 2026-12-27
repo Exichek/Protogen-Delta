@@ -182,3 +182,20 @@ poetry run python scripts/evaluate_behavior.py --cases scripts/character_dialogu
 Платный прогон требует --run-model и настроек --env-file. Разрешение
 на декабрьскую проверку получено отдельно на 64 запроса с текущими личными
 промптами. Это разовая квота, а не разрешение на неограниченные будущие прогоны.
+
+## Сценарии с временной памятью
+
+В scripts/living_review_cases.json четыре разговора по четыре хода.
+initial.relationship задаёт синтетические значения знакомства, доверия,
+привязанности и обиды в диапазоне 0–1. initial.episodes содержит до 32
+собственных коротких реплик, которые перед первым ходом записываются
+в отдельные временные эпизоды и личный архив. Рабочие базы не используются.
+Для сценариев без episodes прежний режим памяти в RAM сохранён.
+
+Пример бесплатного предпросмотра
+
+~~~powershell
+poetry run python scripts/evaluate_behavior.py --cases scripts/living_review_cases.json --output .tmp/living-preview.json --max-calls 32 --stop-on-error
+~~~
+
+[Результаты живого прогона](living-review-2026-12-27.md).
