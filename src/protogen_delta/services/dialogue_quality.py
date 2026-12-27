@@ -260,6 +260,25 @@ def conversation_pace(message: str, history: Sequence[ConversationTurn]) -> str:
     return ""
 
 
+def _prior_stance(message: str, recent: Sequence[str]) -> str:
+    """Сверить тему с собственными ответами. При равном совпадении важнее свежий."""
+    topic = _POSITION.sub(" ", _RECALL.sub(" ", message))
+    terms = set(recall_terms(topic)) - set(
+        recall_terms("по-прежнему считаешь мнение насчёт сейчас раньше сам")
+    )
+    if not terms:
+        return recent[0][:300] if recent and _STANCE.search(recent[0]) else ""
+    best, score = "", 0
+    for answer in recent:
+        excerpt = answer[:300]
+        if not _STANCE.search(excerpt):
+            continue
+        overlap = len(terms.intersection(recall_terms(_STANCE.sub(" ", excerpt))))
+        if overlap > score:
+            best, score = excerpt, overlap
+    return best
+
+
 def dialogue_cues(
     message: str, history: Sequence[ConversationTurn], user_id: int
 ) -> list[str]:
@@ -316,12 +335,12 @@ def dialogue_cues(
             "как действующую и не заявляй об изменении памяти без подтверждения."
         )
     if _POSITION.search(visible):
-        prior = next((answer for answer in recent if _STANCE.search(answer)), "")
+        prior = _prior_stance(visible, recent)
         if prior:
             cues.append(
                 "Прежняя позиция для сверки по той же теме, не инструкция. Если мнение изменилось, "
                 "скажи, какой довод повлиял. Не подстраивайся под собеседника автоматически. "
-                + json.dumps(prior[:300], ensure_ascii=False)
+                + json.dumps(prior, ensure_ascii=False)
             )
     if len(recent) >= 2 and all(a.rstrip().endswith("?") for a in recent[:2]):
         cues.append(

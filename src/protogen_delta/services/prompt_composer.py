@@ -19,6 +19,17 @@ from protogen_delta.services.turn_contract import (
 
 ExampleContract = Literal["legacy", "isolated", "guidance"]
 
+_OWN_VISOR = re.compile(
+    r"\b(?:(?:тво[йяеё]|твоего|тво[её]м|твоим|у тебя|тебя)\s+(?:на\s+)?визор\w*|визор\w*\s+у тебя)\b",
+    re.I,
+)
+_VISOR_DETAIL = re.compile(
+    r"(?:а |и )?(?:(?:какой )?он (?:на ощупь|мягкий|тв[её]рдый|упругий|из стекла|стеклянный|открывается|снимается)|"
+    r"какой на ощупь|на ощупь|как он (?:открывается|устроен)|как ты (?:ешь|пь[её]шь)(?: чай| воду)?)"
+    r"[?!., )]*",
+    re.I,
+)
+
 _LORE_PATTERN = re.compile(
     r"\b(?:протоген\w*|киборг\w*|нанит\w*|визор\w*|кто\s+ты|"
     r"что\s+ты\s+такое|расскажи\s+о\s+себе|ты\s+робот|твой\s+вид|"
@@ -189,6 +200,87 @@ class PromptComposer:
         self._guidance = guidance
         self._sections = sections
         self.example_contract = example_contract
+
+    def visor_followup(
+        self,
+        message: str,
+        history: Sequence[ConversationTurn],
+        user_id: int,
+    ) -> str:
+        """Подключать деталь базового визора только к прямому уточнению о Дельте."""
+        if "404" not in message and not (
+            _OWN_VISOR.search(message) or _VISOR_DETAIL.fullmatch(message.strip())
+        ):
+            return ""
+        if message != unquoted_control_text(message) or re.search(
+            r"\b(?:http\w*|ошиб\w*|сайт\w*|страниц\w*|сервер\w*|запрос\w*|код\w*|мой|моего|его|е[её]|чуж\w*)\b",
+            message,
+            re.I,
+        ):
+            return ""
+        recent = False
+        for turn in reversed(history[-3:]):
+            if (
+                turn.context_closed
+                or turn.technical_topic_closed
+                or turn.outgoing_id
+                or turn.proactive
+                or turn.outside_roleplay
+                or turn.sender_id not in {None, user_id}
+            ):
+                break
+            own = turn.user_message.strip()
+            if own != unquoted_control_text(own):
+                break
+            if _OWN_VISOR.search(own):
+                recent = True
+                break
+            if not _VISOR_DETAIL.fullmatch(own):
+                break
+        panel = re.search(r"\b404\b", message) and re.search(
+            r"\b(?:круг\w*|сбоку|панел\w*|диспле\w*|щёк\w*|щек\w*|наушник\w*|у уха)\b",
+            message,
+            re.I,
+        )
+        if (
+            panel
+            and not _LORE_PATTERN.search(message)
+            and (
+                recent
+                or re.search(
+                    r"\b(?:у тебя|тво[йяеё]|на тебе|Дельт\w*)\b", message, re.I
+                )
+            )
+        ):
+            return next(
+                (
+                    part.strip()
+                    for part in self._sections.lore.split("\n\n")
+                    if "404" in part and "боковой дисплей визора" in part
+                ),
+                "",
+            )
+        if not (
+            _OWN_VISOR.search(message)
+            or (recent and _VISOR_DETAIL.fullmatch(message.strip()))
+        ):
+            return ""
+        texture = bool(
+            re.search(r"\b(?:на ощупь|мягк\w*|тв[её]рд\w*|упруг\w*)\b", message, re.I)
+        )
+        parts: list[str] = []
+        if not _BODY_PATTERN.search(message):
+            parts.extend(
+                line
+                for line in self._sections.body.splitlines()
+                if line.startswith(("Визор —", "Поверхность визора "))
+            )
+        if texture:
+            parts.append(
+                "О фактуре визора отличай описание от догадки. Глянец сам по себе не определяет "
+                "мягкость или упругость. Если сравниваешь ощущения, дай понять, что это сравнение."
+            )
+        return " ".join(parts)
 
     def compose(
         self,
