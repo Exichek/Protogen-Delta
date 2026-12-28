@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from protogen_delta.core.memory_search import recall_terms
+from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.repositories.dialogue_archive import DialogueArchiveRepository
@@ -166,7 +167,15 @@ async def promise_evidence(
             line = line.strip()[:200]
             if ending == "?" or (terms and not terms.intersection(recall_terms(line))):
                 continue
+            if re.search(
+                r"\b(?:если|может|наверное|возможно|допустим|представь|шутка)\b",
+                line,
+                re.I,
+            ):
+                continue
             if line and line not in fragments:
+                if recall := current_recall.get():
+                    recall.add(owner, "архив", "Дельта", line, row.created_at)
                 fragments.append(line)
                 break
         if len(fragments) == 2:

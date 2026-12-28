@@ -21,11 +21,13 @@ from protogen_delta.core.initiative_followup import (
 )
 from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.memory_revisions import (
+    Revision,
     recall_topic,
     revision_note,
     source_time,
 )
 from protogen_delta.core.memory_search import memory_terms, recall_terms
+from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
 from protogen_delta.core.user_state import UserStateStore
@@ -314,6 +316,7 @@ class MemoryService:
         selected = await self._repository.search(
             user_id, topic or query, limit=limit, ordinary=ordinary
         )
+        recall = current_recall.get()
         by_meaning = False
         if ordinary and self.semantic is not None:
             terms = set(recall_terms(topic or query))
@@ -363,12 +366,32 @@ class MemoryService:
             self.dialogue_archive and self.dialogue_archive.enabled_for(user_id)
         ):
             following = await self._repository.following_episodes(user_id, selected)
+        ordinary_rows = (
+            set(await self._repository.ordinary(user_id)) if recall else set()
+        )
         for item in selected:
             line = f"- {labels[item.kind]}: {item.text!r}"
+            if recall and item not in ordinary_rows:
+                lines.append(
+                    f"- Контекст без подтверждённого авторства, только тема разговора: {item.text!r}"
+                )
+                continue
+            revision = Revision()
             if item in following and (
-                note := revision_note(topic, item.text, following[item])
+                note := revision_note(
+                    topic, item.text, following[item], result=revision
+                )
             ):
                 line = f"- Пользователь {source_time(item.created_at)} {item.text!r} {note}"
+            if recall:
+                recall.add(
+                    user_id,
+                    "эпизод",
+                    "собеседник",
+                    item.text,
+                    item.created_at,
+                    revision,
+                )
             lines.append(line)
         result: list[str] = []
         used = 0

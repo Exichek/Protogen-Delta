@@ -22,6 +22,7 @@ from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MIN_SECONDS,
 )
 from protogen_delta.core.initiative_preferences import InitiativePreferences
+from protogen_delta.core.memory_revisions import retains_revision, revision_priority
 from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
     memory_index_text,
@@ -261,7 +262,7 @@ class MemoriesRepository:
                         "FROM memories s JOIN memories m ON m.user_id=s.user_id "
                         "WHERE s.user_id=? AND s.kind=? AND s.text=? AND s.created_at=? AND s.ordinary=1 "
                         "AND s.kind IN ('topic','funny') AND (m.created_at,m.id)>=(s.created_at,s.id) "
-                        "AND m.created_at<=s.created_at+600 ORDER BY m.created_at,m.id LIMIT 4",
+                        "AND m.created_at<=s.created_at+600 ORDER BY m.created_at,m.id LIMIT 8",
                         (user_id, source.kind, source.text, source.created_at),
                     )
                     if rows.fetchone() is None:
@@ -560,6 +561,26 @@ class MemoriesRepository:
         if not clean:
             return
         with closing(self._connect()) as connection, connection:
+            if ordinary and kind in {"topic", "funny"} and retains_revision(clean):
+                importance = max(importance, 2)
+            if ordinary and kind in {"topic", "funny"} and "не " in clean.casefold():
+                connection.execute("BEGIN IMMEDIATE")
+                previous = connection.execute(
+                    "SELECT id,text,ordinary,kind FROM memories WHERE user_id=? "
+                    "AND created_at BETWEEN ? AND ? ORDER BY created_at DESC,id DESC LIMIT 1",
+                    (user_id, created_at - 600, created_at),
+                ).fetchone()
+                if (
+                    previous
+                    and previous[2]
+                    and previous[3] in {"topic", "funny"}
+                    and revision_priority(clean, previous[1])
+                ):
+                    importance = max(importance, 2)
+                    connection.execute(
+                        "UPDATE memories SET importance=max(importance,2) WHERE user_id=? AND id=?",
+                        (user_id, previous[0]),
+                    )
             connection.execute(
                 """
                 INSERT INTO memories(user_id, kind, text, created_at, search_text, importance, ordinary)

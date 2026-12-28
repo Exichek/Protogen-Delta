@@ -8,6 +8,7 @@ from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
+from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
@@ -804,6 +805,18 @@ class ReplyContextBuilder(ReplyPrompts):
                     part for part in (trusted_input_context, github_context) if part
                 )
 
+        recall = current_recall.get()
+        if recall:
+            for turn in tuple(user_state.history)[-4:]:
+                if (
+                    turn.proactive
+                    or turn.context_closed
+                    or turn.sender_id not in {None, user_id}
+                ):
+                    continue
+                recall.add(user_id, "недавний ход", "собеседник", turn.user_message, 0)
+                recall.add(user_id, "недавний ход", "Дельта", turn.assistant_message, 0)
+
         prompt = self._build_prompt(
             user_message=user_message,
             has_images=bool(images),
@@ -868,6 +881,7 @@ class ReplyContextBuilder(ReplyPrompts):
                         request.controls,
                         tuple(user_state.history) if remember_history else (),
                     ),
+                    recall.context() if recall else "",
                     self_status_context(
                         request.controls, user_state, is_roleplay=is_rp
                     ),

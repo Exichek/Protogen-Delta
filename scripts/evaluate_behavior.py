@@ -133,13 +133,13 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
         warmup = initial.get("warmup", [])
         if (
             not isinstance(warmup, list)
-            or len(warmup) > 40
+            or len(warmup) > 100
             or any(
                 not isinstance(item, str) or not 1 <= len(item) <= 400
                 for item in warmup
             )
         ):
-            raise ValueError("Нужны до 40 коротких реплик бесплатной предыстории")
+            raise ValueError("Нужны до 100 коротких реплик бесплатной предыстории")
         episodes = initial.get("episodes", [])
         if (
             not isinstance(episodes, list)
@@ -403,7 +403,7 @@ async def evaluate(
             if warmup:
                 preview_service = EvaluationService(
                     run_model=False,
-                    max_calls=200,
+                    max_calls=300,
                     api_key="preview-no-network",
                     model=settings.llm_model,
                     base_url=settings.llm_base_url,
