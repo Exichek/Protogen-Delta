@@ -18,6 +18,7 @@ from protogen_delta.core.conversation_safety import (
     reference_is_child,
     validate_stopword,
 )
+from protogen_delta.core.conversation_tone import calm_face
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.rate_limiter import UserRateLimiter
@@ -200,6 +201,7 @@ class ProfileRoutes:
                 for key, label in EMOTION_LABELS.items()
             }
             arousal = _arousal_percent(state)
+            calm = calm_face(state, user.id, self._user_states.wall_clock())
             events = [
                 {"label": EVENT_LABELS[e.kind], "at": e.at}
                 for e in reversed(emotions.events[-6:])
@@ -209,6 +211,7 @@ class ProfileRoutes:
         return web.json_response(
             {
                 "levels": levels,
+                "calm_face": calm,
                 "relationship": relationship,
                 "arousal": arousal,
                 "events": events,
@@ -376,6 +379,9 @@ class ProfileRoutes:
     def _profile(self, state: UserState, user: MiniAppUser) -> dict[str, Any]:
         response = _profile(
             state, user, appearance_upload_enabled=self._response_engine is not None
+        )
+        response["calm_face"] = calm_face(
+            state, user.id, self._user_states.wall_clock()
         )
         appearance_profile = cast(dict[str, str], response["delta_appearance_profile"])
         response["delta_appearance_topics"] = [

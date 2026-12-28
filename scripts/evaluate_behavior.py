@@ -15,10 +15,13 @@ from dotenv import dotenv_values
 
 from protogen_delta.config.prompt_loader import PROMPTS_DIR
 from protogen_delta.config.settings import Settings
+from protogen_delta.core.conversation_tone import calm_face
+from protogen_delta.core.emotional_memory import EMOTION_LABELS
 from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.state import BotState
 from protogen_delta.core.user_state import ConversationTurn, UserState, UserStateStore
+from protogen_delta.repositories.delta_notes import DeltaNotesRepository
 from protogen_delta.repositories.dialogue_archive import (
     DialogueArchiveRepository,
     DialogueMessage,
@@ -28,6 +31,7 @@ from protogen_delta.repositories.initiative_followups import (
 )
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.repositories.user_state import UserStateRepository
+from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.evaluation import EvaluationService
 from protogen_delta.services.fetishes import FetishRoleClassifier
@@ -37,6 +41,7 @@ from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.mood import MoodClassifier
 from protogen_delta.services.prompt_assembly import BlockMeasure
 from protogen_delta.services.prompt_composer import ExampleContract
+from protogen_delta.services.release_journal import ReleaseJournal
 from protogen_delta.services.response_configuration import (
     load_example_guidance,
     load_response_configuration,
@@ -54,6 +59,8 @@ _INITIAL_FIELDS = {
     "proactive",
     "emotions",
     "episodes",
+    "release_journal",
+    "resolved_note",
     "warmup",
     "relationship",
 }
@@ -130,6 +137,13 @@ def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
         for field in ("roleplay_stopword", "delta_appearance", "proactive"):
             if field in initial and not isinstance(initial[field], str):
                 raise ValueError("Нужно строковое начальное состояние")
+        if type(initial.get("release_journal", False)) is not bool:
+            raise ValueError("Для журнала нужен логический флаг")
+        if "resolved_note" in initial and (
+            not isinstance(initial["resolved_note"], str)
+            or not 1 <= len(initial["resolved_note"].strip()) <= 400
+        ):
+            raise ValueError("Нужен короткий текст закрытой заметки")
         warmup = initial.get("warmup", [])
         if (
             not isinstance(warmup, list)
@@ -275,7 +289,7 @@ async def evaluate(
         config,
         capabilities_context=(
             "Это изолированный оценочный диалог Дельты. Внешние инструменты, поиск, "
-            "чтение репозиториев, постоянный профиль и журнал обновлений не подключены. "
+            "чтение репозиториев и постоянный профиль не подключены. "
             f"Настроенное имя модели запросов: {settings.llm_model!r}. "
             "Эти ограничения относятся к этому стенду, а не ко всем установкам Дельты."
         ),
@@ -292,6 +306,8 @@ async def evaluate(
             if any(
                 case.get("initial", {}).get("episodes")
                 or case.get("initial", {}).get("warmup")
+                or case.get("initial", {}).get("resolved_note")
+                or case.get("initial", {}).get("release_journal")
                 or any(
                     step.get("restart") or step.get("pause_seconds")
                     for step in case["steps"]
@@ -350,6 +366,31 @@ async def evaluate(
             else:
                 prepare_state(states.get(1), case.get("initial", {}))
 
+            initial = case.get("initial", {})
+            case_config = replace(
+                config,
+                capabilities_context=config.capabilities_context
+                + (
+                    " Доступен журнал сборки."
+                    if initial.get("release_journal")
+                    else " Журнал обновлений не подключён."
+                ),
+            )
+            if note := initial.get("resolved_note"):
+                notes = DeltaNotesRepository(data)
+                await notes.save(
+                    1,
+                    "Старый план",
+                    note,
+                    "conversation",
+                    "seed",
+                    _STATE_EPOCH - 600,
+                    await notes.generation(1),
+                    kind="open_question",
+                    status="resolved",
+                    basis="Задача выполнена.",
+                )
+
             def make_engine(
                 active_service: EvaluationService,
             ) -> MeasuredResponseEngine:
@@ -362,7 +403,24 @@ async def evaluate(
                     ),
                     BotState(),
                     states,
-                    config,
+                    case_config,
+                    release_journal=(
+                        ReleaseJournal(
+                            data,
+                            frozenset({1}),
+                            clock=lambda: _STATE_EPOCH + elapsed[0],
+                        )
+                        if initial.get("release_journal")
+                        else None
+                    ),
+                    delta_notes=(
+                        DeltaNotesService(
+                            DeltaNotesRepository(data),
+                            clock=lambda: _STATE_EPOCH + elapsed[0],
+                        )
+                        if initial.get("resolved_note")
+                        else None
+                    ),
                     example_contract=example_contract,
                     example_guidance=(
                         load_example_guidance(loader=prompt)
@@ -525,6 +583,13 @@ async def evaluate(
                         "elapsed_seconds": elapsed[0],
                         "restarted": step.get("restart", False),
                         "teasing_allowed": states.get(1).relationship.habits.teasing,
+                        "calm_face": calm_face(states.get(1), 1, states.wall_clock()),
+                        "levels": {
+                            label: round(
+                                100 * getattr(states.get(1).emotions.memory, key)
+                            )
+                            for key, label in EMOTION_LABELS.items()
+                        },
                         "message": step["message"],
                         "reply": (
                             reply

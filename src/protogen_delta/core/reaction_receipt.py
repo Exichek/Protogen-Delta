@@ -9,6 +9,8 @@ from protogen_delta.core.face_gifs import face_gif_receipt
 reaction_receipt: ContextVar[str | None] = ContextVar("reaction_receipt", default=None)
 
 
+restrained_delivery: ContextVar[bool] = ContextVar("restrained_delivery", default=False)
+
 delivered_parts: ContextVar[tuple[int, ...] | None] = ContextVar(
     "delivered_parts", default=None
 )
@@ -16,12 +18,14 @@ delivered_parts: ContextVar[tuple[int, ...] | None] = ContextVar(
 
 @contextmanager
 def reaction_receipt_scope() -> Iterator[None]:
+    quiet = restrained_delivery.set(False)
     parts = delivered_parts.set(())
     token = reaction_receipt.set(None)
     gif_token = face_gif_receipt.set(None)
     try:
         yield
     finally:
+        restrained_delivery.reset(quiet)
         delivered_parts.reset(parts)
         reaction_receipt.reset(token)
         face_gif_receipt.reset(gif_token)

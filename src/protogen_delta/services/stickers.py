@@ -12,6 +12,8 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 
 from protogen_delta.core.conversation_safety import reference_is_child
+from protogen_delta.core.conversation_tone import restrained_turn
+from protogen_delta.core.reaction_receipt import restrained_delivery
 from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.user_state import UserState, UserStateStore
 from protogen_delta.repositories.stickers import StickerEntry, StickersRepository
@@ -341,6 +343,10 @@ class ContextualStickerService:
         reaction = self._reactions.setdefault(user_id, _ReactionState())
         reaction.replies_since_sticker += 1
         requested = self.is_request(user_id, context_text, chat_id=scope_chat_id)
+        if not requested and (
+            restrained_delivery.get() or restrained_turn(context_text)
+        ):
+            return False
         semantic_tags = sticker_context_tags(context_text)
         greeting = "greeting" in semantic_tags
         if (

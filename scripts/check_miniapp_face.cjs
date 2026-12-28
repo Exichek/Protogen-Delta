@@ -47,6 +47,13 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    const box=await face.boundingBox();assert(box.x>=0&&box.x+box.width<=width);
   }
+  profile.calm_face=true;
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('#hello').textContent.includes('Тест'));
+  assert.equal(await face.getAttribute('data-emotion'),'calm');
+  profile.dominant_emotion='грусть';
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='sad');
   assert.deepEqual(errors,[]);
   console.log('Проверено: десять эмоций, раздельный просмотр, знак у уха, надписи, возврат к настроению, Escape, узкий экран.');
  }finally{await browser.close();}

@@ -295,12 +295,25 @@ class PromptComposer:
         user_id: int,
     ) -> str:
         """Подключать деталь базового визора только к прямому уточнению о Дельте."""
-        if "404" not in message and not (
-            _OWN_VISOR.search(message) or _VISOR_DETAIL.fullmatch(message.strip())
+        panel = re.search(
+            r"\b(?:сбоку|щёк\w*|щек\w*|у уха|рядом с ухом|(?:возле|около) уха)\b",
+            message,
+            re.I,
+        ) and re.search(
+            r"\b(?:404|обозначени\w*|надпись|значок|символ\w*|круг\w*|цифр\w*|написано|знак)\b",
+            message,
+            re.I,
+        )
+        if (
+            not panel
+            and "404" not in message
+            and not (
+                _OWN_VISOR.search(message) or _VISOR_DETAIL.fullmatch(message.strip())
+            )
         ):
             return ""
         if message != unquoted_control_text(message) or re.search(
-            r"\b(?:http\w*|ошиб\w*|сайт\w*|страниц\w*|сервер\w*|запрос\w*|код\w*|мой|моего|его|е[её]|чуж\w*)\b",
+            r"\b(?:http\w*|ошиб\w*|сайт\w*|страниц\w*|сервер\w*|запрос\w*|код\w*|мой|моего|него|его|е[её]|чуж\w*)\b",
             message,
             re.I,
         ):
@@ -324,11 +337,10 @@ class PromptComposer:
                 break
             if not _VISOR_DETAIL.fullmatch(own):
                 break
-        panel = re.search(r"\b404\b", message) and re.search(
-            r"\b(?:круг\w*|сбоку|панел\w*|диспле\w*|щёк\w*|щек\w*|наушник\w*|у уха)\b",
-            message,
-            re.I,
-        )
+        if not panel:
+            panel = re.search(r"\b404\b", message) and re.search(
+                r"\b(?:круг\w*|панел\w*|диспле\w*|наушник\w*)\b", message, re.I
+            )
         if (
             panel
             and not _LORE_PATTERN.search(message)
