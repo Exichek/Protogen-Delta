@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 
 from protogen_delta.core.character_preferences import preference_enabled
+from protogen_delta.core.conversation_focus import conversation_focus
 from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
@@ -100,6 +101,19 @@ class ReplyContextBuilder(ReplyPrompts):
         contact_habits = (
             analysis.change.state if analysis.change else user_state.relationship
         ).habits
+        focus = (
+            ""
+            if is_rp
+            else conversation_focus(
+                "\n".join(request.controls),
+                (
+                    tuple(user_state.history)
+                    if remember_history and use_personal_facts
+                    else ()
+                ),
+                user_id,
+            )
+        )
         adult_allowed = (
             user_state.content_mode == "adult"
             and not user_state.age_restricted
@@ -120,6 +134,7 @@ class ReplyContextBuilder(ReplyPrompts):
             in_scene=is_rp or user_state.roleplay_active,
             include_intimate=adult_allowed
             and not technical_topic
+            and not focus
             and not (contact_habits.contact_space or contact_habits.affection_paused)
             and (is_rp or mood == "horny"),
             show_system=bool(
@@ -147,7 +162,7 @@ class ReplyContextBuilder(ReplyPrompts):
             )
             if hint:
                 state_context.insert(1, hint)
-        if analysis.change is not None and analysis.change.cue:
+        if analysis.change is not None and analysis.change.cue and not focus:
             state_context.insert(1, analysis.change.cue)
         if (
             self._companion_activity is not None
@@ -286,7 +301,8 @@ class ReplyContextBuilder(ReplyPrompts):
                             else ()
                         ),
                     ):
-                        cues.append(pace)
+                        if pace not in cues:
+                            cues.append(pace)
                 state_context[:0] = cues
         sender = current_sender.get()
         state_context.insert(
@@ -574,6 +590,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 if (
                     not contact_habits.contact_space
                     and not contact_habits.affection_paused
+                    and not focus
                     and (
                         affection := affection_cue(
                             user_state, own, analysis.arousal_before
@@ -857,7 +874,8 @@ class ReplyContextBuilder(ReplyPrompts):
                 "neutral"
                 if not is_rp
                 and (
-                    contact_habits.contact_space
+                    bool(focus)
+                    or contact_habits.contact_space
                     or contact_habits.affection_paused
                     or (
                         not user_state.roleplay_active
@@ -877,6 +895,7 @@ class ReplyContextBuilder(ReplyPrompts):
             adult_context=(
                 adult_allowed
                 and not technical_topic
+                and (is_rp or not focus)
                 and (
                     is_rp
                     or not (

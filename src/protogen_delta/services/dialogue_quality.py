@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from protogen_delta.core.conversation_focus import LISTEN_CUE, conversation_focus
 from protogen_delta.core.memory_search import recall_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.roleplay import casual_affection
@@ -192,6 +193,8 @@ async def promise_evidence(
 def conversation_pace(message: str, history: Sequence[ConversationTurn]) -> str:
     """Выбирать форму отклика по текущей реплике, не обрезая готовый текст."""
     text = unquoted_control_text(message).strip()
+    if conversation_focus(message) == "listen":
+        return LISTEN_CUE
     if (
         not text
         or len(text) > 160
@@ -294,6 +297,15 @@ def dialogue_cues(
     """Использовать только доставленные ответы до ближайшей границы контекста."""
     visible = unquoted_control_text(message)
     cues: list[str] = []
+    focus = conversation_focus(message, history, user_id)
+    if focus == "listen":
+        cues.append(LISTEN_CUE)
+    elif focus == "task":
+        cues.append(
+            "Собеседник просит помощь сейчас. Перейди к задаче и дай нужный объём ответа. "
+            "Прежняя просьба выслушать и нежный тон не заменяют текущую просьбу. "
+            "Сохрани свою манеру, без навязанной близости."
+        )
     if possible_irony(message):
         cues.append(
             "Возможна ирония. Ответь на реальную трудность, не принимай похвалу буквально. "
@@ -354,13 +366,5 @@ def dialogue_cues(
     if len(recent) >= 2 and all(a.rstrip().endswith("?") for a in recent[:2]):
         cues.append(
             "Два ответа подряд окончились вопросом. Заверши мысль без расспросов, если уточнение не требуется."
-        )
-    if re.search(
-        r"\b(?:без советов|просто выслушай|не надо меня утешать|не давай советов)\b",
-        visible,
-        re.I,
-    ):
-        cues.append(
-            "Собеседник просит выслушать. Отзовись на конкретную мысль без списка советов и дежурных заверений."
         )
     return cues

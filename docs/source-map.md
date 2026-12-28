@@ -40,6 +40,8 @@
 | Разговорный стиль и собственные предпочтения | `core/shared_memories.py` |
 | Признаки перенимаемой манеры речи | `core/speech_style.py` |
 | Причины и связи настроения | `core/emotional_memory.py` |
+| Фокус поддержки, задачи и продолжения рассказа | `core/conversation_focus.py` |
+| Ритм и подсказки для ответа | `services/dialogue_quality.py`, `services/prompt_composer.py` |
 | Сохранённые привычки и отклик | `core/relationship_habits.py` |
 | Придуманные Дельтой привычки | `core/original_habits.py` |
 | Привязка отклика к конкретному ответу | `core/habit_feedback.py` |

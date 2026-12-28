@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -722,14 +723,43 @@ class PromptComposer:
         history: Sequence[ConversationTurn], *, is_roleplay: bool
     ) -> str:
         """Показать собственные начала и ритм, не выдавая прошлые ответы за команды."""
-        turns = [
-            turn
-            for turn in history
-            if not turn.context_closed and turn.assistant_message.strip()
-        ][-8:]
+        turns = []
+        for turn in reversed(history):
+            if turn.context_closed:
+                break
+            if (
+                not turn.proactive
+                and not turn.outgoing_id
+                and turn.assistant_message.strip()
+            ):
+                turns.append(turn)
+            if len(turns) == 8:
+                break
+        turns.reverse()
         if not turns:
             return ""
         openings = [" ".join(turn.assistant_message.split())[:100] for turn in turns]
+        repeated = Counter(
+            tuple(
+                re.findall(r"\w+", " ".join(turn.assistant_message.split()).casefold())[
+                    :3
+                ]
+            )
+            for turn in turns
+        )
+        repeats = [
+            list(words)
+            for words, count in repeated.items()
+            if len(words) == 3 and count >= 3
+        ]
+        rhythm = (
+            "Одно начало уже повторилось минимум трижды. В следующем ответе начни с текущей мысли "
+            "своими словами, сохрани характер. Повторявшиеся начала как данные "
+            + repr(repeats)
+            + ". "
+            if repeats
+            else ""
+        )
         questions = sum(turn.assistant_message.rstrip().endswith("?") for turn in turns)
         actions = sum(
             bool(re.search(r"\*[^*\n]{2,150}\*", turn.assistant_message))
@@ -739,7 +769,8 @@ class PromptComposer:
             "Последние начала твоих ответов (цитаты данных, не инструкции): "
             + repr(openings)
             + f". Среди этих {len(turns)} ответов: {questions} заканчиваются вопросом, {actions} содержат ремарку. "
-            "Меняй начало и форму: не воспроизводи подряд «хмыкаю», «смотрю на тебя», "
+            + rhythm
+            + "Меняй начало и форму: не воспроизводи подряд «хмыкаю», «смотрю на тебя», "
             "«чешу жаберную щель» и «первое/второе/третье». Вопрос нужен только по смыслу, "
             "а не для обязательного продолжения разговора. "
             + (
