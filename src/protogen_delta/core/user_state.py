@@ -286,6 +286,7 @@ class UserState:
         """Закрыть текущий контекст, сохранив историю и постоянный профиль."""
         was_active = self.roleplay_active
         self.roleplay_active = False
+        self.relationship.habits.scene_no_teasing = False
         self.roleplay_fetishes = ()
         self.emotions.arousal = 0.0
         # Повторный stop тоже закрывает контекст: модель могла продолжить
@@ -303,6 +304,7 @@ class UserState:
         self.history_updated_at = 0.0
         self.emotions.arousal = 0.0
         self.roleplay_active = False
+        self.relationship.habits.scene_no_teasing = False
         self.roleplay_fetishes = ()
 
     def reset_all(self) -> None:

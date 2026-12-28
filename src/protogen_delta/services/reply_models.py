@@ -90,6 +90,7 @@ class _ReplyInput:
     pending_review: str = ""
     outgoing: tuple[OutgoingMessage, ...] = ()
     notes_generation: int | None = None
+    boundary_changed: bool = False
 
     def ordinary(
         self,

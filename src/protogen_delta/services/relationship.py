@@ -8,9 +8,9 @@ from protogen_delta.core.habit_feedback import Feedback, Preference, Review
 from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.speech_style import SERIOUS_TONE
+from protogen_delta.core.teasing import teasing_rule
 from protogen_delta.core.user_state import RelationshipState
 from protogen_delta.services.dialogue_quality import possible_irony
-from protogen_delta.services.turn_contract import unquoted_control_text
 
 CHARACTER_GUIDANCE = (
     "Близость позволяет быть откровеннее и теплее. Собственные вкусы, интересы и позицию "
@@ -56,32 +56,9 @@ class RelationshipChange:
 
 
 def teasing_preference(text: str) -> bool | None:
-    """Разобрать прямую просьбу в собственной реплике, в том числе внутри предложения."""
-    visible = unquoted_control_text(text)
-    if (
-        visible != text
-        or "?" in visible
-        or re.search(
-            r"\b(?:если|может|возможно|наверное|он|она|они|скажи|попросил\w*)\b",
-            visible,
-            re.I,
-        )
-    ):
-        return None
-    if re.search(
-        r"(?:^|[.!;,):]\s*|\s+)(?:только\s+)?(?:давай\s+)?(?:без подколов|не подкалывай(?: меня)?|"
-        r"(?:хватит|перестань|прекрати)\s+(?:меня\s+)?подкалывать)(?:\s+(?:пожалуйста|сейчас|пока))?[.! )]*$",
-        visible,
-        re.I,
-    ):
-        return False
-    if re.fullmatch(
-        r"(?:можно|можешь|давай)\s+снова\s+подкалывать(?: меня)?[.! ]*",
-        visible.strip(),
-        re.I,
-    ):
-        return True
-    return None
+    """Сохранить прежнее представление настройки для вызывающего кода."""
+    rule = teasing_rule(text)
+    return None if rule is None else rule == "allow"
 
 
 def apology(text: str) -> bool:
@@ -134,7 +111,8 @@ def relationship_view(state: RelationshipState, at: float) -> dict[str, object]:
         "summary": relationship_summary(state),
         "telegram_reaction": h.telegram.status(at),
         "habits": [basic(key) for key in h.formed(at, include_paused=True)],
-        "teasing": state.habits.teasing,
+        "teasing": not h.teasing_duration(),
+        "teasing_duration": h.teasing_duration(),
         "originals": [
             i.public() | ({"status": label(i.id)} if label(i.id) else {})
             for i in h.originals.items
@@ -177,6 +155,11 @@ def advance(
         if at is not None:
             h.turns += 1
 
+    rule = teasing_rule(text)
+    if rule and rule != "scene":
+        h.apply_teasing(rule, at or 0)
+        return RelationshipChange(state)
+
     if insult in {"direct", "question"}:
         if at is not None and h.conflict >= 0 and 0 <= at - h.conflict < 300:
             return RelationshipChange(
@@ -194,19 +177,6 @@ def advance(
             state,
             "Скажи прямо, что именно задело, если уместно. Без ответного оскорбления.",
         )
-    preference = teasing_preference(text)
-    if preference is not None:
-        h.teasing = preference
-        if not preference:
-            h.occasions.pop("play", None)
-        return RelationshipChange(
-            state,
-            (
-                "Собеседник попросил больше не подкалывать его. Учитывай это."
-                if not preference
-                else ""
-            ),
-        )
     if not ironic and apology(text):
         if at is not None and h.conflict >= 0 and 0 <= at - h.conflict <= 86400:
             h.conflict = -1
@@ -221,7 +191,7 @@ def advance(
         return RelationshipChange(state)
 
     key = _situation(text, mood, "progress" in kinds)
-    if key == "play" and not h.teasing:
+    if key == "play" and h.teasing_duration():
         key = ""
     if at is not None and key and h.ready(key, at):
         h.remember(key, at)
@@ -267,8 +237,13 @@ def advance(
         text,
         re.I,
     ):
-        if h.originals.items:
-            hints.append(h.originals.context(h.originals.items))
+        visible = [
+            item
+            for item in h.originals.items
+            if h.permits(item.description) and h.ready(item.id, at or 0)
+        ]
+        if visible:
+            hints.append(h.originals.context(visible))
         hints.append(
             "На вопрос об отношениях ответь своими словами, без баллов и выдуманных эпизодов. "
             + relationship_summary(state)
@@ -296,9 +271,12 @@ def with_original_habit(
         )
     ):
         return change
+    if idea and not h.permits(idea.description):
+        idea = None
     item = h.originals.observe(text, at, idea)
     if (
         not item
+        or not h.permits(item.description)
         or not h.ready(item.id, at)
         or (h.suggested >= 0 and at - h.suggested < 3600)
     ):
