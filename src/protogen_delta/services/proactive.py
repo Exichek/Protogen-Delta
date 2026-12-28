@@ -402,7 +402,7 @@ class ProactiveMessenger:
                 )
             if kind != "sticker" and self._release_journal is not None and plan is None:
                 try:
-                    await self._release_journal.acknowledge(user_id)
+                    await self._release_journal.acknowledge(user_id, text)
                 except Exception:
                     logger.warning("Не удалось отметить журнал после инициативы")
             # Текст уже подтверждён и учтён: ошибка дополнительного стикера не повторяет его.

@@ -12,6 +12,7 @@ from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_formatting import format_reply_text
+from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
 from protogen_delta.core.speech_style import speech_guidance
@@ -811,16 +812,24 @@ class ReplyContextBuilder(ReplyPrompts):
                     release_offered = is_release_question(user_message)
                     if (
                         ordinary
+                        and current_recall.get() is None
+                        and not focus
+                        and not casual_affection(user_message)
+                        and not contact_habits.contact_space
+                        and not contact_habits.affection_paused
                         and not analysis.reasoning
                         and not SERIOUS_TONE.search(user_message)
                         and not request.delivery_context_present
                         and not re.search(
-                            r"\b(?:не надо|хватит|не хочу|не сейчас|без новостей)\b",
+                            r"\b(?:не надо|хватит|не хочу|не сейчас|без новостей|"
+                            r"обними|погладь|поцелуй|побудь со мной)\b",
                             user_message,
                             re.I,
                         )
                     ):
-                        notice = await self._release_journal.notice(user_id)
+                        notice = await self._release_journal.notice(
+                            user_id, question=user_message
+                        )
                         release_offered = release_offered or bool(notice)
                 trusted_input_context = (
                     "\n\n".join(

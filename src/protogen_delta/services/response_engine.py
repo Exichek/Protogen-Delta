@@ -749,7 +749,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         and chat_id is None
                     ):
                         try:
-                            await self._release_journal.acknowledge(user_id)
+                            await self._release_journal.acknowledge(user_id, reply)
                         except Exception:
                             logger.warning("Не удалось отметить журнал сборки")
                 if (

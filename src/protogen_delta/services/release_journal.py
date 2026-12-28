@@ -4,12 +4,16 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from time import time
 
 from protogen_delta.config.json_loader import load_json
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.runtime_health import RuntimeHealth
+from protogen_delta.services.turn_contract import unquoted_control_text
 
 _QUOTED = re.compile(
     r'```.*?(?:```|\Z)|`[^`\n]*`|«[^»]*»|"[^"]*"|^>[^\n]*', re.S | re.M
@@ -24,7 +28,17 @@ _RELEASE_QUESTION = re.compile(
 
 def is_release_question(message: str) -> bool:
     """Распознать вопрос о патчноутах вне цитат и кода."""
-    return bool(_RELEASE_QUESTION.search(_QUOTED.sub(" ", message)))
+    visible = unquoted_control_text(message)
+    if re.search(
+        r"\b(?:telegram|телеграм\w*|blender|блендер\w*|windows|python|питон\w*|"
+        r"android|ios|deepseek|openai|chatgpt|steam|discord)\b",
+        visible,
+        re.I,
+    ) and not re.search(
+        r"\b(?:дельт\w*|тво\w*|у тебя|в тебе|в себе|бот\w*)\b", visible, re.I
+    ):
+        return False
+    return bool(_RELEASE_QUESTION.search(visible))
 
 
 class ReleaseJournal:
@@ -36,7 +50,9 @@ class ReleaseJournal:
         owners: frozenset[int],
         *,
         health: RuntimeHealth | None = None,
+        clock: Callable[[], float] = time,
     ) -> None:
+        self._clock = clock
         self._owners = owners
         self._health = health
         data = load_json("release_journal.json")
@@ -88,6 +104,10 @@ class ReleaseJournal:
                 "CREATE TABLE IF NOT EXISTS release_journal_versions "
                 "(release_id TEXT PRIMARY KEY, note_json TEXT NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS release_journal_offers "
+                "(user_id INTEGER PRIMARY KEY,release_id TEXT NOT NULL,offered_at REAL NOT NULL)"
+            )
             for release in [*self._history, self._data]:
                 db.execute(
                     "INSERT OR IGNORE INTO release_journal_versions VALUES (?,?)",
@@ -103,9 +123,19 @@ class ReleaseJournal:
             ).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
 
-    async def notice(self, user_id: int) -> str:
+    async def notice(self, user_id: int, *, question: str = "") -> str:
         """Разовая возможность отозваться о текущем обновлении в подходящем разговоре."""
-        if user_id not in self._owners or await asyncio.to_thread(self._seen, user_id):
+        if (
+            question
+            and _RELEASE_QUESTION.search(unquoted_control_text(question))
+            and not is_release_question(question)
+        ):
+            return ""
+        if (
+            user_id not in self._owners
+            or await asyncio.to_thread(self._seen, user_id)
+            or await asyncio.to_thread(self._recent_offer, user_id)
+        ):
             return ""
         return (
             "Установленная версия ещё не была предложена тебе для обсуждения с этим собеседником. "
@@ -116,7 +146,11 @@ class ReleaseJournal:
             "Не перечисляй патчноуты и не требуй оценки. Основной ответ важнее. "
             "Слова о результате опирай на доступную историю и инструменты. "
             "Новая функция сама по себе не подтверждает, что ты уже испытал её в деле. "
-            "Если сейчас неуместно, пропусти замечание."
+            "Если сейчас неуместно, пропусти замечание. Скажи об одном практическом результате "
+            "своими словами, сохрани характер и обычную манеру речи. Не приписывай себе работу "
+            "разработчика, скачок доверия или изменение чувств только из-за новой сборки. "
+            "Возможность в коде не означает, что фоновая отправка или инструмент включены. "
+            "При ограниченном доступе назови возможность, не обещая её работу этому аккаунту."
         )
 
     async def context(
@@ -132,6 +166,7 @@ class ReleaseJournal:
             + json.dumps(self._data, ensure_ascii=False)
             + "\nНе придумывай удалённые функции, прежние версии, даты развёртывания и причины ошибок, "
             "которых здесь нет. Наличие функции в коде не отменяет её настройки и доступ текущего аккаунта."
+            " Это справка, а не просьба упоминать обновление в каждом ответе. "
             " Патчноуты доступны тебе через этот блок; отсутствие сырых логов "
             "не означает отсутствие сведений об обновлениях."
         )
@@ -208,14 +243,69 @@ class ReleaseJournal:
             ).fetchone()
         return bool(row == (self._data["release_id"],))
 
-    async def acknowledge(self, user_id: int) -> None:
-        if user_id in self._owners:
-            await finish_operation(asyncio.to_thread(self._acknowledge, user_id))
+    def _recent_offer(self, user_id: int) -> bool:
+        with closing(sqlite3.connect(self._path)) as db:
+            row = db.execute(
+                "SELECT release_id,offered_at FROM release_journal_offers WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+        return bool(
+            row
+            and row[0] == self._data["release_id"]
+            and self._clock() - row[1] < 86400
+        )
 
-    def _acknowledge(self, user_id: int) -> None:
+    def mentions_update(self, reply: str) -> bool:
+        """Сверить явное замечание об изменении с коротким журналом этой сборки."""
+        visible = unquoted_control_text(reply)
+        visible = " ".join(
+            part
+            for part in re.split(r"(?<=[.!?])\s+|\n+", visible)
+            if not re.search(
+                r"\b(?:не (?:знаю|вижу|помню|заметил|могу сказать)|"
+                r"неизвестно|ничего не изменилось)\b",
+                part,
+                re.I,
+            )
+        )
+        if not re.search(
+            r"\b(?:теперь|научил\w*|появил\w*|обнов\w*|верси\w*|сборк\w*|"
+            r"стал\w*|проще|лучше|нов\w*|добав\w*|исправ\w*)\b",
+            visible,
+            re.I,
+        ):
+            return False
+        generic = set(
+            memory_terms(
+                "новое теперь свой раньше уже версия сборка обновление добавил исправил научил "
+                "сохранил сделал стал возможность функция код бот дельта"
+            )
+        )
+
+        def roots(text: str) -> set[str]:
+            return {word[:4] for word in set(memory_terms(text)) - generic}
+
+        words = roots(visible)
+        return any(
+            len(words & (anchors := roots(change))) >= min(2, len(anchors))
+            for change in self._data["changes"]
+            if roots(change)
+        )
+
+    async def acknowledge(self, user_id: int, reply: str | None = None) -> None:
+        if user_id in self._owners:
+            await finish_operation(asyncio.to_thread(self._acknowledge, user_id, reply))
+
+    def _acknowledge(self, user_id: int, reply: str | None) -> None:
         with closing(sqlite3.connect(self._path)) as db, db:
             db.execute(
-                "INSERT INTO release_journal_seen VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET "
-                "release_id=excluded.release_id",
-                (user_id, self._data["release_id"]),
+                "INSERT INTO release_journal_offers VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                "release_id=excluded.release_id,offered_at=excluded.offered_at",
+                (user_id, self._data["release_id"], self._clock()),
             )
+            if reply is None or self.mentions_update(reply):
+                db.execute(
+                    "INSERT INTO release_journal_seen VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                    "release_id=excluded.release_id",
+                    (user_id, self._data["release_id"]),
+                )

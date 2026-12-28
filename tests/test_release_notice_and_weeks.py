@@ -36,6 +36,7 @@ def test_release_notice_waits_for_suitable_delivered_reply(tmp_path: Path) -> No
             )
         assert _MARK in api.chat.await_args.kwargs["system_prompt"]
         assert not journal._seen(7)
+        api.chat.return_value = "В этой версии " + journal._data["changes"][0]
         await engine.respond(7, "Как дела?")
         assert _MARK in api.chat.await_args.kwargs["system_prompt"]
         assert journal._seen(7)
@@ -180,6 +181,7 @@ def test_notice_read_failure_does_not_consume_release(
         await engine.respond(7, "Привет")
         assert not journal._seen(7)
         monkeypatch.setattr(journal, "notice", original)
+        api.chat.return_value = "В этой версии " + journal._data["changes"][0]
         await engine.respond(7, "Привет")
         assert _MARK in api.chat.await_args.kwargs["system_prompt"]
         assert journal._seen(7)

@@ -90,3 +90,11 @@
 и repositories/initiative.py. Связь с генерацией и подтверждением доставки
 находится в services/proactive.py. Правила и ограничения описаны в
 docs/initiative-pauses.md. Изменение кода не включает фоновые отправки.
+
+## Обновления собственных возможностей
+
+Журнал сборки и учёт доставленного упоминания находятся в
+services/release_journal.py. Условия подходящего момента находятся в
+services/reply_context.py, подтверждение после доставки — в
+services/response_engine.py и services/proactive.py.
+Правила и ограничения описаны в docs/release-awareness.md.

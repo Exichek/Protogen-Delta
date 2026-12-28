@@ -122,6 +122,7 @@ def test_engine_journal_is_scoped_and_not_acknowledged_when_delivery_fails(
         engine, _, model, _, _, _ = _create_engine()
         journal = ReleaseJournal(tmp_path, frozenset({TEST_USER_ID}))
         engine._release_journal = journal
+        model.chat.return_value = "В этой версии " + journal._data["changes"][0]
         owner = TEST_USER_ID + 1 if scope == "other" else TEST_USER_ID
         if scope == "delivery_error":
             with pytest.raises(RuntimeError):
