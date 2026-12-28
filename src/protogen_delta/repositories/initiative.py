@@ -1,6 +1,7 @@
 """Сохраняемое побуждение к инициативе и пределы самостоятельных отправлений."""
 
 import asyncio
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -10,6 +11,12 @@ from pathlib import Path
 
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_limits import DAILY_LIMIT, MIN_INTERVAL_SECONDS
+from protogen_delta.core.initiative_signature import (
+    MAX_SENT,
+    RETENTION,
+    initiative_signature,
+    similar_signature,
+)
 
 MSK = timezone(timedelta(hours=3))
 
@@ -42,6 +49,30 @@ class InitiativeRepository:
                 "user_id INTEGER PRIMARY KEY REFERENCES engagement(user_id) ON DELETE CASCADE,"
                 "attempted REAL NOT NULL)"
             )
+
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS initiative_recent ("
+                "user_id INTEGER NOT NULL REFERENCES engagement(user_id) ON DELETE CASCADE,"
+                "fingerprint TEXT NOT NULL,tokens TEXT NOT NULL,sent_at REAL NOT NULL,"
+                "PRIMARY KEY(user_id,fingerprint))"
+            )
+
+    async def repeats_sent(self, user_id: int, text: str, at: float) -> bool:
+        fingerprint, tokens = initiative_signature(text)
+
+        def read() -> bool:
+            with closing(self._connect()) as db:
+                rows = db.execute(
+                    "SELECT fingerprint,tokens FROM initiative_recent "
+                    "WHERE user_id=? AND sent_at>=? ORDER BY sent_at DESC LIMIT ?",
+                    (user_id, at - RETENTION, MAX_SENT),
+                ).fetchall()
+                return any(
+                    similar_signature(fingerprint, tokens, fp, json.loads(words))
+                    for fp, words in rows
+                )
+
+        return await asyncio.to_thread(read)
 
     async def reserve_discovery(self, user_id: int, at: float, version: int) -> bool:
         """Не чаще одного поиска за сутки даже после перезапуска или ошибки."""
@@ -144,11 +175,15 @@ class InitiativeRepository:
                 (until, user_id, user_id, version),
             )
 
-    async def note_sent(self, user_id: int, at: float, kind: str) -> None:
+    async def note_sent(
+        self, user_id: int, at: float, kind: str, text: str = ""
+    ) -> None:
         """Снижать побуждение и учитывать предел только после подтверждения доставки."""
-        await finish_operation(asyncio.to_thread(self._note_sent, user_id, at, kind))
+        await finish_operation(
+            asyncio.to_thread(self._note_sent, user_id, at, kind, text)
+        )
 
-    def _note_sent(self, user_id: int, at: float, kind: str) -> None:
+    def _note_sent(self, user_id: int, at: float, kind: str, text: str) -> None:
         day = datetime.fromtimestamp(at, MSK).date().isoformat()
         with closing(self._connect()) as db, db:
             db.execute(
@@ -157,3 +192,17 @@ class InitiativeRepository:
                 "sent_day=?,deferred_until=0 WHERE user_id=? AND last_sent_at<>?",
                 (at, at, kind, day, day, user_id, at),
             )
+
+            if text:
+                fingerprint, tokens = initiative_signature(text)
+                db.execute(
+                    "INSERT INTO initiative_recent VALUES(?,?,?,?) ON CONFLICT(user_id,fingerprint) "
+                    "DO UPDATE SET sent_at=excluded.sent_at,tokens=excluded.tokens",
+                    (user_id, fingerprint, json.dumps(tokens), at),
+                )
+                db.execute(
+                    "DELETE FROM initiative_recent WHERE user_id=? AND "
+                    "(sent_at<? OR fingerprint NOT IN (SELECT fingerprint FROM initiative_recent "
+                    "WHERE user_id=? ORDER BY sent_at DESC,fingerprint LIMIT ?))",
+                    (user_id, at - RETENTION, user_id, MAX_SENT),
+                )
