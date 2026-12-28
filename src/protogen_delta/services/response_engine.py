@@ -8,6 +8,10 @@ from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
 
+from protogen_delta.core.character_preferences import (
+    preference_choice,
+    preference_enabled,
+)
 from protogen_delta.core.chat_scope import ChatScopeOptions, chat_scope_options
 from protogen_delta.core.conversation_safety import (
     declares_minor,
@@ -630,6 +634,21 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if operation is not None and prepared.user_message is not None:
                         operation.completed = True
                         operation.answering = False
+                if (
+                    self._delta_notes is not None
+                    and prepared.preference is not None
+                    and prepared.preference_generation is not None
+                    and not prepared.error
+                ):
+                    try:
+                        await self._delta_notes.remember_preference(
+                            user_id,
+                            prepared.preference,
+                            prepared.preference_generation,
+                            prepared.user_message or "",
+                        )
+                    except Exception:
+                        logger.warning("Не удалось сохранить собственный выбор Дельты")
                 if prepared.user_message is not None:
                     if prepared.relationship is not None:
                         user_state.relationship = prepared.relationship
@@ -1683,6 +1702,14 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 else user_message
             ),
             forgotten=fact_update.forgotten,
+            preference=(
+                preference_choice(user_message, reply)
+                if request.ordinary(gates, analysis)
+                and preference_enabled(request.user_state)
+                and self._delta_notes is not None
+                else None
+            ),
+            preference_generation=request.notes_generation,
             remember_history=remember_history,
             relationship=analysis.change.state if analysis.change else None,
             outside_roleplay=request.user_state.roleplay_active
