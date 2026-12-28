@@ -4,7 +4,6 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.services.turn_contract import unquoted_control_text
 
 MSK = timezone(timedelta(hours=3))
@@ -53,7 +52,7 @@ _CLOSED = re.compile(
 )
 _STOP = re.compile(
     r"(?:^|[.!?\n])\s*(?:дельта[,\s]+)?(?:пожалуйста[,\s]+)?"
-    r"(?:не\s+(?:спрашивай|напоминай|интересуйся)|забудь\s+(?:(?:мой|мои|все|эти)\s+)?план\w*)\b",
+    r"(?:не\s+(?:спрашивай|напоминай|интересуйся|надо (?:спрашивать|напоминать))|забудь)\b",
     re.I,
 )
 _SECRET = re.compile(
@@ -97,7 +96,7 @@ def followup_preference(text: str) -> bool | None:
     """Явный отказ относится ко всем планам; отдельная отмена не меняет настройку."""
     if re.search(
         r"(?:^|[.!?\n])\s*(?:дельта[,\s]+)?(?:пожалуйста[,\s]+)?"
-        r"не\s+(?:спрашивай|интересуйся)\b.{0,40}\bплан\w*",
+        r"не\s+(?:спрашивай|интересуйся|надо спрашивать)\b.{0,40}\bплан\w*",
         text,
         re.I,
     ):
@@ -114,7 +113,11 @@ def followup_preference(text: str) -> bool | None:
 def closed_followup_topics(text: str) -> tuple[str, ...]:
     if "?" in text or _UNCERTAIN.search(text):
         return ()
-    completed = _COMPLETED.search(text)
+    completed = any(
+        not re.search(r"\bне(?:\s+\w+){0,2}\s*$", text[: m.start()], re.I)
+        or m[0].casefold().startswith("сдал")
+        for m in _COMPLETED.finditer(text)
+    )
     rejected = re.search(r"\bне\s+(?:пойду|буду|сдам|участвую|иду|еду)\b", text, re.I)
     cancelled = any(
         not re.search(r"\bне(?:\s+\w+){0,2}\s*$", text[: match.start()], re.I)
@@ -132,30 +135,8 @@ def closed_followup_topics(text: str) -> tuple[str, ...]:
     return followup_topics(text) if completed or rejected or cancelled else ()
 
 
-def closes_discussion(text: str, source: str) -> bool:
-    """Применять отказ к названной теме. Без названия допускается явное закрытие беседы."""
-    topic = discussion_topic(source)
-    if not topic:
-        return False
-    terms = set(memory_terms(text))
-    known = set(memory_terms("книга фильм музыка проект дизайн рисунок рассказ"))
-    named = terms.intersection(known)
-    if named:
-        return bool(named.intersection(memory_terms(topic)))
-    return bool(
-        re.fullmatch(
-            r"(?:мы уже обсудили|тему закрыли|не (?:возвращайся|возвращаемся|будем возвращаться)|"
-            r"не надо возвращаться|давай не будем продолжать)(?: к (?:этому|теме))?[.! ]*",
-            text.strip(),
-            re.I,
-        )
-    )
-
-
 def closed_followup_days(text: str, now: float) -> tuple[str, ...] | None:
     """Дни завершённого события; None — без даты, () — неоднозначный срок."""
-    # При переносе указанная дата часто означает новый срок, не день старого
-    # события. Явный отказ/отмена сохраняют прежнее закрытие активного плана.
     if not _COMPLETED.search(text):
         return None
     days = re.findall(
@@ -252,3 +233,184 @@ def extract_followup_plan(text: str, now: float) -> FollowupPlan | None:
         due.timestamp(),
         (due + timedelta(days=3)).timestamp(),
     )
+
+
+# Разные события одного типа в один день различаются ещё и предметом.
+_SUBJECT = re.compile(
+    r"\b(?:экзамен\w*|зач[её]т\w*)\s+по\s+([а-яёa-z-]+(?:\s+(?!(?:и|на|уже|я|мне|мы|так|в|у|ещ[её]|не|"
+    r"сегодня|завтра|послезавтра|вчера|отмен\w*|перен\w*|сдал\w*|прош\w*|закончил\w*|"
+    r"завершил\w*|состо\w*|будет)\b)[а-яёa-z-]+){0,2})",
+    re.I,
+)
+_EVENT_LABELS = {
+    "exam": "экзамен",
+    "interview": "собеседование",
+    "presentation": "презентация",
+    "project": "защита проекта",
+    "release": "релиз",
+    "competition": "соревнование",
+}
+
+
+def plan_label(source: str) -> str:
+    if topic := discussion_topic(source):
+        return "вернуться к " + topic
+    keys = followup_topics(source)
+    label = _EVENT_LABELS[keys[0]] if len(keys) == 1 else "план"
+    if subject := plan_subject(source):
+        label += " по " + subject
+    return label
+
+
+_DISCIPLINES = {
+    "book": r"книг[а-яё]*",
+    "film": r"фильм[а-яё]*",
+    "music": r"музык[а-яё]*",
+    "design": r"дизайн[а-яё]*",
+    "project": r"проект[а-яё]*",
+    "art": r"рисун[а-яё]*",
+    "story": r"рассказ(?:а|у|е|ом|ы)?",
+}
+_MOVE = re.compile(r"\bперен(?:[её]с|есл[аи]|ошу|осим|если)\b", re.I)
+_AGAIN = re.compile(r"^(?:можешь|можно|разрешаю) снова спрашивать\b", re.I)
+
+
+def plan_subject(text: str) -> str:
+    m = _SUBJECT.search(text)
+    return " ".join(m[1].casefold().split())[:60] if m else ""
+
+
+def plan_key(topic: str, source: str) -> str:
+    if topic == "discussion":
+        return next(
+            (
+                "discussion@" + key
+                for key, pattern in _DISCIPLINES.items()
+                if re.search(r"\b" + pattern + r"\b", source, re.I)
+            ),
+            topic,
+        )
+    subject = plan_subject(source)
+    return "exam@" + subject if topic == "exam" and subject else topic
+
+
+def split_exams(message: str) -> tuple[str, ...]:
+    """Два явно названных предмета одного дня. Остальные перечисления не угадывать."""
+    m = re.fullmatch(
+        r"((?:(?:у меня|сегодня|завтра|послезавтра) ){2})экзамен[ы]? по ([а-яё-]+) и "
+        r"(?:(?:экзамен )?по )?([а-яё-]+)[.!]?",
+        message.strip(),
+        re.I,
+    )
+    if m and not _SENSITIVE.search(message) and not _SECRET.search(message):
+        return tuple(m[1] + "экзамен по " + v for v in (m[2], m[3]))
+    return (message,)
+
+
+def plan_reference(text: str) -> str:
+    topics = followup_topics(text)
+    if len(split_exams(text)) > 1 or len(_SUBJECT.findall(text)) > 1:
+        return ""
+    if topics:
+        return plan_key(topics[0], text) if len(topics) == 1 else ""
+    keys = [
+        key
+        for key, pattern in _DISCIPLINES.items()
+        if re.search(r"\b" + pattern + r"\b", text, re.I)
+    ]
+    return "discussion@" + keys[0] if len(keys) == 1 else ""
+
+
+@dataclass(frozen=True, slots=True)
+class PlanEdit:
+    action: str
+    key: str
+    days: tuple[str, ...] | None = None
+    destination: str = ""
+
+
+def plan_edit(message: str, now: float, target: str | None = None) -> PlanEdit | None:
+    text = visible_plan_text(message)
+    if (
+        not text
+        or text != message.strip()
+        or _UNCERTAIN.search(text)
+        or _SECRET.search(text)
+        or re.search(
+            r"\b(?:он|она|они|друг|подруга|друга|подруги|цитата|пример|код)\b",
+            text,
+            re.I,
+        )
+    ):
+        return None
+    key = plan_reference(text)
+    ref = plan_reference(target) if target else ""
+    if (
+        target is not None
+        and not key
+        and not re.fullmatch(
+            r"(?:я )?(?:уже )?(?:не спрашивай(?: об этом)?|не надо спрашивать|забудь|сдал[аи]?|отменили|"
+            r"закончил[аи]?|обсудили|закрыли|перенесли на (?:завтра|послезавтра))[.! ]*",
+            text,
+            re.I,
+        )
+    ):
+        return None
+    if target is not None and (not key or key == "exam"):
+        if not ref or (key and ref.split("@")[0] != key):
+            return None
+        key = ref
+    if "?" in text:
+        return PlanEdit("read", key) if key else None
+    if closes_followups(text):
+        forget = bool(re.search(r"\bзабудь\b", text, re.I))
+        if forget and re.fullmatch(
+            r"забудь (?:(?:мои|все|эти) )?планы[.! ]*", text, re.I
+        ):
+            return PlanEdit("forget", "*")
+        if key or re.fullmatch(
+            r"не (?:спрашивай|напоминай|надо спрашивать)(?: об этом)?[.! ]*", text, re.I
+        ):
+            return PlanEdit("forget" if forget else "mute", key)
+    if key and _AGAIN.match(text):
+        return PlanEdit("allow", key)
+    if key and _MOVE.search(text) and not re.search(r"\bне\b", text, re.I):
+        days = _DAY.findall(text)
+        if len(days) > 1:
+            return None
+        return PlanEdit("move", key, destination=days[0].casefold() if days else "")
+    if not key and re.fullmatch(
+        r"(?:тему закрыли|мы уже обсудили|не возвращайся к этому)[.! ]*", text, re.I
+    ):
+        return PlanEdit("close", "discussion")
+    if not key:
+        return None
+    changed = closed_followup_topics(text)
+    if (
+        changed
+        or (
+            key.startswith("discussion@")
+            and re.search(r"\b(?:отменили|отменяю|обсудили)\b", text, re.I)
+            and not re.search(r"\bне\b", text, re.I)
+        )
+        or (
+            target
+            and re.fullmatch(
+                r"(?:я )?(?:уже )?(?:сдал[аи]?|отменили|закончил[аи]?|обсудили|закрыли)[.! ]*",
+                text,
+                re.I,
+            )
+        )
+    ):
+        return PlanEdit("close", key, closed_followup_days(text, now))
+    if re.search(r"\b(?:помнишь|напомни|когда|что там)\b", text, re.I):
+        return PlanEdit("read", key)
+    return None
+
+
+def moved_plan(source: str, destination: str, now: float) -> FollowupPlan | None:
+    """Сохранить предмет исходного плана, не перенося старый день в подсказку."""
+    topic = discussion_topic(source)
+    if topic:
+        return extract_followup_plan(f"Вернёмся {destination} к {topic}", now)
+    return extract_followup_plan(_DAY.sub(destination, source, count=1), now)

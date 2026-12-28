@@ -246,6 +246,8 @@ class UserState:
     delta_reference_restricted: bool = False
     roleplay_stopword: str = "стоп"
     history_updated_at: float = 0.0
+    # Только следующий ход. Не сохранять ожидание уточнения при перезапуске.
+    plan_focus: str = field(default="", repr=False, compare=False)
     emotions_updated_at: float = field(
         default=0.0,
         repr=False,
@@ -302,6 +304,7 @@ class UserState:
         self.reply_count = 0
         self.history.clear()
         self.history_updated_at = 0.0
+        self.plan_focus = ""
         self.emotions.arousal = 0.0
         self.roleplay_active = False
         self.relationship.habits.scene_no_teasing = False

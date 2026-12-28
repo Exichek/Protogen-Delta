@@ -22,6 +22,7 @@ class ReplySource:
     allow_controls: bool
     allow_facts: bool
     reply_target_present: bool = False
+    own_reply_text: str = ""
 
 
 current_reply_sources: ContextVar[tuple[ReplySource, ...] | None] = ContextVar(

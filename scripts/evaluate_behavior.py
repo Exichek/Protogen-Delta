@@ -23,6 +23,9 @@ from protogen_delta.repositories.dialogue_archive import (
     DialogueArchiveRepository,
     DialogueMessage,
 )
+from protogen_delta.repositories.initiative_followups import (
+    InitiativeFollowupsRepository,
+)
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.repositories.user_state import UserStateRepository
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
@@ -390,6 +393,7 @@ async def evaluate(
                     )
                 engine._memory = MemoryService(
                     memories,
+                    followups=InitiativeFollowupsRepository(data),
                     clock=lambda: _STATE_EPOCH + elapsed[0],
                     dialogue_archive=DialogueArchiveService(
                         archive, frozenset({1}), data
