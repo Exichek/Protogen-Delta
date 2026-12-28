@@ -11,8 +11,9 @@ from pathlib import Path
 from time import time
 from typing import Any
 
-from protogen_delta.core.memory_revisions import recall_topic, revision_note
+from protogen_delta.core.memory_revisions import Revision, recall_topic, revision_note
 from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
 from protogen_delta.repositories.dialogue_archive import (
     DialogueArchiveRepository,
@@ -88,11 +89,12 @@ class DialogueArchiveService:
         owners = self.shared.members(user_id)
         revisions: dict[tuple[int, str], str] = {}
         topic = recall_topic(query) if trace_changes else ""
+        recall = current_recall.get()
         if len(owners) == 1:
             messages = await self.repository.search(
                 user_id,
                 topic or query,
-                limit=2,
+                limit=4 if recall else 2,
                 exclude_key=current_archive_message.get(),
             )
             selected = [(user_id, item) for item in messages]
@@ -100,7 +102,7 @@ class DialogueArchiveService:
             selected = await self.repository.search_shared(
                 owners,
                 topic or query,
-                limit=2,
+                limit=4 if recall else 2,
                 exclude_key=current_archive_message.get(),
             )
         if topic and selected:
@@ -114,15 +116,26 @@ class DialogueArchiveService:
             )
             for owner, source in sources:
                 key = owner, source.source_key
+                revision = Revision()
                 note = revision_note(
                     topic,
                     source.text,
                     following.get(key, ()),
                     user=source.role == "user",
+                    result=revision,
                 )
+                if recall:
+                    recall.add(
+                        owner,
+                        "архив",
+                        "собеседник" if source.role == "user" else "Дельта",
+                        source.text,
+                        source.created_at,
+                        revision,
+                    )
                 if note:
                     revisions[key] = " " + note
-                if len(revisions) == 2:
+                if not recall and len(revisions) == 2:
                     break
         if len(owners) > 1:
             recent = await self.repository.recent_shared(
@@ -188,6 +201,32 @@ class DialogueArchiveService:
             limit=4,
             exclude_key=current_archive_message.get(),
         )
+        if recall := current_recall.get():
+            rows = [
+                (owner, item)
+                for owner, item in selected
+                if item.kind == "text" and len(item.text) <= 400
+            ]
+            following = await self.repository.following_turns(
+                rows, current_archive_message.get()
+            )
+            for owner, item in rows:
+                revision = Revision()
+                revision_note(
+                    recall_topic(recall.question),
+                    item.text,
+                    following.get((owner, item.source_key), ()),
+                    user=item.role == "user",
+                    result=revision,
+                )
+                recall.add(
+                    owner,
+                    "архив",
+                    "собеседник" if item.role == "user" else "Дельта",
+                    item.text,
+                    item.created_at,
+                    revision,
+                )
         return {
             "available": True,
             "scope": (

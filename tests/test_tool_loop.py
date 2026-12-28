@@ -495,3 +495,17 @@ def test_chat_exposes_only_requested_live_data_schemas(
     assert asyncio.run(service.chat("system", "данные", tool_names=selected)) == "Итог"
     schemas = client.chat.completions.create.await_args.kwargs["tools"]
     assert {schema["function"]["name"] for schema in schemas} == selected
+    hint = "Город уточняй только для запрошенного прогноза"
+    assert (
+        hint
+        in client.chat.completions.create.await_args.kwargs["messages"][1]["content"]
+    )
+    asyncio.run(
+        service.chat("system", "Пошути про дождь", tool_names={"get_current_time"})
+    )
+    assert (
+        hint
+        not in client.chat.completions.create.await_args.kwargs["messages"][1][
+            "content"
+        ]
+    )

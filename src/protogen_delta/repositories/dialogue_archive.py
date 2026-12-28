@@ -201,7 +201,7 @@ class DialogueArchiveRepository:
     async def following_turns(
         self, sources: list[tuple[int, DialogueMessage]], exclude_key: str | None
     ) -> dict[tuple[int, str], list[tuple[str, float]]]:
-        """Прочитать до трёх соседних ходов каждого источника в пределах десяти минут."""
+        """Прочитать до шести поправок и возможной отмены каждого источника в пределах десяти минут."""
 
         def load() -> dict[tuple[int, str], list[tuple[str, float]]]:
             result: dict[tuple[int, str], list[tuple[str, float]]] = {}
@@ -213,7 +213,7 @@ class DialogueArchiveRepository:
                         "FROM dialogue_messages s JOIN dialogue_messages m ON m.user_id=s.user_id "
                         "WHERE s.user_id=? AND s.source_key=? AND s.created_at=? AND s.text=? "
                         "AND (m.created_at,m.id)>(s.created_at,s.id) AND m.created_at<=s.created_at+600 "
-                        "ORDER BY m.created_at,m.id LIMIT 6",
+                        "ORDER BY m.created_at,m.id LIMIT 14",
                         (owner, source.source_key, source.created_at, source.text),
                     )
                     replies: list[tuple[str, float]] = []
@@ -228,7 +228,7 @@ class DialogueArchiveRepository:
                         previous = role
                         if role == "user":
                             replies.append((text, at))
-                            if len(replies) == 3:
+                            if len(replies) == 7:
                                 break
                     result[owner, source.source_key] = replies
             return result

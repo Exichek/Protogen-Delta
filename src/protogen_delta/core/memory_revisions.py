@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from protogen_delta.core.memory_search import memory_terms, recall_terms
@@ -32,12 +33,56 @@ _UNSAFE = re.compile(
 )
 
 
+def personal_recall(message: str) -> bool:
+    """Отделять вопросы о нашей переписке от обычного выбора и внешней справки."""
+    text = unquoted_control_text(message)
+    return bool(
+        re.search(
+            r"\b(?:помнишь|вспомни\w*|напомни|договаривались|обещал[аи]?|обещани\w*)\b|"
+            r"\b(?:ты|я|мы)\b.{0,32}\b(?:говорил\w*|обсуждали|решили|рассказывал\w*|писал\w*)\b",
+            text,
+            re.I,
+        )
+        and not re.search(
+            r"\b(?:запиши в заметк\w*|запомни|запиши себе|поставь напоминание|"
+            r"напомни (?:мне )?(?:через|завтра|в|на))\b",
+            text,
+            re.I,
+        )
+    )
+
+
 def recall_topic(query: str) -> str:
     """Убрать общие слова только из прямого вопроса с различимой темой."""
-    if not _RECALL.search(unquoted_control_text(query)):
+    if not (_RECALL.search(unquoted_control_text(query)) or personal_recall(query)):
         return ""
     topic = _GENERIC.sub(" ", _RECALL.sub(" ", query))
     return topic.strip() if recall_terms(topic) else ""
+
+
+def retains_revision(text: str) -> bool:
+    return bool(_CLOSED.fullmatch(text) or _RESUME.match(text)) and not _UNSAFE.search(
+        text
+    )
+
+
+def revision_priority(text: str, prior: str) -> bool:
+    """Сохранить связанное уточнение вместе с исходной репликой в прежнем лимите."""
+    match = _CORRECTION.fullmatch(text)
+    if not match or not prior or _UNSAFE.search(text) or _UNSAFE.search(prior):
+        return False
+    if "?" in prior or prior != unquoted_control_text(prior):
+        return False
+    last = _CORRECTION.fullmatch(prior)
+    terms = set(memory_terms(match["old"]))
+    return bool(terms and terms.issubset(memory_terms(last["new"] if last else prior)))
+
+
+@dataclass(slots=True)
+class Revision:
+    value: str = ""
+    at: float = 0
+    closed: bool = False
 
 
 def revision_note(
@@ -46,6 +91,7 @@ def revision_note(
     following: Iterable[tuple[str, float]],
     *,
     user: bool = True,
+    result: Revision | None = None,
 ) -> str:
     """Свернуть только непосредственно следующие изменения той же детали."""
     if (
@@ -69,20 +115,31 @@ def revision_note(
         if len(text) > 140 or _UNSAFE.search(text):
             break
         if _CLOSED.fullmatch(text):
+            if result is not None:
+                result.at = at
+                result.closed = True
             notes.append(
                 f"Возможная отмена пользователем {source_time(at)} {text!r}. Учитывай более позднее решение."
             )
             break
         match = _CORRECTION.fullmatch(text)
-        if not user or not match:
+        if not user or not match or len(changes) >= 6:
             break
         old = set(memory_terms(match["old"]))
         if not old or not old.issubset(current):
             break
         current = set(memory_terms(match["new"]))
+        if result is not None:
+            result.value = match["new"]
+            result.at = at
         changes.append(f"{source_time(at)} {text!r}")
     if changes:
-        notes.insert(0, "Поправка пользователя " + " → ".join(changes))
+        notes.insert(
+            0,
+            "Поправка пользователя "
+            + " → ".join(changes)
+            + ". Последняя поправка заменяет предыдущие значения только этой детали.",
+        )
     return " ".join(notes)
 
 

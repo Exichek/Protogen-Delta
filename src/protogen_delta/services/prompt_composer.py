@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from protogen_delta.core.memory_revisions import personal_recall
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.core.web_image_request import is_web_image_request
@@ -90,17 +91,51 @@ def web_search_forbidden(message: str) -> bool:
     return bool(_NO_WEB_SEARCH.search(unquoted_control_text(message)))
 
 
+def recall_request(message: str) -> bool:
+    """Для сверки личной истории исключить вопросы о каноне и внешних данных."""
+    return bool(
+        personal_recall(message)
+        and not (
+            _URL_PATTERN.search(message)
+            or _WEB_PATTERN.search(message)
+            or own_measurements(message)
+            or _OWN_VISOR.search(message)
+            or _BODY_PATTERN.search(message)
+            or re.search(
+                r"\b(?:найди|поищи|сверь с источниками|проверь по источникам)\b",
+                message,
+                re.I,
+            )
+        )
+    )
+
+
 def local_companion_question(message: str) -> bool:
     """Свой образ, настроение и дружеский жест не требуют внешнего поиска."""
     visible = unquoted_control_text(message)
     if (
-        _URL_PATTERN.search(visible)
+        _URL_PATTERN.search(message)
         or _WEB_PATTERN.search(visible)
-        or _VERIFY_FACT_PATTERN.search(visible)
+        or re.search(
+            r"\b(?:найди|поищи|сверь с источниками|проверь по источникам)\b",
+            visible,
+            re.I,
+        )
     ):
         return False
-    return (
+    if (
         own_measurements(message)
+        or _OWN_VISOR.search(visible)
+        or (_BODY_PATTERN.search(visible) and full_body_allowed(visible))
+        or re.search(
+            r"\b(?:уши|хвост|лапы|когти|шерсть|окрас|тело) у тебя\b", visible, re.I
+        )
+    ):
+        return True
+    if _VERIFY_FACT_PATTERN.search(visible):
+        return False
+    return (
+        personal_recall(visible)
         or casual_affection(visible)
         or bool(
             re.search(
@@ -125,6 +160,39 @@ _WEATHER_PATTERN = re.compile(
     r"\b(?:погод\w*|температур\w*|прогноз\w*|осадк\w*|дожд\w*|снег\w*|ливень|ливня\w*|гроз\w*|голол[её]д\w*|зонт\w*)\b",
     re.I,
 )
+
+
+def weather_request(message: str) -> bool:
+    """Отличать прогноз от рассказа о погоде, шутки и образного сравнения."""
+    visible = unquoted_control_text(message).strip()
+    if not _WEATHER_PATTERN.search(visible):
+        return False
+    if re.search(
+        r"\b(?:покажи|посмотри|проверь|узнай|скажи|глянь)\b.{0,30}\b(?:погод\w*|прогноз\w*)\b",
+        visible,
+        re.I,
+    ):
+        return True
+    if personal_recall(visible) or re.search(
+        r"\b(?:пошути|шутк\w*|анекдот\w*|стих\w*|сказк\w*|метафор\w*|словно|будто|"
+        r"сравни|представь|нарисуй|рисун\w*|назван\w*|песн\w*|придумай)\b",
+        visible,
+        re.I,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"^(?:(?:а |ну )?(?:погод[ау]|прогноз|температура|осадки|дождь|снег)\b"
+            r"(?:[?! .]*$| (?:в|на|для|сегодня|завтра|сейчас)\b))|"
+            r"\b(?:какая|какую|какой|сколько|будет|ожидается|ожидаются|когда|пойд[её]т|нужен ли|брать ли|"
+            r"предвидится|градусов|холодно ли|прогноз погоды)\b|"
+            r"(?:сегодня|завтра|послезавтра|сейчас|зонт|в [а-яё-]+)[^?]*\?",
+            visible,
+            re.I,
+        )
+    )
+
+
 _RATE_PATTERN = re.compile(
     r"\b(?:курс\w*|валют\w*|доллар\w*|евро|рубл\w*|иен\w*|юан\w*|"
     r"usd|eur|rub|jpy|cny)\b",
@@ -477,12 +545,19 @@ class PromptComposer:
             selected.update(GITHUB_TOOLS)
         if _URL_PATTERN.search(user_message):
             selected.add("fetch_web_page")
-        if _WEB_PATTERN.search(user_message) or (
-            _VERIFY_FACT_PATTERN.search(unquoted_control_text(user_message))
-            and not re.search(r"\b(?:ты|тебя|тебе|тво\w*)\b", user_message, re.I)
+        if (
+            _WEB_PATTERN.search(user_message)
+            or (
+                _WEATHER_PATTERN.search(user_message)
+                and re.search(r"\b(?:поищи|найди)\b", user_message, re.I)
+            )
+            or (
+                _VERIFY_FACT_PATTERN.search(unquoted_control_text(user_message))
+                and not re.search(r"\b(?:ты|тебя|тебе|тво\w*)\b", user_message, re.I)
+            )
         ):
             selected.add("web_search")
-        if _WEATHER_PATTERN.search(user_message):
+        if weather_request(user_message):
             selected.add("get_weather")
         if _RATE_PATTERN.search(user_message):
             selected.add("get_exchange_rate")
@@ -497,6 +572,7 @@ class PromptComposer:
             and not re.search(
                 r"\b(?:объясни|расскажи|покажи|давай)\b", user_message, re.I
             )
+            and not _WEATHER_PATTERN.search(user_message)
             and _CLARIFICATION_PATTERN.search(history[-1].assistant_message)
             and (
                 _FOLLOWUP_PATTERN.search(user_message)
@@ -520,7 +596,33 @@ class PromptComposer:
             selected.update({"web_search", "send_web_image"})
         if web_search_forbidden(user_message):
             selected.discard("web_search")
-        elif allow_web_fallback and not local_companion_question(user_message):
+        elif (
+            allow_web_fallback
+            and not local_companion_question(user_message)
+            and not (
+                _WEATHER_PATTERN.search(user_message)
+                and "get_weather" not in selected
+                and not _VERIFY_FACT_PATTERN.search(user_message)
+            )
+            and not (
+                history
+                and not history[-1].context_closed
+                and (
+                    (
+                        _VISOR_DETAIL.fullmatch(user_message.strip())
+                        and _OWN_VISOR.search(history[-1].user_message)
+                    )
+                    or (
+                        re.fullmatch(
+                            r"(?:а |и )?(?:вес|рост|в метрах|в кг)[?!. ]*",
+                            user_message,
+                            re.I,
+                        )
+                        and own_measurements(history[-1].user_message)
+                    )
+                )
+            )
+        ):
             # Доступность схемы не делает сетевой запрос обязательным. Модель
             # может проверить незнакомый факт даже без ключевого слова «найди».
             selected.add("web_search")
