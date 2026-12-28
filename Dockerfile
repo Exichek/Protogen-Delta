@@ -64,4 +64,6 @@ COPY --from=source_release /source-current /app/source-current
 
 USER protogen
 
+RUN python /app/source-current/scripts/check_body_profile.py
+
 CMD ["python", "-m", "protogen_delta.main"]

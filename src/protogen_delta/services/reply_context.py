@@ -378,6 +378,29 @@ class ReplyContextBuilder(ReplyPrompts):
 
         scene_context: list[str] = []
 
+        if (
+            not is_rp
+            and not user_state.delta_appearance
+            and not appearance_change
+            and not images
+            and attachment_text is None
+            and not request.outgoing
+            and not request.model_message_override
+            and not request.pending_review
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+            and request.sources[0].text == user_message
+        ):
+            prior = (
+                tuple(user_state.history)
+                if remember_history and not request.sources[0].reply_target_present
+                else ()
+            )
+            if profile := self._prompt_composer.body_followup(
+                user_message, prior, user_id
+            ):
+                state_context.insert(0, profile)
+
         if ordinary and not user_state.delta_appearance and not appearance_change:
             if detail := self._prompt_composer.visor_followup(
                 user_message, tuple(user_state.history), user_id

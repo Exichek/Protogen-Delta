@@ -9,6 +9,11 @@ from typing import Literal
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.core.web_image_request import is_web_image_request
+from protogen_delta.services.body_profile import (
+    body_details,
+    full_body_allowed,
+    own_measurements,
+)
 from protogen_delta.services.prompt_assembly import PromptAssembly
 from protogen_delta.services.public_github import GITHUB_TOOLS, github_links
 from protogen_delta.services.turn_contract import (
@@ -94,15 +99,19 @@ def local_companion_question(message: str) -> bool:
         or _VERIFY_FACT_PATTERN.search(visible)
     ):
         return False
-    return casual_affection(visible) or bool(
-        re.search(
-            r"\b(?:как\s+(?:у\s+тебя\s+дела|ты\s+себя\s+чувствуешь|тво[её]\s+настроение)|"
-            r"чем\s+(?:ты\s+)?(?:увлекаешься|занимаешься|интересуешься)|"
-            r"что\s+ты\s+(?:чувствуешь|хочешь\s+обсудить)|"
-            r"ты\s+(?:сам\s+)?(?:улыбаешься|грустишь)|"
-            r"тво[йяёе]\s+(?:визор|мимика|шерсть|уши|хвост|характер))\b",
-            visible,
-            re.I,
+    return (
+        own_measurements(message)
+        or casual_affection(visible)
+        or bool(
+            re.search(
+                r"\b(?:как\s+(?:у\s+тебя\s+дела|ты\s+себя\s+чувствуешь|тво[её]\s+настроение)|"
+                r"чем\s+(?:ты\s+)?(?:увлекаешься|занимаешься|интересуешься)|"
+                r"что\s+ты\s+(?:чувствуешь|хочешь\s+обсудить)|"
+                r"ты\s+(?:сам\s+)?(?:улыбаешься|грустишь)|"
+                r"тво[йяёе]\s+(?:визор|мимика|шерсть|уши|хвост|характер))\b",
+                visible,
+                re.I,
+            )
         )
     )
 
@@ -201,6 +210,14 @@ class PromptComposer:
         self._guidance = guidance
         self._sections = sections
         self.example_contract = example_contract
+
+    def body_followup(
+        self, message: str, history: Sequence[ConversationTurn], user_id: int
+    ) -> str:
+        """Полная секция тела уже содержит эти факты."""
+        if _BODY_PATTERN.search(message) and full_body_allowed(message):
+            return ""
+        return body_details(message, self._sections.body, history, user_id)
 
     def visor_followup(
         self,
@@ -368,7 +385,8 @@ class PromptComposer:
         if _LORE_PATTERN.search(user_message):
             add("lore")
         if (
-            _BODY_PATTERN.search(user_message)
+            _BODY_PATTERN.search(unquoted_control_text(user_message))
+            and full_body_allowed(user_message)
             and not has_images
             and not has_custom_appearance
         ):
