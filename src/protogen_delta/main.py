@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 from typing import cast
@@ -605,9 +606,15 @@ async def main() -> None:
             repeat_start_prompt=repeat_start_prompt + "\n\n" + capabilities.greeting,
         )
 
+        menu_results: Counter[str] = Counter()
+        health.add_diagnostics("menus", lambda: dict(menu_results))
+
         async def on_mode_change(user_id: int, mode: ContentMode) -> None:
             async with user_states.use(user_id) as current_state:
-                await set_user_commands(bot, user_id, current_state.content_mode)
+                result = await set_user_commands(
+                    bot, user_id, current_state.content_mode
+                )
+                menu_results[result] += 1
 
         help_router = create_help_router(user_states, settings=settings)
         menu_router = create_menu_router(settings.mini_app_url, user_states)
@@ -854,6 +861,7 @@ async def main() -> None:
                 sticker_idle_max_seconds=7200.0,
             ),
         )
+        health.add_diagnostics("initiative", proactive_messenger.snapshot)
         proactive_task = asyncio.create_task(proactive_messenger.run_forever())
         await reminders.start()
         budget_alerts.start()

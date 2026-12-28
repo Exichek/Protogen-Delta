@@ -34,6 +34,8 @@ class DeltaNotesRoutes:
             )
         if request.method == "DELETE":
             await self.service.repository.delete(user.id, request.match_info.get("id"))
+        if request.method in {"PUT", "DELETE"}:
+            await self.service.invalidate_similarity(user.id)
         return web.json_response(
             await self.service.catalog(user.id), headers={"Cache-Control": "no-store"}
         )

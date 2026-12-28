@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from protogen_delta.core.appearance_profile import active_appearance_profile
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.initiative_limits import QUIET_END_HOUR, QUIET_START_HOUR
 from protogen_delta.core.llm_budget import LlmBudgetError, llm_user
+from protogen_delta.core.operation_metrics import OperationSnapshot
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import has_roleplay_intent, has_scene_action
 from protogen_delta.core.shared_memories import profile_topic, select_interest
@@ -323,6 +325,11 @@ class ProactiveMessenger:
         self._initiative = initiative
         self._followups = followups
         self._discovery_web = discovery_web
+        self._outcomes: Counter[str] = Counter()
+
+    def snapshot(self) -> OperationSnapshot:
+        """Суммарные исходы с момента запуска без привязки к аккаунтам."""
+        return dict(self._outcomes)
 
     def _sticker_delay(self) -> tuple[float, float] | None:
         if (
@@ -452,16 +459,20 @@ class ProactiveMessenger:
             initiative_limits=self._initiative is not None,
             quiet_end_at=self._quiet_end_at(),
         )
+        if not candidates:
+            self._outcomes["no_candidate"] += 1
         sent = 0
         for candidate in candidates:
             if self._stop.is_set():
                 break
             if self._initiative is not None and candidate.unanswered_count:
+                self._outcomes["deferred"] += 1
                 continue
             plan: InitiativePlan | None = None
             try:
                 async with self._conversation(candidate.user_id) as snapshot:
                     if snapshot.contact_space:
+                        self._outcomes["deferred"] += 1
                         continue
                     if not await self._repository.is_due(
                         candidate.user_id,
@@ -487,6 +498,7 @@ class ProactiveMessenger:
                             ),
                         )
                         if not window.ready:
+                            self._outcomes["deferred"] += 1
                             continue
                         if (
                             snapshot.roleplay_active
@@ -538,6 +550,7 @@ class ProactiveMessenger:
                                 plan,
                             )
                         )
+                        self._outcomes["sent" if delivered else "no_sticker"] += 1
                         sent += int(delivered)
                         continue
             except UserStatePersistenceError:
@@ -769,23 +782,30 @@ class ProactiveMessenger:
                 )
                 if rejected_game and self._initiative is None:
                     text = invitation
-                if self._initiative is not None and (
-                    not text
-                    or SILENCE in text
-                    or rejected_game
-                    or (finding is not None and not finding.accepts(text))
-                    or (plan is not None and unsuitable_initiative(text, plan))
-                    or repeats_initiative(text, snapshot.history)
-                    or await self._initiative.repeats_sent(
+                skip = ""
+                if self._initiative is not None:
+                    if not text or SILENCE in text:
+                        skip = "silence"
+                    elif (
+                        rejected_game
+                        or (finding is not None and not finding.accepts(text))
+                        or (plan is not None and unsuitable_initiative(text, plan))
+                    ):
+                        skip = "unsuitable"
+                    elif repeats_initiative(
+                        text, snapshot.history
+                    ) or await self._initiative.repeats_sent(
                         candidate.user_id, text, self._clock()
-                    )
-                ):
+                    ):
+                        skip = "repeat"
+                if self._initiative is not None and skip:
+                    self._outcomes[skip] += 1
                     await self._initiative.defer(
                         candidate.user_id,
                         self._clock() + 3600,
                         candidate.activity_version,
                     )
-                    logger.info("Proactive generation outcome=silence")
+                    logger.info("Proactive generation outcome=%s", skip)
                     continue
                 if not text:
                     if not snapshot.roleplay_active:
@@ -802,6 +822,7 @@ class ProactiveMessenger:
                             self._clock() + 3600,
                             candidate.activity_version,
                         )
+                        self._outcomes["unsuitable"] += 1
                         logger.info("Proactive generation outcome=silence")
                         continue
                     logger.info("Proactive generation outcome=pressure_fallback")
@@ -836,6 +857,7 @@ class ProactiveMessenger:
                             self._clock() + 3600,
                             candidate.activity_version,
                         )
+                        self._outcomes["review_skipped"] += 1
                         logger.info("Proactive generation outcome=review_skipped")
                         continue
                 if finding is not None:
@@ -875,10 +897,12 @@ class ProactiveMessenger:
                         )
                     )
             except TelegramForbiddenError:
+                self._outcomes["forbidden"] += 1
                 logger.info("Proactive delivery outcome=unreachable reason=forbidden")
                 await self._repository.suspend_proactive_delivery(candidate.user_id)
                 continue
             except TelegramBadRequest as error:
+                self._outcomes["delivery_error"] += 1
                 if self._initiative is not None:
                     await self._initiative.defer(
                         candidate.user_id,
@@ -900,31 +924,36 @@ class ProactiveMessenger:
                         self._clock() + 3600,
                         candidate.activity_version,
                     )
+                self._outcomes["daily_limit"] += 1
                 logger.info("Proactive generation outcome=daily_limit")
                 continue
-            except DeepSeekError:
+            except DeepSeekError as error:
                 if self._initiative is not None:
                     await self._initiative.defer(
                         candidate.user_id,
                         self._clock() + 900,
                         candidate.activity_version,
                     )
+                self._outcomes["model_error"] += 1
                 logger.warning(
-                    "Не удалось создать проактивное сообщение", exc_info=True
+                    "Не удалось создать проактивное сообщение kind=%s",
+                    type(error).__name__,
                 )
                 continue
-            except Exception:
+            except Exception as error:
                 if self._initiative is not None:
                     await self._initiative.defer(
                         candidate.user_id,
                         self._clock() + 900,
                         candidate.activity_version,
                     )
-                logger.exception(
-                    "Не удалось отправить проактивное сообщение пользователю %s",
-                    candidate.user_id,
+                self._outcomes["operation_error"] += 1
+                logger.warning(
+                    "Не удалось завершить отправку проактивного сообщения kind=%s",
+                    type(error).__name__,
                 )
                 continue
+            self._outcomes["sent"] += 1
             sent += 1
             logger.info("Proactive delivery outcome=sent chars=%d", len(text))
         return sent

@@ -285,6 +285,9 @@ def test_api_errors_defer_without_repeated_calls(
         await memories.note_user_activity(7, 100)
         assert await service.run_once() == 0
         assert saved(tmp_path)[5] == now[0] + delay
+        assert (
+            service.snapshot()["daily_limit" if delay == 3600 else "model_error"] == 1
+        )
         assert await service.run_once() == 0
         model.chat.assert_awaited_once()
         bot.send_message.assert_not_awaited()
