@@ -216,3 +216,21 @@ def test_refusal_is_not_a_promise() -> None:
     r.add(42, "архив", "Дельта", "Покажу карту.", 1)
     assert "отправить" not in r.check("Я обещал отправить карту.")
     assert "обещал показать" in r.check("Я обещал показать карту.")
+
+
+def test_legacy_record_supplies_topic_but_not_proof(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        await repo.remember(42, "topic", "Поход длился 5 дней.", 1)
+        engine, _, api, *_ = _create_engine()
+        engine._memory = MemoryService(repo)
+        api.chat.return_value = "Поход длился 5 дней."
+        answer = await engine.respond(42, "Помнишь поход?")
+        prompt = api.chat.await_args.kwargs["system_prompt"]
+        assert (
+            "без подтверждённого авторства" in prompt
+            and "Поход длился 5 дней." in prompt
+        )
+        assert "5 дней" not in answer
+
+    asyncio.run(run())

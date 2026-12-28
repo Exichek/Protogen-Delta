@@ -317,9 +317,6 @@ class MemoryService:
             user_id, topic or query, limit=limit, ordinary=ordinary
         )
         recall = current_recall.get()
-        if recall and selected:
-            ordinary_rows = set(await self._repository.ordinary(user_id))
-            selected = [item for item in selected if item in ordinary_rows]
         by_meaning = False
         if ordinary and self.semantic is not None:
             terms = set(recall_terms(topic or query))
@@ -369,8 +366,16 @@ class MemoryService:
             self.dialogue_archive and self.dialogue_archive.enabled_for(user_id)
         ):
             following = await self._repository.following_episodes(user_id, selected)
+        ordinary_rows = (
+            set(await self._repository.ordinary(user_id)) if recall else set()
+        )
         for item in selected:
             line = f"- {labels[item.kind]}: {item.text!r}"
+            if recall and item not in ordinary_rows:
+                lines.append(
+                    f"- Контекст без подтверждённого авторства, только тема разговора: {item.text!r}"
+                )
+                continue
             revision = Revision()
             if item in following and (
                 note := revision_note(
