@@ -7,7 +7,7 @@ from typing import Callable
 
 from protogen_delta.core.conversation_threads import (
     CLARIFY,
-    matching,
+    change_matches,
     thread_change,
     thread_hint,
     thread_relevant,
@@ -108,7 +108,7 @@ class MemoryService:
             return (
                 CLARIFY
                 if change.action not in {"open", "clear"}
-                and len(matching(list(values), change.topic)) > 1
+                and len(change_matches(values, change)) > 1
                 else ""
             )
         return thread_hint(message, values, has_image=has_image, target=target)

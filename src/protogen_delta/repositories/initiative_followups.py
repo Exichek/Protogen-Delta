@@ -57,6 +57,10 @@ class InitiativeFollowupsRepository:
             columns = {
                 r[1] for r in db.execute("PRAGMA table_info(initiative_followups)")
             }
+            if "outcome" not in columns:
+                db.execute(
+                    "ALTER TABLE initiative_followups ADD COLUMN outcome TEXT NOT NULL DEFAULT ''"
+                )
             if "muted" not in columns:
                 db.execute(
                     "ALTER TABLE initiative_followups ADD COLUMN muted INTEGER NOT NULL DEFAULT 0"
@@ -134,7 +138,11 @@ class InitiativeFollowupsRepository:
 
     @staticmethod
     def _put(
-        db: sqlite3.Connection, user_id: int, plan: FollowupPlan, now: float
+        db: sqlite3.Connection,
+        user_id: int,
+        plan: FollowupPlan,
+        now: float,
+        restore_id: int = 0,
     ) -> None:
         key = plan_key(plan.topic, plan.source)
         # Одно дело на предмет. Смена даты не занимает второго места.
@@ -157,9 +165,16 @@ class InitiativeFollowupsRepository:
         ).fetchone()
         if existing and existing[1]:
             return
+        if not previous:
+            previous = db.execute(
+                "SELECT id,muted FROM initiative_followups WHERE user_id=? AND topic=? AND selected_at=0 "
+                "AND (id=? OR outcome='postponed') ORDER BY updated_at DESC LIMIT 1",
+                (user_id, key, restore_id),
+            ).fetchone()
         if previous and not existing:
             db.execute(
-                "UPDATE initiative_followups SET source=?,event_day=?,due_at=?,expires_at=?,updated_at=? "
+                "UPDATE initiative_followups SET source=?,event_day=?,due_at=?,expires_at=?,"
+                "updated_at=?,closed_at=0,outcome='moved' "
                 "WHERE id=? AND user_id=?",
                 (
                     plan.source,
@@ -174,7 +189,7 @@ class InitiativeFollowupsRepository:
             return
         if previous and existing and previous[0] != existing[0]:
             db.execute(
-                "UPDATE initiative_followups SET closed_at=?,updated_at=? WHERE id=? AND user_id=?",
+                "UPDATE initiative_followups SET closed_at=?,updated_at=?,outcome='' WHERE id=? AND user_id=?",
                 (now, now, previous[0], user_id),
             )
         db.execute(
@@ -182,7 +197,7 @@ class InitiativeFollowupsRepository:
             "VALUES(?,?,?,?,?,?,?,?) "
             "ON CONFLICT(user_id,topic,event_day) DO UPDATE SET "
             "source=excluded.source,due_at=excluded.due_at,expires_at=excluded.expires_at,closed_at=0,"
-            "updated_at=excluded.updated_at,muted=max(initiative_followups.muted,excluded.muted) "
+            "outcome='',updated_at=excluded.updated_at,muted=max(initiative_followups.muted,excluded.muted) "
             "WHERE initiative_followups.selected_at=0",
             (
                 user_id,
@@ -203,15 +218,24 @@ class InitiativeFollowupsRepository:
             db.execute("DELETE FROM initiative_followups WHERE user_id=?", (user_id,))
             return ""
         rows = [
-            (row_id, source, day, muted)
-            for row_id, topic, source, day, muted, closed, used in db.execute(
-                "SELECT id,topic,source,event_day,muted,closed_at,selected_at "
-                "FROM initiative_followups WHERE user_id=?",
+            (row_id, source, day, muted, outcome, closed)
+            for row_id, topic, source, day, muted, closed, used, outcome in db.execute(
+                "SELECT id,topic,source,event_day,muted,closed_at,selected_at,outcome "
+                "FROM initiative_followups WHERE user_id=? ORDER BY updated_at DESC,id DESC",
                 (user_id,),
             )
             if (not edit.key or topic == edit.key or topic.startswith(edit.key + "@"))
-            and (not closed or edit.action == "forget")
-            and (not used or edit.action in {"read", "forget"})
+            and (
+                not closed
+                or edit.action == "forget"
+                or (
+                    edit.action in {"reopen", "read"}
+                    and outcome
+                    in {"cancelled", "finished", "failed", "postponed", "closed"}
+                )
+                or (edit.action == "move" and outcome == "postponed")
+            )
+            and (not used or edit.action in {"read", "forget", "close"})
             and (edit.days is None or day in edit.days)
         ]
         if not rows:
@@ -220,7 +244,7 @@ class InitiativeFollowupsRepository:
             edit.key == "discussion"
             and db.execute(
                 "SELECT 1 FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%' "
-                "AND CAST(value AS REAL)>? LIMIT 1",
+                "AND field NOT LIKE 'thread:past/%' AND CAST(value AS REAL)>? LIMIT 1",
                 (user_id, now - TTL),
             ).fetchone()
         ):
@@ -228,15 +252,28 @@ class InitiativeFollowupsRepository:
         if len(rows) > 1 and edit.action not in {"mute", "read", "forget"}:
             return CLARIFY
         if edit.action == "read":
-            return (
-                "Планы из слов собеседника. Даты по Москве, результат неизвестен. "
-                + " ".join(
-                    f"{plan_label(source)!r} ({day})."
-                    + (" Сам не спрашивай об этом." if muted else "")
-                    for _, source, day, muted in rows[:5]
+            facts = []
+            for _, source, day, muted, outcome, closed in rows[:5]:
+                status = {
+                    "finished": "завершено, не приписывай результат",
+                    "failed": "собеседник сообщил, что не сдал экзамен",
+                    "cancelled": "отменено",
+                    "postponed": "перенесено, новая дата неизвестна",
+                    "closed": "тема закрыта, результат неизвестен",
+                    "moved": "перенесено, результат неизвестен",
+                }.get(outcome, "результат неизвестен")
+                date_info = "" if outcome == "postponed" else f" (дата плана {day})"
+                facts.append(
+                    f"{plan_label(source)!r}{date_info} — {status}."
+                    + (" Сам не спрашивай об этом." if muted or closed else "")
                 )
+            header = (
+                "Закрытые поводы из слов собеседника. "
+                if all(r[5] for r in rows)
+                else "Планы из слов собеседника. "
             )
-        for row_id, source, day, muted in rows:
+            return header + "Даты по Москве. " + " ".join(facts)
+        for row_id, source, day, muted, outcome, closed in rows:
             if edit.action == "forget":
                 db.execute(
                     "DELETE FROM initiative_followups WHERE user_id=? AND id=?",
@@ -247,19 +284,37 @@ class InitiativeFollowupsRepository:
                     "UPDATE initiative_followups SET muted=?,updated_at=? WHERE user_id=? AND id=?",
                     (int(edit.action == "mute"), now, user_id, row_id),
                 )
-            elif edit.action == "move" and edit.destination:
+            elif edit.action == "reopen" and not edit.destination:
+                if outcome == "postponed":
+                    return "Новый срок неясен. Уточни дату одним вопросом."
+                if closed:
+                    db.execute(
+                        "UPDATE initiative_followups SET closed_at=0,updated_at=?,outcome='' "
+                        "WHERE user_id=? AND id=? AND selected_at=0 AND "
+                        "(SELECT count(*) FROM initiative_followups WHERE user_id=? "
+                        "AND closed_at=0 AND selected_at=0)<5",
+                        (now, user_id, row_id, user_id),
+                    )
+            elif edit.action in {"move", "reopen"} and edit.destination:
                 moved = moved_plan(source, edit.destination, now)
                 if moved is None:
                     db.execute(
-                        "UPDATE initiative_followups SET closed_at=?,updated_at=? WHERE user_id=? AND id=?",
+                        "UPDATE initiative_followups SET closed_at=?,updated_at=?,outcome='postponed' "
+                        "WHERE user_id=? AND id=?",
                         (now, now, user_id, row_id),
                     )
                     return "Новый срок неясен. Уточни дату одним вопросом."
-                self._put(db, user_id, moved, now)
+                self._put(db, user_id, moved, now, restore_id=row_id)
             else:
                 db.execute(
-                    "UPDATE initiative_followups SET closed_at=?,updated_at=? WHERE user_id=? AND id=?",
-                    (now, now, user_id, row_id),
+                    "UPDATE initiative_followups SET closed_at=?,updated_at=?,outcome=? WHERE user_id=? AND id=?",
+                    (
+                        now,
+                        now,
+                        "postponed" if edit.action == "move" else edit.outcome,
+                        user_id,
+                        row_id,
+                    ),
                 )
         return ""
 

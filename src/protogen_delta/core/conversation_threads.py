@@ -5,11 +5,14 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
+from protogen_delta.core.initiative_followup import MSK
 from protogen_delta.services.turn_contract import unquoted_control_text
 
 TTL = 7 * 86400
 PREFIX = "thread:"
+PAST = "thread:past/"
 _TOPICS = {
     "ears": (r"ушки|уши|ушами|ушам|ушек|ушкам|ушками|ушей", "рисунок ушей"),
     "face": (
@@ -173,6 +176,8 @@ def thread_change(message: str, target: str | None = None) -> ThreadChange | Non
     when = re.search(r"\b(?:сегодня|завтра|послезавтра)\b", text, re.I)
     day = when[0].casefold() if when else ""
     if topics:
+        if re.match(r"^(?:снова открой|открой снова|переоткрой) ", text, re.I):
+            return ThreadChange("resume", topics[0], day=day)
         if re.fullmatch(r"(?:можешь|можно) снова спрашивать (?:про|о) .+", text, re.I):
             return ThreadChange("allow", topics[0])
         if _MUTE.search(text):
@@ -182,7 +187,7 @@ def thread_change(message: str, target: str | None = None) -> ThreadChange | Non
         if finished or (
             target and re.fullmatch(r"(?:я )?прислал[аи]?[.! ]*", text, re.I)
         ):
-            return ThreadChange("close", topics[0])
+            return ThreadChange(_outcome(text), topics[0])
         if _START.match(text) and not re.search(
             r"\b(?:не|нет|вряд|но|чуж\w*|его|е[её]|им|ему|ей)\b", text, re.I
         ):
@@ -193,16 +198,80 @@ def thread_change(message: str, target: str | None = None) -> ThreadChange | Non
         text,
         re.I,
     ):
-        return ThreadChange("last", "")
+        return ThreadChange(_outcome(text), "")
     return None
+
+
+def _outcome(text: str) -> str:
+    if re.search(r"\bзабудь\b", text, re.I):
+        return "forget"
+    if re.search(r"\b(?:отмен\w*|передумал\w*|не буду)\b", text, re.I):
+        return "cancelled"
+    if re.search(
+        r"\b(?:готов\w*|дорисовал\w*|доделал\w*|закончил\w*|завершил\w*|дописал\w*)\b",
+        text,
+        re.I,
+    ):
+        return "finished"
+    if re.search(r"\b(?:прислал\w*|показал\w*|скинул\w*)\b", text, re.I):
+        return "shown"
+    return "closed"
 
 
 def matching(keys: list[str], topic: str) -> list[str]:
     return [
         k
         for k in keys
-        if not topic or k == PREFIX + topic or k.startswith(PREFIX + topic + "@")
+        if not k.startswith(PAST)
+        and (not topic or k == PREFIX + topic or k.startswith(PREFIX + topic + "@"))
     ]
+
+
+def change_matches(values: Mapping[str, str], change: ThreadChange) -> list[str]:
+    keys = list(values)
+    if change.action in {"resume", "forget"}:
+        keys = [key.replace(PAST, PREFIX, 1) for key in values]
+    return matching(keys, change.topic)
+
+
+def update_threads(values: dict[str, str], change: ThreadChange, now: float) -> None:
+    """Закрытые записи служат только для прямого ответа в пределах прежнего срока."""
+    action = change.action
+    if action == "clear":
+        values.clear()
+        return
+    matches = change_matches(values, change)
+    if action == "open":
+        field = PREFIX + change.topic
+    elif len(matches) == 1:
+        field = matches[0]
+    else:
+        return
+    past = PAST + field.removeprefix(PREFIX)
+    raw = values.pop(field, "") or values.pop(past, "")
+    if action == "forget":
+        return
+    info = raw.partition("|")[2]
+    data = json.loads(info) if info else {}
+    if action in {"cancelled", "finished", "closed", "shown"}:
+        data["outcome"] = action
+        values[past] = (
+            raw.partition("|")[0] + "|" + json.dumps(data, ensure_ascii=False)
+        )
+        return
+    data.pop("outcome", None)
+    if action == "open":
+        data["name"] = change.title
+    if action in {"mute", "allow"}:
+        data["quiet"] = action == "mute"
+    elif change.day:
+        day = datetime.fromtimestamp(now, MSK).date() + timedelta(
+            days={"сегодня": 0, "завтра": 1, "послезавтра": 2}[change.day]
+        )
+        data["day"] = day.isoformat()
+    else:
+        data.pop("day", None)
+    values[field] = str(now) + "|" + json.dumps(data, ensure_ascii=False)
 
 
 def thread_relevant(message: str, *, has_image: bool) -> bool:
@@ -224,9 +293,32 @@ def thread_hint(
     if not parsed and not (has_image and not message.strip()):
         return ""
     text, title = parsed or ("", "")
+    relevant = _topics(text, title)
+    if (
+        len(relevant) == 1
+        and "?" in text
+        and re.search(
+            r"\b(?:статус|чем закончил\w*|отмен\w*|закончил\w*|готов\w*|доделал\w*|прислал\w*)\b",
+            text,
+            re.I,
+        )
+    ):
+        past = values.get(PAST + relevant[0], "").partition("|")[2]
+        if past:
+            outcome = json.loads(past)["outcome"]
+            summary = {
+                "finished": "работа завершена",
+                "cancelled": "работа отменена",
+                "shown": "собеседник уже показывал работу",
+                "closed": "тема закрыта, результат неизвестен",
+            }
+            return (
+                "По словам собеседника, "
+                + summary[outcome]
+                + ". Сам не возвращайся к этому делу."
+            )
     if _FINISH.search(text) or _START.match(text):
         return ""
-    relevant = _topics(text, title)
     if target is not None and (not relevant or relevant == ["art"]):
         ref = _subject(target)
         relevant = _topics(*ref) if ref else []
