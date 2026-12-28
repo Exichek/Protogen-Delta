@@ -15,8 +15,11 @@ ToolHandler = Callable[[dict[str, str]], Awaitable[dict[str, Any]]]
 
 
 def _argument_limit(name: str, key: str) -> int:
-    if name == "save_delta_note" and key == "text":
-        return 2000
+    if name == "save_delta_note":
+        if key == "text":
+            return 2000
+        if key == "basis":
+            return 400
     if name == "read_source_files" and key == "paths":
         return 800
     if name == "save_keepsake_note" and key == "text":

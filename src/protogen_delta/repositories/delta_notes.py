@@ -2,14 +2,23 @@
 
 import asyncio
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from protogen_delta.core.memory_search import memory_terms
 
 MAX_DELTA_NOTES = 100
+NOTE_KINDS = frozenset(
+    {"reflection", "hypothesis", "interest", "idea", "open_question", "preference"}
+)
+NOTE_STATUSES = frozenset({"active", "resolved", "dismissed"})
+NOTE_COLUMNS = (
+    "id,title,text,source,reference,created_at,updated_at,hidden,kind,status,basis"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,9 +31,28 @@ class DeltaNote:
     created_at: float
     updated_at: float
     hidden: bool = False
+    kind: str = "reflection"
+    status: str = "active"
+    basis: str = ""
 
     def public(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_row(cls, row: Sequence[Any]) -> "DeltaNote":
+        return cls(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            bool(row[7]),
+            row[8],
+            row[9],
+            row[10],
+        )
 
 
 class DeltaNotesRepository:
@@ -44,6 +72,16 @@ class DeltaNotesRepository:
                 db.execute(
                     "ALTER TABLE notes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
                 )
+            columns = {r[1] for r in db.execute("PRAGMA table_info(notes)")}
+            for name, default in (
+                ("kind", "reflection"),
+                ("status", "active"),
+                ("basis", ""),
+            ):
+                if name not in columns:
+                    db.execute(
+                        f"ALTER TABLE notes ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'"
+                    )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS notes_owner ON notes(user_id,updated_at)"
             )
@@ -67,14 +105,15 @@ class DeltaNotesRepository:
         return await asyncio.to_thread(read)
 
     async def entries(
-        self, user_id: int, *, include_hidden: bool = False
+        self, user_id: int, *, include_hidden: bool = False, active_only: bool = False
     ) -> tuple[DeltaNote, ...]:
         def read() -> tuple[DeltaNote, ...]:
             with closing(sqlite3.connect(self.path)) as db:
                 rows = db.execute(
-                    "SELECT id,title,text,source,reference,created_at,updated_at,hidden FROM notes "
-                    "WHERE user_id=? AND (hidden=0 OR ?) ORDER BY updated_at DESC,id LIMIT ?",
-                    (user_id, include_hidden, MAX_DELTA_NOTES),
+                    "SELECT " + NOTE_COLUMNS + " FROM notes "
+                    "WHERE user_id=? AND (hidden=0 OR ?) AND (?=0 OR status='active') "
+                    "ORDER BY updated_at DESC,id LIMIT ?",
+                    (user_id, include_hidden, active_only, MAX_DELTA_NOTES),
                 ).fetchall()
                 return tuple(
                     DeltaNote(
@@ -86,6 +125,9 @@ class DeltaNotesRepository:
                         row[5],
                         row[6],
                         bool(row[7]),
+                        row[8],
+                        row[9],
+                        row[10],
                     )
                     for row in rows
                 )
@@ -108,11 +150,21 @@ class DeltaNotesRepository:
         at: float,
         generation: int,
         note_id: str = "",
+        *,
+        kind: str | None = None,
+        status: str | None = None,
+        basis: str | None = None,
     ) -> DeltaNote:
         if not 1 <= len(title.strip()) <= 120 or not 1 <= len(text.strip()) <= 2000:
             raise ValueError("Название — до 120 символов, заметка — до 2000.")
         if source not in {"conversation", "reading"} or len(reference) > 180:
             raise ValueError("Некорректный источник заметки.")
+        if kind is not None and kind not in NOTE_KINDS:
+            raise ValueError("Неизвестный тип заметки.")
+        if status is not None and status not in NOTE_STATUSES:
+            raise ValueError("Неизвестное состояние заметки.")
+        if basis is not None and len(basis) > 400:
+            raise ValueError("Основание заметки — до 400 символов.")
 
         def write() -> DeltaNote:
             with closing(sqlite3.connect(self.path)) as db, db:
@@ -121,47 +173,31 @@ class DeltaNotesRepository:
                     raise ValueError(
                         "Записная книжка изменилась; старый ответ не может вернуть удалённое."
                     )
+                prior = None
                 if note_id:
                     row = db.execute(
-                        "SELECT created_at FROM notes WHERE user_id=? AND id=? AND hidden=0",
+                        "SELECT "
+                        + NOTE_COLUMNS
+                        + " FROM notes WHERE user_id=? AND id=? AND hidden=0",
                         (user_id, note_id),
                     ).fetchone()
                     if row is None:
                         raise ValueError("Заметка не найдена в этой записной книжке.")
-                    note = DeltaNote(
-                        note_id,
-                        title.strip(),
-                        text.strip(),
-                        source,
-                        reference,
-                        row[0],
-                        at,
-                    )
-                    db.execute(
-                        "UPDATE notes SET title=?,text=?,source=?,reference=?,updated_at=? WHERE user_id=? AND id=?",
-                        (
-                            note.title,
-                            note.text,
-                            source,
-                            reference,
-                            at,
-                            user_id,
-                            note_id,
-                        ),
-                    )
+                    prior = DeltaNote.from_row(row)
                 else:
                     if db.execute(
                         "SELECT 1 FROM notes WHERE user_id=? AND text=? AND hidden=1",
                         (user_id, text.strip()),
                     ).fetchone():
                         raise ValueError("Эта запись исключена из разговора.")
-                    duplicate = db.execute(
-                        "SELECT id,title,text,source,reference,created_at,updated_at FROM notes "
-                        "WHERE user_id=? AND text=?",
+                    row = db.execute(
+                        "SELECT "
+                        + NOTE_COLUMNS
+                        + " FROM notes WHERE user_id=? AND text=?",
                         (user_id, text.strip()),
                     ).fetchone()
-                    if duplicate:
-                        return DeltaNote(*duplicate)
+                    if row:
+                        return DeltaNote.from_row(row)
                     if (
                         db.execute(
                             "SELECT COUNT(*) FROM notes WHERE user_id=?", (user_id,)
@@ -171,18 +207,52 @@ class DeltaNotesRepository:
                         raise ValueError(
                             "В книжке уже 100 заметок. Можно уточнить существующую или удалить ненужные."
                         )
-                    note = DeltaNote(
-                        uuid4().hex,
-                        title.strip(),
-                        text.strip(),
-                        source,
-                        reference,
-                        at,
-                        at,
+                note = DeltaNote(
+                    prior.id if prior else uuid4().hex,
+                    title.strip(),
+                    text.strip(),
+                    source,
+                    reference,
+                    prior.created_at if prior else at,
+                    at,
+                    False,
+                    kind if kind is not None else prior.kind if prior else "reflection",
+                    (
+                        status
+                        if status is not None
+                        else prior.status if prior else "active"
+                    ),
+                    (
+                        basis.strip()
+                        if basis is not None
+                        else prior.basis if prior else ""
+                    ),
+                )
+                if note.status != "active" and not note.basis:
+                    raise ValueError(
+                        "Для закрытой или опровергнутой заметки укажи короткое основание."
                     )
+                if prior:
                     db.execute(
-                        "INSERT INTO notes(id,user_id,title,text,source,reference,created_at,updated_at) "
-                        "VALUES(?,?,?,?,?,?,?,?)",
+                        "UPDATE notes SET title=?,text=?,source=?,reference=?,updated_at=?,"
+                        "kind=?,status=?,basis=? WHERE user_id=? AND id=?",
+                        (
+                            note.title,
+                            note.text,
+                            note.source,
+                            note.reference,
+                            at,
+                            note.kind,
+                            note.status,
+                            note.basis,
+                            user_id,
+                            note.id,
+                        ),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO notes(id,user_id,title,text,source,reference,created_at,updated_at,"
+                        "hidden,kind,status,basis) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             note.id,
                             user_id,
@@ -192,6 +262,10 @@ class DeltaNotesRepository:
                             reference,
                             at,
                             at,
+                            0,
+                            note.kind,
+                            note.status,
+                            note.basis,
                         ),
                     )
                 return note
@@ -230,14 +304,14 @@ class DeltaNotesRepository:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 rows = db.execute(
-                    "SELECT id,title,text FROM notes WHERE user_id=? AND hidden=0 AND source='conversation'",
+                    "SELECT id,title,text,basis,source FROM notes WHERE user_id=? AND hidden=0",
                     (user_id,),
                 ).fetchall()
-                for note_id, title, body in rows:
-                    text = f"{title} {body}"
+                for note_id, title, body, basis, source in rows:
+                    text = f"{title} {body} {basis}"
                     words = set(memory_terms(text, limit=1100))
                     if (
-                        forget_all
+                        (forget_all and source == "conversation")
                         or any(group and group <= words for group in terms)
                         or any(s and s.casefold() in text.casefold() for s in sources)
                     ):

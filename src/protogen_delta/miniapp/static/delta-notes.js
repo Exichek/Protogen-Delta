@@ -24,6 +24,10 @@
         const title=document.createElement('h3');title.textContent=note.title;
         const text=document.createElement('p');text.style.whiteSpace='pre-wrap';text.textContent=note.text;
         const meta=document.createElement('p');meta.className='muted';meta.textContent=(note.source==='reading'?'После чтения':'Из разговора')+' · '+new Date(note.updated_at*1000).toLocaleString('ru-RU');
+        const kinds={reflection:'Размышление',hypothesis:'Гипотеза',interest:'Интерес',idea:'Идея',open_question:'Открытый вопрос',preference:'Собственный выбор'};
+        const statuses={active:'Актуальна',resolved:'Вопрос закрыт',dismissed:'Вывод опровергнут'};
+        meta.textContent+=' · '+(kinds[note.kind]||'Размышление')+' · '+(statuses[note.status]||'Актуальна');
+        const basis=document.createElement('p');basis.className='muted';basis.textContent=note.basis?'Основание — '+note.basis:'Основание не записано';
         const reference=document.createElement('p');reference.className='muted';reference.textContent=note.reference||'';
         const actions=document.createElement('div');actions.className='keepsake-actions';
         const remove=document.createElement('button');remove.type='button';remove.textContent='Удалить заметку';
@@ -36,7 +40,7 @@
           if(note.hidden&&!await ask('Снова разрешить Дельте использовать эту заметку в разговоре?'))return;
           await run(()=>api('PUT','/'+encodeURIComponent(note.id)+(note.hidden?'/show':'/hide')));
         });
-        actions.append(visibility,remove);row.append(title,meta,text,reference,actions);box.append(row);
+        actions.append(visibility,remove);row.append(title,meta,text,basis,reference,actions);box.append(row);
       }
     }catch(error){$('delta-notes-status').textContent=error.message;}
     finally{busy=false;for(const button of root.querySelectorAll('button'))button.disabled=!initData;}
