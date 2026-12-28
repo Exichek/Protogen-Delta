@@ -494,7 +494,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
           showList("#delta-habits",relation.habits,"");
           document.querySelector("#delta-teasing").textContent=relation.teasing
             ?"Если подколы надоели, напиши в личном чате «Давай без подколов»."
-            :"Подколы отключены. Чтобы вернуть их, напиши «Можешь снова подкалывать меня».";
+            :relation.teasing_duration
+              ?"Без подколов " + relation.teasing_duration + ". Чтобы вернуть их, напиши «Можешь снова подкалывать меня»."
+              :"Подколы отключены. Чтобы вернуть их, напиши «Можешь снова подкалывать меня».";
         }
       }
       document.querySelector("#delta-levels").replaceChildren(...levels.map(([name,value])=>{

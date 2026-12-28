@@ -43,6 +43,7 @@ from protogen_delta.core.roleplay import (
 )
 from protogen_delta.core.sender import current_sender
 from protogen_delta.core.state import BotState
+from protogen_delta.core.teasing import teasing_rule
 from protogen_delta.core.telegram_feedback import TelegramFeedback
 from protogen_delta.core.user_state import (
     ConversationTurn,
@@ -841,6 +842,28 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             outgoing,
             notebook_generation,
         )
+        # Прямые границы принадлежат входящему сообщению. Они действуют даже при
+        # ошибке классификации или доставки. Отклик на привычку по-прежнему
+        # закрепляется только после доставки ответа.
+        if (
+            use_personal_facts
+            and remember_history
+            and not pending_review
+            and not outgoing
+            and not images
+            and attachment_text is None
+            and model_message_override is None
+            and request.controls
+        ):
+            habits = user_state.relationship.habits
+            now = self._user_states.wall_clock()
+            if habits.teasing_pause:
+                habits.apply_teasing("pause", now)
+            for original in request.controls:
+                rule = teasing_rule(original)
+                if rule and (rule != "scene" or user_state.roleplay_active):
+                    habits.apply_teasing(rule, now)
+                    request = replace(request, boundary_changed=True)
         gates = await self._apply_reply_gates(request)
         if isinstance(gates, PreparedReply):
             return gates
@@ -1100,7 +1123,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if prior is not None and not prior.proactive and not is_rp
                 else ""
             )
-            ordinary = request.ordinary(gates, None)
+            ordinary = not request.boundary_changed and request.ordinary(gates, None)
             habits = user_state.relationship.habits
             if (
                 ordinary
@@ -1207,6 +1230,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             reasoning,
             arousal_before=arousal_before,
         )
+        if request.boundary_changed:
+            return analysis
         if change is not None and request.ordinary(gates, analysis, social=True):
             if review and feedback and not reasoning:
                 change = with_feedback(change, review, feedback, at)

@@ -14,7 +14,8 @@ from protogen_delta.core.habit_feedback import (
 )
 from protogen_delta.core.original_habits import INTERVAL as INTERVAL
 from protogen_delta.core.original_habits import MONTH as MONTH
-from protogen_delta.core.original_habits import Originals, keywords
+from protogen_delta.core.original_habits import Originals, compatible_habit, keywords
+from protogen_delta.core.teasing import TeasingRule
 from protogen_delta.core.telegram_feedback import TelegramFeedback
 
 HABITS = {
@@ -50,12 +51,59 @@ class Habits:
     conflict: float = -1
     suggested: float = -1
     teasing: bool = True
+    teasing_until: float = 0
+    teasing_pause: bool = False
+    scene_no_teasing: bool = False
     originals: Originals = field(default_factory=Originals)
 
     telegram: TelegramFeedback = field(default_factory=TelegramFeedback)
     pending: str = ""
     digest: str = ""
     preferences: dict[str, Preference] = field(default_factory=dict)
+
+    def apply_teasing(self, rule: TeasingRule, at: float) -> None:
+        """Срок не может сократить уже установленную общую границу."""
+        if rule == "scene":
+            self.scene_no_teasing = True
+            return
+        if rule == "allow":
+            self.scene_no_teasing = False
+            self.teasing = True
+            self.teasing_until = 0
+            self.teasing_pause = False
+            return
+        if rule == "until_allowed":
+            self.teasing_until = 0
+            self.teasing_pause = False
+            self.occasions.pop("play", None)
+        else:
+            if not self.teasing and not self.teasing_until:
+                return
+            # Следующая полночь по Москве (UTC+3) либо полчаса тишины.
+            end = (
+                at + 1800
+                if rule == "pause"
+                else ((at + 10800) // 86400 + 1) * 86400 - 10800
+            )
+            if end < self.teasing_until:
+                return
+            self.teasing_until = end
+            self.teasing_pause = rule == "pause"
+        self.teasing = False
+
+    def teasing_duration(self) -> str:
+        if not self.teasing:
+            if self.teasing_pause:
+                return "до получасовой паузы в общении"
+            if self.teasing_until:
+                return "до конца сегодняшнего дня по Москве"
+            return "до явного разрешения снова подкалывать"
+        return "до конца этой сцены" if self.scene_no_teasing else ""
+
+    def permits(self, description: str) -> bool:
+        return compatible_habit(
+            description, teasing=self.teasing and not self.scene_no_teasing
+        )
 
     def description(self, key: str) -> str:
         pref = self.preferences.get(key)
@@ -88,7 +136,11 @@ class Habits:
         if key in self.formed(at):
             return Review(key, self.description(key), answer, telegram_vote=vote)
         for item in self.originals.items:
-            if item.id == key and at - item.last < MONTH:
+            if (
+                item.id == key
+                and at - item.last < MONTH
+                and self.permits(item.description)
+            ):
                 return Review(key, item.description, answer, item.topic, vote)
         return None
 
@@ -97,6 +149,8 @@ class Habits:
         key = review.key
         item = next((x for x in self.originals.items if x.id == key), None)
         if not item and key not in self.formed(at):
+            return
+        if feedback.revision and not self.permits(feedback.revision.description):
             return
         pref = self.preferences.setdefault(key, Preference())
         pref.at = at
@@ -123,8 +177,7 @@ class Habits:
                     for i in self.originals.items
                 )
             ):
-                item.description = idea.description
-                item.last = at
+                item.revise(idea, at)
                 pref.adapted, pref.score = True, 0
                 return
         if item:
@@ -142,6 +195,10 @@ class Habits:
         self.occasions[key] = times[-5:]
 
     def prune(self, at: float) -> None:
+        if self.teasing_until and at >= self.teasing_until:
+            self.teasing = True
+            self.teasing_until = 0
+            self.teasing_pause = False
         self.originals.prune(at)
         if not self.telegram.active(at):
             self.telegram = TelegramFeedback()
@@ -164,7 +221,7 @@ class Habits:
             key
             for key in HABITS
             if sum(0 <= at - t < MONTH for t in self.occasions.get(key, ())) >= 3
-            and (key != "play" or self.teasing)
+            and (key != "play" or not self.teasing_duration())
             and (include_paused or self.ready(key, at))
         ]
 
@@ -208,6 +265,11 @@ class Habits:
             return cls()
         if (
             type(habits.teasing) is not bool
+            or type(habits.teasing_pause) is not bool
+            or type(habits.scene_no_teasing) is not bool
+            or not timestamp(habits.teasing_until)
+            or (habits.teasing_pause and not habits.teasing_until)
+            or (habits.teasing and habits.teasing_until)
             or type(habits.turns) is not int
             or not 0 <= habits.turns <= 6
             or any(
