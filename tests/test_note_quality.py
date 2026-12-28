@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -84,7 +85,7 @@ def test_close_reopen_and_preserve_reading_reference(tmp_path: Path) -> None:
 
 def test_legacy_migration_and_forgetting_basis(tmp_path: Path) -> None:
     path = tmp_path / "delta_notes.db"
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute(
             "CREATE TABLE notes (id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,title TEXT NOT NULL,"
             "text TEXT NOT NULL,source TEXT NOT NULL,reference TEXT NOT NULL,"
@@ -127,7 +128,7 @@ def test_legacy_migration_and_forgetting_basis(tmp_path: Path) -> None:
             await repo.save(
                 42, "Идея", "Нейтральное описание.", "conversation", "", 3, generation
             )
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
 
     asyncio.run(run())
