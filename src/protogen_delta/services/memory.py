@@ -6,16 +6,17 @@ from time import time
 from typing import Callable
 
 from protogen_delta.core.conversation_threads import (
+    CLARIFY,
+    matching,
     thread_change,
     thread_hint,
     thread_relevant,
 )
 from protogen_delta.core.emoticons import STYLE_KEY, extract_emoticons
 from protogen_delta.core.initiative_followup import (
-    closed_followup_topics,
-    closes_followups,
     extract_followup_plan,
     followup_preference,
+    plan_edit,
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
@@ -90,15 +91,27 @@ class MemoryService:
         }
 
     async def thread_context(
-        self, user_id: int, message: str, *, has_image: bool = False
+        self,
+        user_id: int,
+        message: str,
+        *,
+        has_image: bool = False,
+        target: str | None = None,
     ) -> str:
-        change = thread_change(message) if not has_image else None
+        change = thread_change(message, target) if not has_image else None
         if not change and not thread_relevant(message, has_image=has_image):
             return ""
         values = await self._repository.conversation_threads(
-            user_id, self._clock(), change
+            user_id, self._clock(), change, details=True
         )
-        return "" if change else thread_hint(message, values, has_image=has_image)
+        if change:
+            return (
+                CLARIFY
+                if change.action not in {"open", "clear"}
+                and len(matching(list(values), change.topic)) > 1
+                else ""
+            )
+        return thread_hint(message, values, has_image=has_image, target=target)
 
     async def clear_decisions(self, user_id: int) -> None:
         await self._repository.clear_decisions(user_id)
@@ -245,24 +258,25 @@ class MemoryService:
             user_id, kind, text, now, importance=importance, ordinary=ordinary
         )
 
-    async def observe_followups(self, user_id: int, messages: Sequence[str]) -> None:
+    async def observe_followups(
+        self, user_id: int, messages: Sequence[str], *, target: str | None = None
+    ) -> str:
         """Обновлять детерминированные поводы до классификации и генерации ответа."""
         if self.followups is None:
-            return
+            return ""
         now = self._clock()
         relevant = []
         for message in messages[:8]:
             visible = visible_plan_text(message)
             if (
                 closes_technical_topic(message)
-                or closes_followups(visible)
+                or plan_edit(message, now, target) is not None
                 or followup_preference(visible) is not None
-                or closed_followup_topics(visible)
                 or extract_followup_plan(message, now) is not None
             ):
                 relevant.append(message)
         if not relevant:
-            return
+            return ""
         # Родитель нужен новому пользователю для внешнего ключа; это его реальная активность.
         await self._repository.note_user_activity(user_id, now)
         batch = []
@@ -275,7 +289,8 @@ class MemoryService:
                     user_id, now, PromptComposer.is_technical
                 )
         if batch:
-            await self.followups.observe(user_id, batch, now)
+            return await self.followups.observe(user_id, batch, now, target=target)
+        return ""
 
     async def context(
         self,

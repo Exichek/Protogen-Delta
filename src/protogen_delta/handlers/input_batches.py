@@ -371,6 +371,16 @@ class InputBatchMiddleware(BaseMiddleware):
                     text=part.text,
                     model_text=part.options.get("model_message_override") or part.text,
                     allow_controls=item.message.forward_origin is None,
+                    own_reply_text=(
+                        replied.text or ""
+                        if (replied := item.message.reply_to_message) is not None
+                        and replied.chat.id == item.message.chat.id
+                        and item.message.chat.type == "private"
+                        and replied.from_user is not None
+                        and replied.from_user.id == queue.owner
+                        and replied.forward_origin is None
+                        else ""
+                    ),
                     reply_target_present=(
                         item.message.reply_to_message is not None
                         or item.message.quote is not None

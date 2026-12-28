@@ -14,6 +14,7 @@ from protogen_delta.core.conversation_safety import (
     is_scene_stop,
     reference_is_child,
 )
+from protogen_delta.core.conversation_threads import clarified_plan
 from protogen_delta.core.delta_notes import notes_scope
 from protogen_delta.core.face_gifs import own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
@@ -864,6 +865,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if rule and (rule != "scene" or user_state.roleplay_active):
                     habits.apply_teasing(rule, now)
                     request = replace(request, boundary_changed=True)
+        focus, user_state.plan_focus = user_state.plan_focus, ""
         gates = await self._apply_reply_gates(request)
         if isinstance(gates, PreparedReply):
             return gates
@@ -872,13 +874,53 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and request.use_personal_facts
             and request.remember_history
             and not gates.is_rp
+            and not user_state.roleplay_active
+            and not request.outgoing
+            and not request.pending_review
             and not request.images
             and request.attachment_text is None
         ):
+            if (
+                focus
+                and len(request.sources) == 1
+                and request.fact_messages
+                and request.controls
+                and not request.sources[0].reply_target_present
+                and user_state.history
+                and 0
+                <= self._user_states.wall_clock() - user_state.history_updated_at
+                < 300
+            ):
+                prior = user_state.history[-1]
+                if not prior.proactive and prior.sender_id in {None, user_id}:
+                    if focus == "clarify":
+                        request = replace(
+                            request,
+                            clarified_plan=clarified_plan(
+                                prior.user_message, request.sources[0].text
+                            ),
+                        )
+                    elif re.fullmatch(
+                        r"(?:я )?(?:уже )?(?:готово|сдал[аи]?|прислал[аи]?|закончил[аи]?|"
+                        r"отменили|перенесли на (?:завтра|послезавтра))[.! ]*",
+                        request.sources[0].text,
+                        re.I,
+                    ):
+                        request = replace(request, nearby_plan=prior.user_message)
             try:
-                await self._memory.observe_followups(
-                    request.user_id, request.fact_messages
-                )
+                for source in request.sources:
+                    if source.allow_facts and source.allow_controls:
+                        hint = await self._memory.observe_followups(
+                            request.user_id,
+                            (request.clarified_plan or source.text,),
+                            target=(
+                                source.own_reply_text
+                                if source.reply_target_present
+                                else request.nearby_plan or None
+                            ),
+                        )
+                        if isinstance(hint, str) and hint:
+                            request = replace(request, plan_context=hint)
             except Exception:
                 logger.warning("Не удалось обновить поводы инициативы")
         if (

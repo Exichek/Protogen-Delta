@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 
 from protogen_delta.core.conversation_safety import reference_is_child
+from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.reply_formatting import format_reply_text
@@ -172,24 +173,69 @@ class ReplyContextBuilder(ReplyPrompts):
             and not capability_overview
             and not request.outgoing
             and not request.pending_review
-            and not request.model_message_override
+            and (not request.model_message_override or len(request.sources) > 1)
             and attachment_text is None
             and not fact_update.forgotten
             and not fact_update.removed_sources
             and not fact_update.failed
-            and len(request.sources) == 1
-            and request.sources[0].allow_controls
-            and (request.sources[0].allow_facts or bool(images))
-            and not request.sources[0].reply_target_present
+            and (not images or len(request.sources) == 1)
         ):
             try:
-                thread = await self._memory.thread_context(
-                    user_id, request.sources[0].text, has_image=bool(images)
-                )
-                if isinstance(thread, str) and thread:
-                    state_context.append(thread)
+                for source in request.sources:
+                    if (
+                        not source.allow_controls
+                        or not (source.allow_facts or images)
+                        or (source.reply_target_present and not source.own_reply_text)
+                    ):
+                        continue
+                    if request.plan_context == CLARIFY and len(request.sources) == 1:
+                        break
+                    thread = await self._memory.thread_context(
+                        user_id,
+                        request.clarified_plan or source.text,
+                        has_image=bool(images),
+                        target=(
+                            source.own_reply_text
+                            if source.reply_target_present
+                            else request.nearby_plan or None
+                        ),
+                    )
+                    if (
+                        isinstance(thread, str)
+                        and thread
+                        and thread not in state_context
+                    ):
+                        state_context.append(thread)
+                        if (
+                            len(request.sources) == 1
+                            and source.allow_facts
+                            and not source.reply_target_present
+                        ):
+                            if thread == CLARIFY:
+                                user_state.plan_focus = "clarify"
+                            elif (
+                                "?" in source.text and "рисун" in source.text.casefold()
+                            ):
+                                user_state.plan_focus = "named"
             except Exception:
                 logger.warning("Недоступны открытые темы разговора")
+        if (
+            request.plan_context
+            and not fact_update.forgotten
+            and not fact_update.removed_sources
+        ):
+            state_context.append(request.plan_context)
+            if (
+                len(request.sources) == 1
+                and not request.sources[0].reply_target_present
+            ):
+                if request.plan_context == CLARIFY:
+                    user_state.plan_focus = "clarify"
+                elif (
+                    "экзамен по " in request.sources[0].text.casefold()
+                    and "?" in request.sources[0].text
+                ):
+                    user_state.plan_focus = "named"
         if not is_rp and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if opinion := opinion_context(own_message):

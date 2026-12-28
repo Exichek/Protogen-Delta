@@ -11,6 +11,8 @@ from protogen_delta.core.initiative_followup import (
     extract_followup_plan,
     followup_preference,
     followup_topics,
+    plan_reference,
+    plan_subject,
 )
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.user_state import ConversationTurn
@@ -129,6 +131,7 @@ def choose_initiative(
             for item in memories
             if item.kind == "funny"
             and not closes_followups(item.text)
+            and not followup_topics(item.text)
             and followup_preference(item.text) is None
             and extract_followup_plan(item.text, item.created_at) is None
             and not (technical_closed and PromptComposer.is_technical(item.text))
@@ -168,7 +171,8 @@ def choose_initiative(
                     "followup",
                     "Поинтересоваться рассказанным пользователем планом",
                     f"Пользователь называл план на {followup.event_day}. Этот день уже прошёл. "
-                    "Назови тему и одним вопросом мягко спроси, состоялось ли задуманное или как получилось. "
+                    "Назови тему и указанный предмет экзамена, если он есть. "
+                    "Одним вопросом мягко спроси, состоялось ли задуманное или как получилось. "
                     "Прошедший срок не доказывает, что событие состоялось или было успешным. "
                     "Не проверяй выполнение, не оценивай результат и не требуй отчёта.",
                     followup.source,
@@ -280,12 +284,18 @@ def unsuitable_initiative(text: str, plan: InitiativePlan) -> bool:
         return True
     topic = discussion_topic(plan.source)
     if topic:
-        return not re.search(
+        return plan_reference(text) != plan_reference(plan.source) or not re.search(
             r"\b"
             + (topic.removesuffix("ам") if topic.endswith("ам") else topic[:-1])
             + r"\w*\b",
             text,
             re.I,
+        )
+    if subject := plan_subject(plan.source):
+        return (
+            followup_topics(text) != ("exam",)
+            or not re.search(r"\b" + re.escape(subject) + r"\b", text, re.I)
+            or bool(re.search(r"\b" + re.escape(subject) + r"\s+и\b", text, re.I))
         )
     return not set(followup_topics(text)).intersection(followup_topics(plan.source))
 

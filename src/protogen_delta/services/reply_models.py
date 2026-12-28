@@ -91,6 +91,9 @@ class _ReplyInput:
     outgoing: tuple[OutgoingMessage, ...] = ()
     notes_generation: int | None = None
     boundary_changed: bool = False
+    plan_context: str = ""
+    clarified_plan: str = ""
+    nearby_plan: str = ""
 
     def ordinary(
         self,

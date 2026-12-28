@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from random import uniform
@@ -14,6 +14,7 @@ from typing import Literal
 
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.conversation_threads import TTL as THREAD_TTL
+from protogen_delta.core.conversation_threads import ThreadChange, matching
 from protogen_delta.core.emoticons import STYLE_KEY, TOKENS, decode_emoticons
 from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
@@ -108,9 +109,14 @@ class MemoriesRepository:
             )
 
     async def conversation_threads(
-        self, user_id: int, now: float, change: tuple[str, str] | None
+        self,
+        user_id: int,
+        now: float,
+        change: ThreadChange | None,
+        *,
+        details: bool = False,
     ) -> dict[str, str]:
-        """Хранить только идентификатор темы и время в области владельца."""
+        """Наружу отдавать только ключи и время. Для ответа доступны также короткие названия."""
 
         def update() -> dict[str, str]:
             with closing(self._connect()) as db, db:
@@ -120,47 +126,61 @@ class MemoriesRepository:
                     "CAST(value AS REAL) <= ?",
                     (user_id, now - THREAD_TTL),
                 )
-                if change:
-                    action, topic = change
-                    if action == "open":
-                        db.execute(
-                            "INSERT OR REPLACE INTO shared_decisions(user_id,field,value) VALUES(?,?,?)",
-                            (user_id, "thread:" + topic, str(now)),
-                        )
-                    elif action == "clear":
-                        db.execute(
-                            "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
-                            (user_id,),
-                        )
-                    elif action == "last":
-                        db.execute(
-                            "DELETE FROM shared_decisions WHERE rowid=(SELECT rowid FROM shared_decisions WHERE "
-                            "user_id=? AND field LIKE 'thread:%' AND "
-                            "(SELECT COUNT(*) FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%')=1 "
-                            "ORDER BY CAST(value AS REAL) DESC,rowid DESC LIMIT 1)",
-                            (user_id, user_id),
-                        )
-                    elif action == "close":
-                        if "@" in topic:
-                            db.execute(
-                                "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
-                                (user_id, "thread:" + topic),
-                            )
-                        else:
-                            matches = db.execute(
-                                "SELECT field FROM shared_decisions WHERE user_id=? AND (field=? OR field LIKE ?)",
-                                (user_id, "thread:" + topic, "thread:" + topic + "@%"),
-                            ).fetchall()
-                            if len(matches) == 1:
-                                db.execute(
-                                    "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
-                                    (user_id, matches[0][0]),
-                                )
-                return dict(
+                values = dict(
                     db.execute(
                         "SELECT field,value FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
                         (user_id,),
                     )
+                )
+                if change:
+                    matches = matching(list(values), change.topic)
+                    if change.action == "clear":
+                        db.execute(
+                            "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
+                            (user_id,),
+                        )
+                        values.clear()
+                    elif change.action == "open" or len(matches) == 1:
+                        field = (
+                            "thread:" + change.topic
+                            if change.action == "open"
+                            else matches[0]
+                        )
+                        if change.action in {"close", "last"}:
+                            db.execute(
+                                "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                                (user_id, field),
+                            )
+                            del values[field]
+                        else:
+                            info = values.get(field, "").partition("|")[2]
+                            data = json.loads(info) if info else {}
+                            if change.action == "open":
+                                data["name"] = change.title
+                            if change.action in {"mute", "allow"}:
+                                data["quiet"] = change.action == "mute"
+                            elif change.day:
+                                day = datetime.fromtimestamp(
+                                    now, MSK
+                                ).date() + timedelta(
+                                    days={"сегодня": 0, "завтра": 1, "послезавтра": 2}[
+                                        change.day
+                                    ]
+                                )
+                                data["day"] = day.isoformat()
+                            else:
+                                data.pop("day", None)
+                            values[field] = (
+                                str(now) + "|" + json.dumps(data, ensure_ascii=False)
+                            )
+                            db.execute(
+                                "INSERT OR REPLACE INTO shared_decisions(user_id,field,value) VALUES(?,?,?)",
+                                (user_id, field, values[field]),
+                            )
+                return (
+                    values
+                    if details
+                    else {k: v.partition("|")[0] for k, v in values.items()}
                 )
 
         return await asyncio.to_thread(update)
@@ -508,16 +528,23 @@ class MemoriesRepository:
 
     def _forget_sources_sync(self, user_id: int, sources: tuple[str, ...]) -> None:
         with closing(self._connect()) as connection, connection:
-            if sources:
-                connection.execute(
-                    "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
-                    (user_id,),
-                )
             needles = tuple(source.casefold() for source in sources if source)
             term_sets = tuple(set(memory_terms(source)) for source in sources if source)
             for field, value in connection.execute(
                 "SELECT field,value FROM shared_decisions WHERE user_id=?", (user_id,)
             ).fetchall():
+                if field.startswith("thread:"):
+                    info = value.partition("|")[2]
+                    name = json.loads(info).get("name", "").casefold() if info else ""
+                    if not name or not any(
+                        name in source or source in name for source in needles
+                    ):
+                        continue
+                    connection.execute(
+                        "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                        (user_id, field),
+                    )
+                    continue
                 if any(
                     source in value.casefold() or value.casefold() in source
                     for source in needles
