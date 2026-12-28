@@ -4,6 +4,7 @@ import logging
 import re
 from dataclasses import replace
 
+from protogen_delta.core.character_preferences import preference_enabled
 from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
@@ -239,6 +240,15 @@ class ReplyContextBuilder(ReplyPrompts):
                     user_state.plan_focus = "named"
         if not is_rp and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
+            if (
+                ordinary
+                and self._delta_notes is not None
+                and preference_enabled(user_state)
+            ):
+                if preference := await self._delta_notes.preference_context(
+                    user_id, own_message
+                ):
+                    state_context.append(preference)
             if opinion := opinion_context(own_message):
                 state_context.append(opinion)
             if (

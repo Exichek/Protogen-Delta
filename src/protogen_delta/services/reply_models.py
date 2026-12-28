@@ -41,6 +41,8 @@ class PreparedReply:
     outside_roleplay: bool = False
     relationship: RelationshipState | None = None
     release_offered: bool = False
+    preference: tuple[str, str] | None = None
+    preference_generation: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
