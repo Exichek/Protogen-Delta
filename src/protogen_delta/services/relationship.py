@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 
+from protogen_delta.core.contact_preferences import contact_change, contact_context
 from protogen_delta.core.habit_feedback import Feedback, Preference, Review
 from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.roleplay import casual_affection
@@ -150,6 +151,16 @@ def advance(
         h.prune(at)
         if h.window < 0 or at - h.window >= 1800:
             h.window, h.turns = at, 0
+    contact = contact_change(text)
+    if contact.space is not None or contact.affection is not None:
+        if contact.space is not None:
+            h.contact_space = contact.space
+        if contact.affection is not None:
+            h.affection_paused = contact.affection
+        h.pending = h.digest = ""
+        return RelationshipChange(
+            state, contact_context(h.contact_space, h.affection_paused)
+        )
     if at is None or h.turns < 6:
         state.adjust(familiarity=0.01 if state.familiarity < 0.25 else 0.005)
         if at is not None:
@@ -190,7 +201,15 @@ def advance(
     if ironic or mood in {"angry", "horny"} or insult != "none":
         return RelationshipChange(state)
 
+    if h.contact_space:
+        h.pending = h.digest = ""
+        return RelationshipChange(
+            state, contact_context(h.contact_space, h.affection_paused)
+        )
+
     key = _situation(text, mood, "progress" in kinds)
+    if key == "gesture" and h.affection_paused:
+        key = ""
     if key == "play" and h.teasing_duration():
         key = ""
     if at is not None and key and h.ready(key, at):
@@ -212,7 +231,12 @@ def advance(
             if creator:
                 state.adjust(trust=0.003, affection=0.005)
     hints = []
-    if key != "quiet" and not SERIOUS_TONE.search(text) and (tone := _tone(state)):
+    if (
+        key != "quiet"
+        and not h.affection_paused
+        and not SERIOUS_TONE.search(text)
+        and (tone := _tone(state))
+    ):
         hints.append(tone)
     if (
         at is not None
@@ -260,7 +284,8 @@ def with_original_habit(
     state = change.state
     h = state.habits
     if (
-        state.resentment >= 0.15
+        h.contact_space
+        or state.resentment >= 0.15
         or (h.conflict >= 0 and at - h.conflict < 7200)
         or possible_irony(text)
         or _SITUATIONS["quiet"].search(text)

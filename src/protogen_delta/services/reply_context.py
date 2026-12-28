@@ -97,6 +97,9 @@ class ReplyContextBuilder(ReplyPrompts):
         insult_type, mood = analysis.insult_type, analysis.mood
         fact_context, fact_update = analysis.fact_context, analysis.fact_update
         ordinary = request.ordinary(gates, analysis)
+        contact_habits = (
+            analysis.change.state if analysis.change else user_state.relationship
+        ).habits
         adult_allowed = (
             user_state.content_mode == "adult"
             and not user_state.age_restricted
@@ -117,6 +120,7 @@ class ReplyContextBuilder(ReplyPrompts):
             in_scene=is_rp or user_state.roleplay_active,
             include_intimate=adult_allowed
             and not technical_topic
+            and not (contact_habits.contact_space or contact_habits.affection_paused)
             and (is_rp or mood == "horny"),
             show_system=bool(
                 re.search(
@@ -567,7 +571,15 @@ class ReplyContextBuilder(ReplyPrompts):
                 and not fact_update.removed_sources
                 and request.ordinary(gates, None, social=True)
             ):
-                if affection := affection_cue(user_state, own, analysis.arousal_before):
+                if (
+                    not contact_habits.contact_space
+                    and not contact_habits.affection_paused
+                    and (
+                        affection := affection_cue(
+                            user_state, own, analysis.arousal_before
+                        )
+                    )
+                ):
                     state_context.insert(1, affection)
             if not appearance_profile_context(user_state, conversation=True):
                 if cue := character_cue(own):
@@ -844,9 +856,15 @@ class ReplyContextBuilder(ReplyPrompts):
             mood=(
                 "neutral"
                 if not is_rp
-                and not user_state.roleplay_active
-                and user_state.mood == "angry"
-                and insult_type not in {"direct", "question"}
+                and (
+                    contact_habits.contact_space
+                    or contact_habits.affection_paused
+                    or (
+                        not user_state.roleplay_active
+                        and user_state.mood == "angry"
+                        and insult_type not in {"direct", "question"}
+                    )
+                )
                 else user_state.mood
             ),
             insult_type=insult_type,
@@ -859,6 +877,12 @@ class ReplyContextBuilder(ReplyPrompts):
             adult_context=(
                 adult_allowed
                 and not technical_topic
+                and (
+                    is_rp
+                    or not (
+                        contact_habits.contact_space or contact_habits.affection_paused
+                    )
+                )
                 and bool(
                     current_fetishes
                     or (is_rp and user_state.roleplay_fetishes)

@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from protogen_delta.core.contact_preferences import contact_change
 from protogen_delta.core.initiative_followup import MSK
 from protogen_delta.core.initiative_limits import QUIET_END_HOUR
 from protogen_delta.services.turn_contract import unquoted_control_text
@@ -67,7 +68,7 @@ def preferences(text: str, now: float) -> InitiativePreferences:
         return InitiativePreferences()
     pause = None
     games = "neutral"
-    wait = False
+    wait = contact_change(text).space is True
     visible = unquoted_control_text(text).casefold()
     visible = re.sub(r",? *\bпожалуйста\b,?", " ", visible)
     for part in re.split(r"[,;.!?\n]+", visible):
