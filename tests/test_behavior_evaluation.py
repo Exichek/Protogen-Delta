@@ -655,3 +655,26 @@ def test_long_warmup_and_restart_keep_boundary_without_network(
             await service.close()
 
     asyncio.run(run())
+
+
+def test_body_profile_on_full_dialogue_path(tmp_path: Path) -> None:
+    cases = evaluation.load_cases(
+        evaluation.CASES_PATH.with_name("body_profile_cases.json")
+    )
+
+    async def run() -> None:
+        service = _service()
+        try:
+            report = await evaluation.evaluate(
+                cases, service, _settings(), output=tmp_path / "body.json"
+            )
+        finally:
+            await service.close()
+        assert len(report["results"]) == sum(len(case["steps"]) for case in cases)
+        assert [
+            (row["message"], row["errors"])
+            for row in report["results"]
+            if row["errors"]
+        ] == []
+
+    asyncio.run(run())

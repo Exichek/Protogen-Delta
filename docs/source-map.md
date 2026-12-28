@@ -13,8 +13,9 @@
 
 | Что нужно узнать | Файл |
 | --- | --- |
-| Базовое тело, шерсть, панели, лапы, уши, хвост и визор | `project/src/protogen_delta/config/prompts/personality/body.txt` |
-| Канон вида, происхождение и устройство нанитного визора | `project/src/protogen_delta/config/prompts/personality/protogen_lore.txt` |
+| Базовый рост и вес, шерсть, панели, лапы, уши, хвост и визор | `project/src/protogen_delta/config/prompts/personality/body.txt` |
+| Подбор сведений о теле в коротких вопросах | `services/body_profile.py` |
+| Диапазон параметров вида, происхождение и устройство нанитного визора | `project/src/protogen_delta/config/prompts/personality/protogen_lore.txt` |
 | Характер и постоянно доступная краткая памятка образа | `project/src/protogen_delta/config/prompts/personality/core.txt` |
 | Анкета поведения выбранного облика и выбор активного профиля | `core/appearance_profile.py` |
 | Сохранённые поля текущего облика и состояния | `core/user_state.py` |
