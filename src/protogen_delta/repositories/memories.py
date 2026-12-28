@@ -6,15 +6,16 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from math import isfinite
 from pathlib import Path
 from random import uniform
 from typing import Literal
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.conversation_threads import PAST
 from protogen_delta.core.conversation_threads import TTL as THREAD_TTL
-from protogen_delta.core.conversation_threads import ThreadChange, matching
+from protogen_delta.core.conversation_threads import ThreadChange, update_threads
 from protogen_delta.core.emoticons import STYLE_KEY, TOKENS, decode_emoticons
 from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
@@ -133,54 +134,28 @@ class MemoriesRepository:
                     )
                 )
                 if change:
-                    matches = matching(list(values), change.topic)
-                    if change.action == "clear":
-                        db.execute(
-                            "DELETE FROM shared_decisions WHERE user_id=? AND field LIKE 'thread:%'",
-                            (user_id,),
-                        )
-                        values.clear()
-                    elif change.action == "open" or len(matches) == 1:
-                        field = (
-                            "thread:" + change.topic
-                            if change.action == "open"
-                            else matches[0]
-                        )
-                        if change.action in {"close", "last"}:
-                            db.execute(
-                                "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
-                                (user_id, field),
-                            )
-                            del values[field]
-                        else:
-                            info = values.get(field, "").partition("|")[2]
-                            data = json.loads(info) if info else {}
-                            if change.action == "open":
-                                data["name"] = change.title
-                            if change.action in {"mute", "allow"}:
-                                data["quiet"] = change.action == "mute"
-                            elif change.day:
-                                day = datetime.fromtimestamp(
-                                    now, MSK
-                                ).date() + timedelta(
-                                    days={"сегодня": 0, "завтра": 1, "послезавтра": 2}[
-                                        change.day
-                                    ]
-                                )
-                                data["day"] = day.isoformat()
-                            else:
-                                data.pop("day", None)
-                            values[field] = (
-                                str(now) + "|" + json.dumps(data, ensure_ascii=False)
-                            )
-                            db.execute(
-                                "INSERT OR REPLACE INTO shared_decisions(user_id,field,value) VALUES(?,?,?)",
-                                (user_id, field, values[field]),
-                            )
+                    before = values.copy()
+                    update_threads(values, change, now)
+                    db.executemany(
+                        "DELETE FROM shared_decisions WHERE user_id=? AND field=?",
+                        [(user_id, key) for key in before.keys() - values.keys()],
+                    )
+                    db.executemany(
+                        "INSERT OR REPLACE INTO shared_decisions(user_id,field,value) VALUES(?,?,?)",
+                        [
+                            (user_id, key, value)
+                            for key, value in values.items()
+                            if before.get(key) != value
+                        ],
+                    )
                 return (
                     values
                     if details
-                    else {k: v.partition("|")[0] for k, v in values.items()}
+                    else {
+                        k: v.partition("|")[0]
+                        for k, v in values.items()
+                        if not k.startswith(PAST)
+                    }
                 )
 
         return await asyncio.to_thread(update)

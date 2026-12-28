@@ -113,6 +113,8 @@ def followup_preference(text: str) -> bool | None:
 def closed_followup_topics(text: str) -> tuple[str, ...]:
     if "?" in text or _UNCERTAIN.search(text):
         return ()
+    if re.search(r"\b(?:ещ[её]|пока) не сдал[аи]?\b", text, re.I):
+        return ()
     completed = any(
         not re.search(r"\bне(?:\s+\w+){0,2}\s*$", text[: m.start()], re.I)
         or m[0].casefold().startswith("сдал")
@@ -327,6 +329,21 @@ class PlanEdit:
     key: str
     days: tuple[str, ...] | None = None
     destination: str = ""
+    outcome: str = ""
+
+
+def plan_outcome(text: str) -> str:
+    if re.search(
+        r"\b(?:отмен\w*|передумал\w*|не (?:пойду|буду|сдам|участвую|иду|еду))\b",
+        text,
+        re.I,
+    ):
+        return "cancelled"
+    if "exam" in followup_topics(text) and re.search(r"\bне сдал[аи]?\b", text, re.I):
+        return "failed"
+    if _COMPLETED.search(text) or re.search(r"\bобсудили\b", text, re.I):
+        return "finished"
+    return "closed"
 
 
 def plan_edit(message: str, now: float, target: str | None = None) -> PlanEdit | None:
@@ -374,6 +391,13 @@ def plan_edit(message: str, now: float, target: str | None = None) -> PlanEdit |
             return PlanEdit("forget" if forget else "mute", key)
     if key and _AGAIN.match(text):
         return PlanEdit("allow", key)
+    if key and re.fullmatch(r"(?:снова открой|открой снова|переоткрой) .+", text, re.I):
+        dates = _DAY.findall(text)
+        if len(dates) <= 1:
+            return PlanEdit(
+                "reopen", key, destination=dates[0].casefold() if dates else ""
+            )
+        return None
     if key and _MOVE.search(text) and not re.search(r"\bне\b", text, re.I):
         days = _DAY.findall(text)
         if len(days) > 1:
@@ -382,7 +406,7 @@ def plan_edit(message: str, now: float, target: str | None = None) -> PlanEdit |
     if not key and re.fullmatch(
         r"(?:тему закрыли|мы уже обсудили|не возвращайся к этому)[.! ]*", text, re.I
     ):
-        return PlanEdit("close", "discussion")
+        return PlanEdit("close", "discussion", outcome=plan_outcome(text))
     if not key:
         return None
     changed = closed_followup_topics(text)
@@ -402,7 +426,9 @@ def plan_edit(message: str, now: float, target: str | None = None) -> PlanEdit |
             )
         )
     ):
-        return PlanEdit("close", key, closed_followup_days(text, now))
+        return PlanEdit(
+            "close", key, closed_followup_days(text, now), outcome=plan_outcome(text)
+        )
     if re.search(r"\b(?:помнишь|напомни|когда|что там)\b", text, re.I):
         return PlanEdit("read", key)
     return None

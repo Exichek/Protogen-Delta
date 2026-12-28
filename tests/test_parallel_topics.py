@@ -342,3 +342,95 @@ def test_cross_category_and_expiry(tmp_path: Path) -> None:
         assert list(pending(tmp_path)) == ["discussion@book"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "event,label",
+    [
+        ("Я закончил рисунок Маяк", "работа завершена"),
+        ("Рисунок Маяк уже прислал", "уже показывал"),
+        ("Рисунок Маяк отменил", "работа отменена"),
+        ("Не возвращайся к рисунку Маяк", "тема закрыта"),
+    ],
+)
+def test_closed_art_is_recalled_only_on_request(
+    tmp_path: Path, event: str, label: str
+) -> None:
+    async def run() -> None:
+        m = restore(tmp_path)
+        await m.thread_context(42, "Завтра покажу рисунок Маяк")
+        await m.thread_context(42, "Завтра покажу рисунок Орбита")
+        await m.thread_context(42, event)
+        question = "Какой статус у рисунка маяк?"
+        m = restore(tmp_path)
+        assert label in await m.thread_context(42, question)
+        assert not await m.thread_context(43, question)
+        assert not await m.thread_context(42, "Что там с рисунком маяк?")
+        assert "Орбита" in await m.thread_context(42, "Ну как?")
+        await m.thread_context(42, "Снова открой рисунок Маяк")
+        assert "Маяк" in await m.thread_context(42, "Что с рисунком маяк?")
+        await m.thread_context(42, event)
+        await m.thread_context(42, "Забудь рисунок Маяк")
+        assert not await restore(tmp_path).thread_context(42, question)
+        assert "Орбита" in await m.thread_context(42, "Ну как?")
+
+    asyncio.run(run())
+
+
+def test_postponement_and_changing_the_date(tmp_path: Path) -> None:
+    async def run() -> None:
+        m = restore(tmp_path)
+        await m.observe_followups(42, [PHYS, CHEM])
+        prior = pending(tmp_path)
+        await m.observe_followups(42, ["Я ещё не сдал экзамен по физике"])
+        assert pending(tmp_path) == prior
+        await m.observe_followups(
+            42, ["Не спрашивай про экзамен по химии", "Экзамен по химии перенесли"]
+        )
+        assert list(pending(tmp_path)) == ["exam@физике"]
+        ask = "Когда экзамен по химии?"
+        assert "новая дата неизвестна" in await restore(tmp_path).observe_followups(
+            42, [ask]
+        )
+        assert "Уточни дату" in await m.observe_followups(
+            42, ["Снова открой экзамен по химии"]
+        )
+        await m.observe_followups(42, ["Экзамен по химии перенесли на послезавтра"])
+        after = pending(tmp_path)
+        assert after["exam@физике"] == prior["exam@физике"]
+        assert after["exam@химии"] == (prior["exam@химии"][0], "2023-11-17", 1)
+        assert "перенесено" in await m.observe_followups(42, [ask])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "event,outcome",
+    [
+        ("Экзамен по физике отменили", "отменено"),
+        ("Закончил экзамен по физике", "завершено"),
+        ("Я не сдал экзамен по физике", "не сдал экзамен"),
+    ],
+)
+def test_plan_outcomes_repeat_and_forget(
+    tmp_path: Path, event: str, outcome: str
+) -> None:
+    async def run() -> None:
+        m = restore(tmp_path)
+        f = m.followups
+        plan = extract_followup_plan(PHYS, NOW)
+        assert f and plan
+        await m.observe_followups(42, [PHYS, event])
+        query = "Чем закончился экзамен по физике?"
+        assert outcome in await restore(tmp_path).observe_followups(42, [query])
+        assert not await f.due(42, plan.due_at)
+        await m.observe_followups(42, ["Снова открой экзамен по физике"])
+        due = await f.due(42, plan.due_at)
+        assert due and await f.select(42, due.id, plan.due_at)
+        await m.observe_followups(42, [event, "Переоткрой экзамен по физике"])
+        assert not await f.due(42, plan.due_at)
+        assert outcome in await m.observe_followups(42, [query])
+        await m.observe_followups(42, ["Забудь экзамен по физике"])
+        assert not await restore(tmp_path).observe_followups(42, [query])
+
+    asyncio.run(run())
