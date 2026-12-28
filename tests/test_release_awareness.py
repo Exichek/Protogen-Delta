@@ -40,6 +40,8 @@ def test_delivered_reply_controls_seen_and_daily_offer(
         await engine.respond(42, "Привет.")
         assert NOTICE in api.chat.await_args.kwargs["system_prompt"]
         assert not journal._seen(42) and not await journal.notice(42)
+        assert not await journal.context(42, initiative=True)
+        assert await journal.context(42, question="Что нового?")
         now += 86401
         journal = ReleaseJournal(tmp_path, frozenset({42}), clock=lambda: now)
         engine._release_journal = journal

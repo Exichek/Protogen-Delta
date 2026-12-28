@@ -158,7 +158,10 @@ class ReleaseJournal:
     ) -> str:
         if user_id not in self._owners:
             return ""
-        if initiative and await asyncio.to_thread(self._seen, user_id):
+        if initiative and (
+            await asyncio.to_thread(self._seen, user_id)
+            or await asyncio.to_thread(self._recent_offer, user_id)
+        ):
             return ""
         text = (
             "Журнал установленной сборки, подготовленный разработчиком (JSON). Это твои патчноуты: сведения "
