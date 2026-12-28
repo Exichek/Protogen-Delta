@@ -397,7 +397,9 @@ class ProactiveMessenger:
                 had_sticker=kind == "sticker",
             )
             if self._initiative is not None and plan is not None:
-                await self._initiative.note_sent(user_id, self._clock(), plan.kind)
+                await self._initiative.note_sent(
+                    user_id, self._clock(), plan.kind, text if kind != "sticker" else ""
+                )
             if kind != "sticker" and self._release_journal is not None and plan is None:
                 try:
                     await self._release_journal.acknowledge(user_id)
@@ -541,7 +543,11 @@ class ProactiveMessenger:
             except UserStatePersistenceError:
                 logger.warning("Proactive generation outcome=state_unavailable")
                 continue
-            memories = await self._repository.recent(candidate.user_id, limit=20)
+            memories = (
+                await self._repository.ordinary(candidate.user_id)
+                if self._initiative is not None and not snapshot.roleplay_active
+                else await self._repository.recent(candidate.user_id, limit=20)
+            )
             memories = [
                 item
                 for item in memories
@@ -770,6 +776,9 @@ class ProactiveMessenger:
                     or (finding is not None and not finding.accepts(text))
                     or (plan is not None and unsuitable_initiative(text, plan))
                     or repeats_initiative(text, snapshot.history)
+                    or await self._initiative.repeats_sent(
+                        candidate.user_id, text, self._clock()
+                    )
                 ):
                     await self._initiative.defer(
                         candidate.user_id,
