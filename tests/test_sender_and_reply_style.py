@@ -104,8 +104,8 @@ def test_api_author_is_a_structural_field_not_arbitrary_name(
 
 def test_style_uses_eight_openings_excludes_closed_and_keeps_saved_history() -> None:
     history = [
-        ConversationTurn("u", f"Хмыкаю {i}. Да?", context_closed=i == 10)
-        for i in range(11)
+        ConversationTurn("Закрыли", "Старый разговор", context_closed=True),
+        *(ConversationTurn("u", f"Хмыкаю {i}. Да?") for i in range(10)),
     ]
     history.insert(0, ConversationTurn("", "Старая инициатива", proactive=True))
     before = tuple(history)
@@ -122,6 +122,11 @@ def test_style_uses_eight_openings_excludes_closed_and_keeps_saved_history() -> 
     assert tuple(history) == before
     assert PromptComposer.recent_reply_style([], is_roleplay=False) == ""
     assert "границы" in PromptComposer.recent_reply_style(history, is_roleplay=True)
+    closed = history + [ConversationTurn("Закрыли", "Хмыкаю 10.", context_closed=True)]
+    assert PromptComposer.recent_reply_style(closed, is_roleplay=False) == ""
+    reopened = closed + [ConversationTurn("Привет", "Рад видеть)")]
+    context = PromptComposer.recent_reply_style(reopened, is_roleplay=False)
+    assert "Рад видеть)" in context and "Хмыкаю" not in context
 
 
 def test_reply_receives_repeat_context_but_another_owner_does_not() -> None:
