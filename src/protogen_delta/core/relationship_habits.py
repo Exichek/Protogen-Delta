@@ -54,6 +54,8 @@ class Habits:
     teasing_until: float = 0
     teasing_pause: bool = False
     scene_no_teasing: bool = False
+    contact_space: bool = False
+    affection_paused: bool = False
     originals: Originals = field(default_factory=Originals)
 
     telegram: TelegramFeedback = field(default_factory=TelegramFeedback)
@@ -101,7 +103,14 @@ class Habits:
         return "до конца этой сцены" if self.scene_no_teasing else ""
 
     def permits(self, description: str) -> bool:
-        return compatible_habit(
+        return (
+            not self.affection_paused
+            or not re.search(
+                r"\b(?:обним\w*|ласк\w*|нежн\w*|флирт\w*|прикоснов\w*|поглаж\w*)\b",
+                description,
+                re.I,
+            )
+        ) and compatible_habit(
             description, teasing=self.teasing and not self.scene_no_teasing
         )
 
@@ -264,7 +273,9 @@ class Habits:
         except ValueError, TypeError, RecursionError:
             return cls()
         if (
-            type(habits.teasing) is not bool
+            type(habits.contact_space) is not bool
+            or type(habits.affection_paused) is not bool
+            or type(habits.teasing) is not bool
             or type(habits.teasing_pause) is not bool
             or type(habits.scene_no_teasing) is not bool
             or not timestamp(habits.teasing_until)

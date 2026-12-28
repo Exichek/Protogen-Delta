@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timezone
 
+from protogen_delta.core.contact_preferences import contact_context
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.user_state import UserState
@@ -36,6 +37,11 @@ _TOUCH = re.compile(
 def affection_cue(state: UserState, message: str, before: float) -> str:
     """Предложить один жест при росте шкалы, с паузой после просьбы или отказа."""
     # Те же проценты, что видны в Mini App, с учётом затухания между репликами.
+    if (
+        state.relationship.habits.contact_space
+        or state.relationship.habits.affection_paused
+    ):
+        return ""
     old, now = round(100 * before), round(100 * state.emotions.arousal)
     if not any(old < level <= now for level in (25, 70)):
         return ""
@@ -193,6 +199,11 @@ def build_state_context(
     relationship = user_state.relationship
     emotions = user_state.emotions
 
+    if contact := contact_context(
+        relationship.habits.contact_space, relationship.habits.affection_paused
+    ):
+        context.insert(0, contact)
+
     if duration := relationship.habits.teasing_duration():
         context.insert(
             0,
@@ -264,7 +275,9 @@ def build_state_context(
     elif emotions.playfulness >= 0.25:
         context.append("В настроении Дельты всё ещё остаётся немного игривости.")
 
-    if include_intimate:
+    if include_intimate and not (
+        relationship.habits.contact_space or relationship.habits.affection_paused
+    ):
         if emotions.arousal >= 0.70:
             context.append(
                 f"Интенсивность флирта Дельты: {round(100 * emotions.arousal)}%. "

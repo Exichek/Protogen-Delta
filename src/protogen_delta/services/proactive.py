@@ -180,6 +180,7 @@ class _ConversationSnapshot:
     warmth: float = field(default=0.0, compare=False)
     interest: str = field(default="", compare=False)
     topic: str = ""
+    contact_space: bool = False
 
     @classmethod
     def from_state(cls, state: UserState) -> "_ConversationSnapshot":
@@ -217,6 +218,8 @@ class _ConversationSnapshot:
                 state.delta_reference_restricted,
                 state.roleplay_character_restricted,
                 state.roleplay_allow_profanity,
+                state.relationship.habits.contact_space,
+                state.relationship.habits.affection_paused,
             ),
             state.roleplay_allow_profanity,
             tuple(
@@ -237,6 +240,7 @@ class _ConversationSnapshot:
             state.emotions.warmth,
             interest,
             "" if state.age_restricted else topic,
+            contact_space=state.relationship.habits.contact_space,
         )
 
     def user_continued_scene(self) -> bool:
@@ -455,6 +459,8 @@ class ProactiveMessenger:
             plan: InitiativePlan | None = None
             try:
                 async with self._conversation(candidate.user_id) as snapshot:
+                    if snapshot.contact_space:
+                        continue
                     if not await self._repository.is_due(
                         candidate.user_id,
                         now=self._clock(),
