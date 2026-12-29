@@ -14,6 +14,7 @@ class ReplyRevision:
     version: int = 0
     source_at: float = 0
     recallable: bool = False
+    erased: bool = False
     roleplay_before: bool | None = None
     sent: list[int] = field(default_factory=list)
     record: Callable[[int], Awaitable[None]] | None = None

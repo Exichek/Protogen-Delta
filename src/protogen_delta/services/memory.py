@@ -29,6 +29,7 @@ from protogen_delta.core.memory_revisions import (
 )
 from protogen_delta.core.memory_search import memory_terms, recall_terms
 from protogen_delta.core.recall_evidence import current_recall
+from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
 from protogen_delta.core.user_state import UserStateStore
@@ -155,9 +156,11 @@ class MemoryService:
             return FactsUpdate()
         result = await self.facts.observe(user_id, text)
         if result.removed_sources or result.forgotten:
+            active = current_revision.get()
             await self._forget_related(
                 user_id,
                 result.removed_sources + result.removed_values,
+                preserve=active.key if active and not result.forgotten else "",
                 forget_all=bool(
                     result.forgotten
                     and re.fullmatch(
@@ -168,6 +171,8 @@ class MemoryService:
                     )
                 ),
             )
+            if active and result.forgotten and self.delivery_ledger is not None:
+                active.erased = True
         return result
 
     async def fact_context(self, user_id: int) -> list[str]:
@@ -192,18 +197,30 @@ class MemoryService:
         )
 
     async def _forget_related(
-        self, user_id: int, sources: tuple[str, ...], *, forget_all: bool = False
+        self,
+        user_id: int,
+        sources: tuple[str, ...],
+        *,
+        forget_all: bool = False,
+        preserve: str = "",
     ) -> None:
         if self.inputs is None:
-            await self._forget_related_locked(user_id, sources, forget_all=forget_all)
+            await self._forget_related_locked(
+                user_id, sources, forget_all=forget_all, preserve=preserve
+            )
         else:
             async with self.inputs.resetting(user_id):
                 await self._forget_related_locked(
-                    user_id, sources, forget_all=forget_all
+                    user_id, sources, forget_all=forget_all, preserve=preserve
                 )
 
     async def _forget_related_locked(
-        self, user_id: int, sources: tuple[str, ...], *, forget_all: bool = False
+        self,
+        user_id: int,
+        sources: tuple[str, ...],
+        *,
+        forget_all: bool = False,
+        preserve: str = "",
     ) -> None:
         for owner in self.dialogue_members(user_id):
             if self.notebook is not None:
@@ -231,7 +248,9 @@ class MemoryService:
             await self.dialogue_archive.forget_sources(user_id, sources)
         if self.delivery_ledger is not None:
             # Из тела старого запроса нельзя повторно вернуть забытые сведения.
-            await self.delivery_ledger.forget(self.dialogue_members(user_id))
+            await self.delivery_ledger.forget(
+                self.dialogue_members(user_id), preserve=preserve
+            )
 
     async def invalidate_source(
         self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()

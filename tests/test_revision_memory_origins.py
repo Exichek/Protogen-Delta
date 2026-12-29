@@ -272,3 +272,67 @@ def test_pending_fact_extraction_and_related_memories(tmp_path: Path) -> None:
             assert update.attempted and not update.failed and not await facts.all(42)
 
     asyncio.run(run())
+
+
+def test_replacing_current_fact_does_not_cancel_its_own_answer(tmp_path: Path) -> None:
+    from protogen_delta.core.reply_revision import current_revision
+    from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
+    from protogen_delta.repositories.reaction_pool import ReactionPool
+
+    async def run() -> None:
+        engine, _, api, *_ = _create_engine()
+        catalog = ReplyRevisionsRepository(tmp_path)
+        pool = ReactionPool(catalog)
+        facts = UserFactsRepository(tmp_path)
+        engine._memory = MemoryService(
+            MemoriesRepository(tmp_path),
+            facts=UserFactsService(facts, api),
+            delivery_ledger=DeliveryLedgerRepository(tmp_path),
+        )
+        service = ReplyRevisions(catalog, engine, AsyncMock(spec=Bot))
+        for i, city in enumerate(["Омске", "Томске", ""]):
+            text = "Я живу в " + city if city else "Забудь мой город"
+            api.extract_user_facts.return_value = (
+                fact_json(city)
+                if city
+                else json.dumps(
+                    {
+                        "changes": [
+                            {
+                                "field": "city",
+                                "action": "forget",
+                                "value": "",
+                                "quote": text,
+                            }
+                        ]
+                    }
+                )
+            )
+            ctx = await service.begin(
+                "turn" + str(i), 42, 42, [{"id": i + 1, "text": text}], text
+            )
+
+            async def delivered(reply: str) -> None:
+                assert ctx.record is not None
+                await ctx.record(90 + i)
+
+            send = AsyncMock(side_effect=delivered)
+            token = current_revision.set(ctx)
+            try:
+                await engine.respond_and_deliver(
+                    42, text, service.delivery(42, ctx, send)
+                )
+            finally:
+                current_revision.reset(token)
+            assert send.await_count == 1
+            if city:
+                assert [f.value for f in await facts.all(42)] == [city]
+                assert await catalog.get(ctx.key, 42)
+                await pool.record(42, 90 + i, i + 1, "👍", time())
+                assert [m.mid for m in await pool.marks(42, time())] == [90 + i]
+            else:
+                assert not await catalog.get(ctx.key, 42)
+                assert not await facts.all(42)
+                assert not await pool.marks(42, time())
+
+    asyncio.run(run())

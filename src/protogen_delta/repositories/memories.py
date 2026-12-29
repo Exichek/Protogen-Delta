@@ -656,7 +656,7 @@ class MemoriesRepository:
                     created_at = excluded.created_at,
                     importance = MAX(memories.importance, excluded.importance),
                     ordinary = excluded.ordinary
-                WHERE excluded.created_at >= memories.created_at
+                WHERE ?=0 OR excluded.created_at >= memories.created_at
                 """,
                 (
                     user_id,
@@ -666,6 +666,7 @@ class MemoriesRepository:
                     memory_index_text(clean),
                     importance,
                     ordinary,
+                    int(origin is not None and origin.correcting),
                 ),
             )
             row = connection.execute(

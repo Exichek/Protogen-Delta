@@ -4,6 +4,7 @@ import json
 import re
 from difflib import SequenceMatcher
 
+from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.emotional_memory import EMOTION_LABELS
 from protogen_delta.core.tool_markup import contains_unquoted_tool_markup
@@ -33,6 +34,13 @@ RULES = """
 """
 
 
+_SENSITIVE = re.compile(
+    r"парол|секрет|токен|api[ -]?key|sk-|интим|секс|фетиш|промпт|\d{6}|"
+    r"депрес|болезн|одинок|поссор|не вспоминай|не запоминай|не напоминай|забудь",
+    re.I,
+)
+
+
 def recall_context(
     state: UserState, owner: int, marks: list[Mark]
 ) -> tuple[str, list[Mark]]:
@@ -40,6 +48,9 @@ def recall_context(
     if (
         state.age_restricted
         or state.roleplay_active
+        or state.delta_reference_restricted
+        or state.roleplay_character_restricted
+        or reference_is_child(state.roleplay_character)
         or habits.contact_space
         or not state.history
     ):
@@ -75,13 +86,17 @@ def recall_context(
 
     options: list[Mark] = []
     for m in sorted(marks, key=score, reverse=True):
-        if restrained_turn(m.question) or any(
-            m.key == other.key
-            or SequenceMatcher(
-                None, m.answer[:300].casefold(), other.answer[:300].casefold()
-            ).ratio()
-            > 0.8
-            for other in options
+        if (
+            _SENSITIVE.search(m.question + " " + m.answer)
+            or restrained_turn(m.question)
+            or any(
+                m.key == other.key
+                or SequenceMatcher(
+                    None, m.answer[:300].casefold(), other.answer[:300].casefold()
+                ).ratio()
+                > 0.8
+                for other in options
+            )
         ):
             continue
         options.append(m)
@@ -95,16 +110,18 @@ def recall_context(
         "недавний разговор": [
             [t.user_message[:350], t.assistant_message[:350]]
             for t in recent
-            if not t.outside_roleplay and t.sender_id in {None, owner}
+            if not t.outside_roleplay
+            and t.sender_id in {None, owner}
+            and not _SENSITIVE.search(t.user_message + " " + t.assistant_message)
         ],
         "варианты": [
             {
                 "номер": i,
-                "до": m.before,
+                "до": "" if _SENSITIVE.search(m.before) else m.before,
                 "собеседник": m.question[:700],
                 "Дельта": m.answer[:1000],
                 "реакция собеседника": m.emoji,
-                "после": m.after,
+                "после": "" if _SENSITIVE.search(m.after) else m.after,
             }
             for i, m in enumerate(options, 1)
         ],
@@ -130,6 +147,7 @@ def parse_choice(raw: str, options: list[Mark]) -> tuple[int, str]:
     if (
         not 1 <= len(text) <= 240
         or re.search(r"https?://|\n|\[\[|\d+%|^/|\*", text)
+        or _SENSITIVE.search(text)
         or contains_unquoted_tool_markup(text)
         or unsuitable_initiative(text, PLAN)
         or any(

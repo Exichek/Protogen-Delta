@@ -150,6 +150,10 @@ class ReplyRevisions:
     ) -> Callable[[str], Awaitable[None]]:
         async def send(reply: str) -> None:
             async with self._locks.setdefault(ctx.key, asyncio.Lock()):
+                if ctx.erased:
+                    # Явное забывание уже удалило исходник. Отправляем только ответ этого хода.
+                    await deliver(reply)
+                    return
                 while True:
                     record, reply = await self._latest_reply(ctx, owner, reply)
                     check = await self.repository.get(ctx.key, owner)
