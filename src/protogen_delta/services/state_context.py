@@ -204,14 +204,15 @@ def intensity_context(
             "Максимальный эмоциональный отклик. Вырази, что именно так сильно задело тебя "
             "в этой реплике, сохрани свой характер. Не усиливай грубость или напор ради эффекта."
         )
-    memory = state.emotions.memory
-    subdued = max(memory.sadness, memory.tiredness, memory.anxiety)
-    if subdued >= 0.25 and subdued > max(memory.joy, memory.curiosity):
-        tone += " Даже сильное чувство можно выразить тихо. Сохрани сдержанность, без напора."
-    elif memory.joy >= 0.25 and not habits.teasing_duration():
-        tone += " Если шутка обоюдная, можно с улыбкой обыграть её по-новому."
-    elif memory.curiosity >= 0.25:
-        tone += " Подхвати конкретную деталь, которая тебя зацепила, без допроса."
+    if not in_scene:
+        memory = state.emotions.memory
+        subdued = max(memory.sadness, memory.tiredness, memory.anxiety)
+        if subdued >= 0.25 and subdued > max(memory.joy, memory.curiosity):
+            tone += " Даже сильное чувство можно выразить тихо. Сохрани сдержанность, без напора."
+        elif memory.joy >= 0.25 and not habits.teasing_duration():
+            tone += " Если шутка обоюдная, можно с улыбкой обыграть её по-новому."
+        elif memory.curiosity >= 0.25:
+            tone += " Подхвати конкретную деталь, которая тебя зацепила, без допроса."
     lines = [
         f"Интенсивность флирта Дельты: {level}%. Это внутренний фон. "
         "Меняй выразительность плавно, сохраняя манеру и настроение Дельты. "
@@ -258,6 +259,7 @@ def build_state_context(
     include_intimate: bool = False,
     in_scene: bool = True,
     show_system: bool = False,
+    include_mood: bool = True,
     include_sources: bool = True,
     restrained: bool = False,
     dialogue_at: float | None = None,
@@ -271,7 +273,11 @@ def build_state_context(
             "Смех или смайлик в такой реплике может быть нервным. Не приписывай человеку причину."
         )
     memory = user_state.emotions.memory
-    if memory.events or show_system:
+    if include_mood and (
+        memory.events
+        or show_system
+        or any(getattr(memory, k) >= 0.2 for k in EMOTION_LABELS)
+    ):
         context.append(
             "Сохраняемое настроение Дельты (показатели 0–1): "
             + "; ".join(
@@ -284,6 +290,39 @@ def build_state_context(
             "Это не проценты желания и не вероятность чувства; ноль не запрещает интерес к новому вопросу. "
             "Числа меняют интонацию, но не факты, права доступа или полезность ответа."
         )
+        # Два самых заметных оттенка достаточно описать словами.
+        shades = {
+            "joy": (
+                "отвечай чуть теплее",
+                "вырази радость живо, без дежурного восторга",
+            ),
+            "curiosity": ("подхвати деталь", "развей одну интересную мысль"),
+            "confidence": (
+                "говори определённее",
+                "уверенно выскажи своё мнение, сохрани точность",
+            ),
+            "sadness": ("сбавь задор", "отвечай мягче и тише, не требуй утешения"),
+            "anxiety": ("избегай категоричности", "говори осторожно, без нагнетания"),
+            "tiredness": ("сократи отступления", "ответь коротко и спокойно"),
+        }
+        active = sorted(
+            (
+                key
+                for key in shades
+                if getattr(memory, key) >= 0.20
+                and not (restrained and key in {"joy", "curiosity"})
+            ),
+            key=lambda key: getattr(memory, key),
+            reverse=True,
+        )
+        if active:
+            context.append(
+                "Оттенки голоса, если подходят теме — "
+                + ", ".join(
+                    shades[key][int(getattr(memory, key) >= 0.6)] for key in active[:2]
+                )
+                + ". Не перечисляй показатели."
+            )
         if memory.curiosity < 0.20:
             context.append(
                 "Интерес в накопленном фоне слабый: меньше азартных заявлений и лишних расспросов."
@@ -444,6 +483,11 @@ def build_state_context(
             "осадок на пользователя. Он может слегка проявляться в реакции, "
             "но не должен превращать каждую реплику в новый конфликт."
         )
+
+    if not include_mood:
+        if include_intimate:
+            context.extend(intensity_context(user_state, in_scene=in_scene))
+        return context
 
     if emotions.warmth >= 0.55:
         context.append("Текущий накопленный эмоциональный фон Дельты заметно тёплый.")

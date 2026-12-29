@@ -30,6 +30,48 @@ class OutgoingMessagesRepository:
                 "ON outgoing_messages(chat_id,id)"
             )
 
+            db.execute("""CREATE TABLE IF NOT EXISTS face_heat_limits (
+                chat_id INTEGER PRIMARY KEY, peak REAL NOT NULL, extra REAL NOT NULL,
+                armed INTEGER NOT NULL)""")
+
+    async def reserve_heat(
+        self, chat: int, before: int, level: int, now: float, lucky: bool
+    ) -> bool:
+        """Зарезервировать попытку до отправки, включая таймаут с неизвестным результатом."""
+
+        def reserve() -> bool:
+            with closing(sqlite3.connect(self._path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT peak,extra,armed FROM face_heat_limits WHERE chat_id=?",
+                    (chat,),
+                ).fetchone()
+                if not row and level < 100:
+                    return False
+                peak, extra, armed = row or (0, 0, 1)
+                if before < 85 or level < 85:
+                    armed = 1
+                eligible = not row or now - peak >= 1200
+                send = False
+                if level == 100 and armed and eligible:
+                    peak, armed, send = now, 0, True
+                elif (
+                    level >= 85
+                    and not armed
+                    and eligible
+                    and lucky
+                    and (not extra or now - extra >= 7200)
+                ):
+                    extra, send = now, True
+                if row != (peak, extra, armed):
+                    db.execute(
+                        "INSERT OR REPLACE INTO face_heat_limits VALUES (?,?,?,?)",
+                        (chat, peak, extra, armed),
+                    )
+                return send
+
+        return await asyncio.to_thread(reserve)
+
     async def record(
         self, chat_id: int, message_id: int, text: str, kind: str, at: float
     ) -> None:
@@ -93,3 +135,4 @@ class OutgoingMessagesRepository:
     def _delete(self, chat_id: int) -> None:
         with closing(sqlite3.connect(self._path)) as db, db:
             db.execute("DELETE FROM outgoing_messages WHERE chat_id=?", (chat_id,))
+            db.execute("DELETE FROM face_heat_limits WHERE chat_id=?", (chat_id,))

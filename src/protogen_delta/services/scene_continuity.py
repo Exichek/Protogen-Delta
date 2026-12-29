@@ -5,6 +5,45 @@ import re
 
 from protogen_delta.core.roleplay import roleplay_actions
 from protogen_delta.core.user_state import UserState
+from protogen_delta.services.turn_contract import unquoted_control_text
+
+
+def continue_interaction(state: UserState, message: str) -> bool:
+    """Прямую просьбу перейти в RP связать с последним открытым взаимодействием."""
+    if re.search(
+        r"\b(?:нов\w* сцен\w*|сначала|заново|другой сюжет|про |с нуля)\b", message, re.I
+    ):
+        return False
+    if not state.history or state.relationship.habits.contact_space:
+        return False
+    last = state.history[-1]
+    if (
+        last.context_closed
+        or last.proactive
+        or last.outside_roleplay
+        or last.technical_topic_closed
+    ):
+        return False
+    text = unquoted_control_text(last.user_message)
+    if re.search(
+        r"\b(?:нет|стоп|не хочу|хватит|отстань|отпусти|перестань|без флирта)\b",
+        text,
+        re.I,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:продолж\w*|с того же места|переходим|перейд[её]м)\b", message, re.I
+        )
+        or roleplay_actions(text)
+        or re.search(
+            r"\b(?:обним\w*|обнял[аи]?|прижима\w*|прижал\w*|глажу|погладил[аи]?|"
+            r"целу\w*|поцеловал[аи]?|ласка\w*|нежн\w*|трогаю|флирт\w*|"
+            r"чешу|почесал[аи]?|мурлы\w*|устроил\w* рядом|продолжаю)\b",
+            text,
+            re.I,
+        )
+    )
 
 
 def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
@@ -12,21 +51,27 @@ def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
     if not state.roleplay_active:
         return ""
     events: list[dict[str, object]] = []
-    for turn in [t for t in state.history if not t.context_closed][-3:]:
+    recent = []
+    for turn in reversed(state.history):
+        if turn.context_closed:
+            break
+        if turn.outside_roleplay or turn.proactive:
+            continue
+        recent.append(turn)
+        if len(recent) == 6:
+            break
+    for turn in reversed(recent):
         for author, text in (
             ("пользователь", turn.user_message),
             ("Дельта", turn.assistant_message),
         ):
             actions = roleplay_actions(text)
-            if (
-                author == "пользователь"
-                and not actions
-                and re.search(
-                    r"\b(?:ложусь|лег|л[её]г|встаю|встал|поднимаюсь|поворачиваюсь|"
-                    r"отпускаю|держу|кладу|положил|убираю|перемест|прижимаюсь|исправ|не.{1,40},? а)\b",
-                    text,
-                    re.I,
-                )
+            if not actions and re.search(
+                r"\b(?:ложусь|лег|л[её]г|встаю|встал|поднимаюсь|поворачиваюсь|"
+                r"лежу|сижу|стою|уселся|повернулся|прижался|обнял|обнимаю|глажу|не двигаюсь|"
+                r"отпускаю|держу|кладу|положил|убираю|перемест|прижимаюсь|исправ|не.{1,40},? а)\b",
+                text,
+                re.I,
             ):
                 actions = (text[:400],)
             if actions:
@@ -36,6 +81,8 @@ def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
         "В реплике пользователя «я/мой» относится к нему, «ты/твой» — к Дельте; "
         "в ответе Дельты наоборот. Для третьего лица сначала установи участника. "
         "Перед ответом сверь, кто действует и кому принадлежит названная часть тела. "
+        "«Лежу и жду» не задаёт движения. Сохрани опору и ориентацию, не выдумывай позу. "
+        "Двигай только себя. Поправка рода или позы не означает смех или новое действие. "
         "Не меняй владельца при пересказе. Род Дельты берётся из текущей конфигурации, "
         "а не из картинки, имени или старой реплики. Не угадывай род пользователя.\n"
         "Сохранённая внешность и текущее действие — разные данные. Волосы, покров, "
@@ -72,5 +119,25 @@ def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
         + "\nСтоп-слово текущей сцены: "
         + repr(state.roleplay_stopword)
         + "\nНедавние действия по авторам: "
-        + json.dumps(events, ensure_ascii=False)
+        + json.dumps(events[-6:], ensure_ascii=False)
+    )
+
+
+def align_self_reference(text: str, configuration: str) -> str:
+    """Исправить только однозначную форму «я сам/сама» от лица Дельты."""
+    if configuration not in {"male", "female"}:
+        return text
+    expected = "сама" if configuration == "female" else "сам"
+
+    def fix(m: re.Match[str]) -> str:
+        if not m[1]:
+            return m[0]
+        return m[1] + (expected.capitalize() if m[2][0].isupper() else expected)
+
+    return re.sub(
+        r'(?ms:^\s*>[^\n]*|\x60\x60\x60.*?\x60\x60\x60|\x60[^\x60]*\x60|«[^»]*»|“[^”]*”|"[^"]*")|'
+        r"(\bя[ \t]+)(сама|сам)\b(?=$|[\s]*[.!?,…:;—])",
+        fix,
+        text,
+        flags=re.I,
     )

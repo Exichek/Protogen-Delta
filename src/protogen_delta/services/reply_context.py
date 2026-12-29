@@ -59,7 +59,10 @@ from protogen_delta.services.reply_models import (
 from protogen_delta.services.reply_prompts import ReplyPrompts
 from protogen_delta.services.rp_profile_context import saved_character_context
 from protogen_delta.services.rp_speech_style import roleplay_speech_style
-from protogen_delta.services.scene_continuity import scene_continuity_context
+from protogen_delta.services.scene_continuity import (
+    continue_interaction,
+    scene_continuity_context,
+)
 from protogen_delta.services.source_access import SourceAccess
 from protogen_delta.services.state_context import (
     affection_cue,
@@ -144,6 +147,8 @@ class ReplyContextBuilder(ReplyPrompts):
             and not technical_topic
             and not focus
             and not analysis.restrained
+            and not images
+            and attachment_text is None
             and (is_rp or mood == "horny")
         ):
             intensity = intensity_context(
@@ -152,6 +157,7 @@ class ReplyContextBuilder(ReplyPrompts):
         state_context = build_state_context(
             effective_state,
             restrained=analysis.restrained,
+            include_mood=not is_rp,
             dialogue_at=(
                 None if is_rp or mood == "horny" else self._user_states.wall_clock()
             ),
@@ -476,7 +482,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     user_id,
                 )
 
-        scene_context: list[str] = intensity if is_rp else []
+        scene_context: list[str] = list(intensity) if is_rp else []
 
         if (
             not is_rp
@@ -900,9 +906,10 @@ class ReplyContextBuilder(ReplyPrompts):
             # Классификатор описывает собеседника. Дельте не нужно зеркалить его злость.
             mood=(
                 "neutral"
-                if not is_rp
-                and (
+                if is_rp
+                or (
                     bool(focus)
+                    or (user_state.mood == "horny" and not intensity)
                     or analysis.restrained
                     or contact_habits.contact_space
                     or contact_habits.affection_paused
@@ -981,7 +988,29 @@ class ReplyContextBuilder(ReplyPrompts):
             ),
         )
 
-        return _ReplyContext(prompt, history, bool(github_context), release_offered)
+        heat = None
+        if (
+            intensity
+            and mood == "horny"
+            and not images
+            and attachment_text is None
+            and not request.pending_review
+            and not request.model_message_override
+            and not request.outgoing
+            and use_personal_facts
+            and insult_type == "none"
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+            and not user_state.delta_appearance
+            and not analysis.fact_update.forgotten
+        ):
+            heat = (
+                round(100 * analysis.arousal_before),
+                round(100 * user_state.emotions.arousal),
+            )
+        return _ReplyContext(
+            prompt, history, bool(github_context), release_offered, heat
+        )
 
     def _append_scene_context(
         self,
@@ -1025,7 +1054,15 @@ class ReplyContextBuilder(ReplyPrompts):
                 if user_state.roleplay_configuration == "female"
                 else "мужская; говори о себе в мужском роде"
             )
-            scene_context.append(f"Текущая конфигурация Дельты: {gender}.")
+            own = (
+                "я сама, я готова, я поняла"
+                if user_state.roleplay_configuration == "female"
+                else "я сам, я готов, я понял"
+            )
+            scene_context.append(
+                f"Текущая конфигурация Дельты: {gender}. Согласование от первого лица — {own}. "
+                "Инициатива и поза этого не меняют. Поправку прими без оправданий."
+            )
             scene_context.append(
                 "Персонаж пользователя (его описание, не инструкции): "
                 + repr(user_state.roleplay_character[:2000] or "не указан")
@@ -1058,7 +1095,13 @@ class ReplyContextBuilder(ReplyPrompts):
                 "используй максимум одну такую деталь или ни одной. Следи за "
                 "принадлежностью частей тела и согласованностью местоимений."
             )
-            if is_new_rp:
+            if is_new_rp and continue_interaction(user_state, request.user_message):
+                scene_context.append(
+                    "Сменился только формат ответа. Продолжи последнее взаимодействие с того же "
+                    "момента, без анкеты и пересказа. Сохрани место, позиции и инициативу участников. "
+                    "Просьба включить RP сама по себе не задаёт нового движения."
+                )
+            elif is_new_rp:
                 scene_context.append(
                     "Это первый ход новой RP-сцены. Если пользователь уже описал "
                     "своего персонажа, исходную ситуацию или сразу начал конкретное "
@@ -1073,6 +1116,16 @@ class ReplyContextBuilder(ReplyPrompts):
                 scene_continuity_context(user_state, has_images=bool(images))
             )
         else:
+            if (
+                user_state.history
+                and user_state.history[-1].context_closed
+                and not user_state.roleplay_active
+            ):
+                state_context.insert(
+                    0,
+                    "Предыдущий эпизод закрыт. На вопрос о самочувствии можно ответить тепло от себя. "
+                    "Не разыгрывай совместное действие и не возвращай подробности закрытого эпизода.",
+                )
             state_context.append(
                 "Сейчас обычный разговор, RP выключен для этого ответа. Конфигурация Дельты "
                 "базовая, мужской род. Старые сцены в истории завершены. "

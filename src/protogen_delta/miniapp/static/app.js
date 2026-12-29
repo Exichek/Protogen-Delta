@@ -5,7 +5,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     const feedback = method !== "GET" && !(method === "DELETE" && path.startsWith("/api/tools/convert/"));
     if (feedback) window.DeltaFace?.react("curious", 15000);
     try {
-    const response = await fetch(path, {method, headers:{"X-Telegram-Init-Data":initData,"Content-Type":file ? (body.type || "application/octet-stream") : "application/json",...extraHeaders}, body:file ? body : body?JSON.stringify(body):null});
+    const response = await fetch(path, {method, keepalive:method==="PATCH" && path==="/api/profile" && Object.keys(body||{}).length===1, headers:{"X-Telegram-Init-Data":initData,"Content-Type":file ? (body.type || "application/octet-stream") : "application/json",...extraHeaders}, body:file ? body : body?JSON.stringify(body):null});
     if (!response.ok) {
       const message = await response.text();
       if (response.status === 401) throw new Error(message === "initData просрочен"
@@ -33,7 +33,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     document.querySelector('#delta-arousal-value').textContent = percent + '%';
   };
   const render = p => {
-    setFace(p.dominant_emotion, p.calm_face);
+    setFace(p.flushed_face && !p.calm_face ? "aroused" : p.dominant_emotion, p.calm_face);
     renderArousal(p.arousal);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
     document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
@@ -195,6 +195,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     document.querySelector("#rp-allow-profanity").disabled = busy;
     document.querySelector("#user-gender").disabled = busy;
     document.querySelector("#rp-user-gender").disabled = busy;
+    document.querySelector("#configuration").disabled = busy;
   };
   const renderCharacter = p => {
     characterSnapshot = p.roleplay_character || "";
@@ -482,7 +483,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const levels=Object.entries(data.levels).sort((a,b)=>b[1]-a[1]);
       const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
-      setFace(dominant, data.calm_face);
+      setFace(data.flushed_face && !data.calm_face ? "aroused" : dominant, data.calm_face);
       renderArousal(data.arousal);
       const bond=document.querySelector("#delta-relationship"), relation=data.relationship;
       if(bond){
@@ -740,5 +741,29 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     document.querySelector("#appearance").textContent = "Не удалось загрузить облик.";
     appearanceFail(error);
   });
+  const genderFields = {"user-gender":"user_gender","rp-user-gender":"roleplay_user_gender","configuration":"roleplay_configuration"};
+  for (const [id, field] of Object.entries(genderFields)) {
+    const select = document.getElementById(id);
+    select.addEventListener("change", async () => {
+      const feedback = document.getElementById("gender-status");
+      const value = select.value;
+      settingsBusy = true;
+      updateAppearanceButtons();
+      feedback.textContent = "Сохраняю…";
+      feedback.className = "muted";
+      try {
+        const updated = await api("PATCH", {[field]:value});
+        if (updated[field] !== value) throw new Error("Сервер не подтвердил выбор.");
+        feedback.textContent = "Выбор сохранён.";
+        feedback.className = "ok";
+      } catch (error) {
+        feedback.textContent = error.message + " Повтори выбор или нажми «Сохранить».";
+        feedback.className = "error";
+      } finally {
+        settingsBusy = false;
+        updateAppearanceButtons();
+      }
+    });
+  }
   document.querySelector("#save").addEventListener("click", async e => { const button=e.currentTarget; settingsBusy=true; updateAppearanceButtons(); status.textContent="Сохраняю…"; status.className=""; try { const p=await api("PATCH",{user_gender:document.querySelector("#user-gender").value,roleplay_user_gender:document.querySelector("#rp-user-gender").value,content_mode:document.querySelector("#content-mode").value,roleplay_configuration:document.querySelector("#configuration").value,roleplay_allow_profanity:document.querySelector("#rp-allow-profanity").checked,roleplay_character:document.querySelector("#character").value,expected_character:characterSnapshot,roleplay_preferences:document.querySelector("#preferences").value,roleplay_boundaries:document.querySelector("#boundaries").value,roleplay_stopword:document.querySelector("#stopword").value}); render(p); status.className="ok"; status.textContent="Сохранено."; tg?.HapticFeedback?.notificationOccurred("success"); } catch(err) { fail(err); } finally { settingsBusy=false; updateAppearanceButtons(); } });
   document.querySelector("#clear-rp").addEventListener("click", async e => { if (!window.confirm("Удалить персонажа, предпочтения, границы и распознанные RP-темы?")) return; const button=e.currentTarget; button.disabled=true; try { const p=await api("DELETE",null,"/api/profile/roleplay"); render(p); status.className="ok"; status.textContent="RP-профиль очищен. Остальная память сохранена."; } catch(err) { fail(err); } finally { button.disabled=false; } });

@@ -26,7 +26,7 @@ from protogen_delta.core.conversation_safety import (
 from protogen_delta.core.conversation_threads import clarified_plan
 from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.delta_notes import notes_scope
-from protogen_delta.core.face_gifs import own_face_question
+from protogen_delta.core.face_gifs import face_heat, own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
 from protogen_delta.core.habit_feedback import Feedback, Review
 from protogen_delta.core.keepsakes import keepsake_scope
@@ -142,7 +142,11 @@ from protogen_delta.services.reply_models import (
     _ReplyInput,
 )
 from protogen_delta.services.reply_supplements import ReplySupplements
-from protogen_delta.services.scene_continuity import scene_continuity_context
+from protogen_delta.services.scene_continuity import (
+    align_self_reference,
+    continue_interaction,
+    scene_continuity_context,
+)
 from protogen_delta.services.source_access import (
     SOURCE_TOOLS,
     SourceAccess,
@@ -831,6 +835,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                             and chat_id is None
                         )
                     restrained_delivery.set(prepared.restrained)
+                    face_heat.set(prepared.face_heat)
                     with error_reply(prepared.error), outgoing_kind("dialogue"):
                         await deliver(reply)
                     if operation is not None and prepared.user_message is not None:
@@ -1055,7 +1060,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         async with self._user_states.use_conversation(user_id, chat_id) as user_state:
             if chat_id is None:
                 self._recent_visuals.forget(user_id)
-            return user_state.stop_roleplay()
+            return user_state.stop_roleplay(keep_dialogue=True)
 
     async def _respond_for_user(
         self,
@@ -1245,6 +1250,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             prepared,
             restrained=analysis.restrained,
             release_offered=context.release_offered and not prepared.error,
+            face_heat=context.face_heat if not prepared.error else None,
         )
 
     async def _apply_reply_gates(
@@ -1263,7 +1269,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if user_state.roleplay_active and any(
             is_scene_stop(text, user_state.roleplay_stopword) for text in controls
         ):
-            user_state.stop_roleplay()
+            user_state.stop_roleplay(keep_dialogue=True)
             return PreparedReply(
                 "Остановился. Сцена завершена; можем просто поговорить."
             )
@@ -1273,7 +1279,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         was_roleplay_active = user_state.roleplay_active
 
         if stopped:
-            user_state.stop_roleplay()
+            user_state.stop_roleplay(keep_dialogue=True)
             if any(stop == "" for stop in stops):
                 return PreparedReply("RP-режим завершён.")
             if remaining is not None:
@@ -1367,8 +1373,18 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 for source in request.sources
             )
         )
+        art_review = any(
+            re.search(
+                r"\b(?:обсудим|оцени|разбери|опиши|посмотри|как тебе|что (?:на|думаешь про))\b"
+                r".{0,55}\b(?:арт\w*|рисун\w*|картин\w*|фанарт\w*|иллюстраци\w*)\b",
+                text,
+                re.I,
+            )
+            for text in controls
+        )
         technical_topic = (
-            outside_reply
+            (art_review and not contains_rp_action and not contains_rp_intent)
+            or outside_reply
             or capability_overview
             or any(is_web_image_request(text) for text in controls)
             or (
@@ -1390,6 +1406,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and not contains_rp_action
             and configuration is None
             and character is None
+            and (
+                any(user_will_start_scene(text) for text in controls)
+                or not continue_interaction(user_state, user_message)
+            )
         ):
             return PreparedReply(
                 (
@@ -1507,6 +1527,21 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 user_id,
             )
         )
+        if mood == "horny" and (
+            gates.technical_topic
+            or request.images
+            or request.attachment_text is not None
+            or (
+                not is_rp
+                and re.search(
+                    r"\b(?:арт(?:ы|а|е|ом|ов|ах)?|рисунок|рисунк\w*|иллюстраци\w*|картинк\w*|"
+                    r"референс\w*|анализируй|обсуждаем|фанарт\w*|композици\w*)\b",
+                    user_message,
+                    re.I,
+                )
+            )
+        ):
+            mood = user_state.mood = "neutral"
         if restrained and mood == "playful":
             mood = user_state.mood = "neutral"
         if mood == "horny" and not is_rp and not user_state.roleplay_active:
@@ -1948,6 +1983,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         use_personal_facts = request.use_personal_facts
         remember_history = request.remember_history
         user_message = gates.user_message
+        if gates.is_rp:
+            reply = align_self_reference(
+                reply, request.user_state.roleplay_configuration
+            )
         if (
             not gates.is_rp
             and not request.user_state.roleplay_active
@@ -2056,6 +2095,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 outgoing_id=outgoing_id,
                 outgoing_chat_id=outgoing_chat_id,
                 outside_roleplay=outside_roleplay,
+                ordinary_dialogue=not user_state.roleplay_active
+                and user_state.mood != "horny"
+                and not outside_roleplay
+                and not has_scene_action(user_message),
                 source_key=(
                     revision.key if (revision := current_revision.get()) else ""
                 ),

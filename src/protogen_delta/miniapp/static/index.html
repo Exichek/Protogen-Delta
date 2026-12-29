@@ -323,10 +323,7 @@
         <label for="delta-arousal-meter"><span>возбуждение</span><span class="delta-arousal-value"><meter id="delta-arousal-meter" min="0" max="100" value="0">0%</meter><output id="delta-arousal-value" aria-hidden="true">0%</output></span></label>
         <details>
           <summary>Как это влияет на Дельту?</summary>
-          <p>Во флирте и RP шкала общая. При 25–49% Дельта слегка волнуется, при 50–74% говорит прямее, при 75–84% волнение становится сильнее. При 85–99% он уже распалён, а на 100% отвечает с максимумом эмоций.</p>
-          <p>Уровень влияет на тон ответа. Само изменение процента не вызывает отдельного сообщения.</p>
-          <p>Когда вы флиртуете, Дельта иногда сам просит погладить его или почесать за ухом. Можно просто понежиться без перехода в RP.</p>
-          <p>Со временем шкала снижается на 2 процентных пункта в час.</p>
+          <p>Когда вы флиртуете, Дельта отвечает теплее и смелее. Можно просто понежиться или продолжить в RP. Со временем волнение стихает.</p>
         </details>
       </div>
       <h3>Последние события</h3><ul id="delta-events"></ul>
@@ -384,7 +381,7 @@
     <select id="user-gender"><option value="">Не указан</option><option value="male">В мужском роде</option><option value="female">В женском роде</option></select>
     <label for="rp-user-gender">Род моего персонажа в RP</label>
     <select id="rp-user-gender"><option value="">Как в обычном общении</option><option value="male">Мужской</option><option value="female">Женский</option></select>
-    <p class="muted">Эти настройки относятся к тебе. Конфигурация Дельты выбирается отдельно.</p>
+    <p class="muted" id="gender-status" role="status">Род и конфигурация сохраняются сразу после выбора.</p>
     <label for="configuration">Конфигурация Дельты в RP</label>
     <select id="configuration"><option value="male">Мужская</option><option value="female">Женская</option></select>
     <label class="checkbox-setting" for="rp-allow-profanity"><input id="rp-allow-profanity" type="checkbox">Разрешить мат в RP</label>

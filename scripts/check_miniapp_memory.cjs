@@ -24,7 +24,8 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     assert.equal(await page.locator('#delta-arousal-meter').evaluate(el=>el.value),80);
     assert.equal(await page.locator('#delta-arousal-value').textContent(),'80%');
     await page.locator("#delta-arousal summary").click();
-    assert(await page.getByText(/почесать за ухом/).isVisible());
+    assert(await page.getByText(/Дельта отвечает теплее и смелее/).isVisible());
+    assert(!/[%0-9]/.test(await page.locator('#delta-arousal details').textContent()));
     assert.equal(await page.locator("#memory-panel audio,#delta-voice").count(),0);
     const face=page.locator("main > header > .delta-face");
     await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='curious');
@@ -48,7 +49,7 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     arousal=null;
     await page.locator('#delta-refresh').click();
     await page.locator('#delta-arousal').waitFor({state:'hidden'});
-    assert(!await page.getByText(/почесать за ухом/).isVisible());
+    assert(!await page.getByText(/Дельта отвечает теплее и смелее/).isVisible());
     await page.locator("#delta-articles").uncheck();
     await page.getByText("Сохранено.",{exact:true}).waitFor();
   }finally{await browser.close();}

@@ -380,6 +380,7 @@ class UserStateRepository:
                     "outgoing_id": turn.outgoing_id,
                     "outgoing_chat_id": turn.outgoing_chat_id,
                     "outside_roleplay": turn.outside_roleplay,
+                    "ordinary_dialogue": turn.ordinary_dialogue,
                     "source_key": turn.source_key,
                     "user_at": turn.user_at,
                     "reply_at": turn.reply_at,
@@ -757,6 +758,7 @@ class UserStateRepository:
                 ),
                 technical_topic_closed=item.get("technical_topic_closed") is True,
                 outside_roleplay=item.get("outside_roleplay") is True,
+                ordinary_dialogue=item.get("ordinary_dialogue") is True,
                 source_key=str(item.get("source_key") or "")[:160],
                 user_at=(
                     float(item["user_at"])

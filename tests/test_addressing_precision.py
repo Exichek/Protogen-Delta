@@ -24,7 +24,12 @@ def test_gender_api_persistence_and_separate_rp_character(tmp_path: Path) -> Non
             response = await client.patch(
                 "/api/profile",
                 headers=headers,
-                json={"user_gender": "male", "roleplay_user_gender": "female"},
+                json={"user_gender": "male"},
+            )
+            assert response.status == 200
+            assert (await response.json())["user_gender"] == "male"
+            response = await client.patch(
+                "/api/profile", headers=headers, json={"roleplay_user_gender": "female"}
             )
             assert response.status == 200
             assert (await response.json())["user_gender"] == "male"

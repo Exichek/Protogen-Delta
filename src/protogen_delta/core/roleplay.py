@@ -25,7 +25,8 @@ CHARACTER_PATTERN = re.compile(
     r"^\s*мой персонаж\s*:\s*([^\n]{1,500})\s*$", re.IGNORECASE
 )
 INTENT_PATTERN = re.compile(
-    r"(?:\b(?:давай|хочу|начн[её]м|начать)\b.{0,40}\b(?:rp|рп(?:шить|шиться|ить)?|рол(?:ку|евую))\b|"
+    r"(?:\b(?:включи|включай|перейд[её]м|переходим|продолжим|продолжи)\s+(?:в\s+)?(?:режим\s+)?(?:рп|rp)\b|"
+    r"\b(?:давай|хочу|начн[её]м|начать)\b.{0,40}\b(?:rp|рп(?:шить|шиться|ить)?|рол(?:ку|евую))\b|"
     r"\b(?:сыграем|поиграем|отыграем)\b.{0,40}\b(?:сцену|сюжет|роли?)\b)",
     re.IGNORECASE | re.DOTALL,
 )
@@ -142,6 +143,18 @@ def split_roleplay_stop(text: str) -> str | None:
     """Вернуть оставшийся вопрос; None означает отсутствие команды остановки."""
     match = STOP_PATTERN.match(text)
     if match is None:
+        # «Я тут :3, стоп рп». Не исполнять цитаты, примеры и косвенную речь.
+        visible = unquoted_control_text(text)
+        if re.search(
+            r"\b(?:если|пример|скажи|переведи|напиши|сказал[аи]?|цитирую)\b",
+            visible,
+            re.I,
+        ):
+            return None
+        if re.search(
+            r"[,;.!…\n]\s*(?:давай\s+)?стоп\s+(?:рп|rp)[.!… )]*$", visible, re.I
+        ):
+            return ""
         return None
     start = match.end()
     remaining = text[start:].strip()

@@ -141,3 +141,49 @@ def test_bad_reference_state_preserves_previous_appearance(
             )
         )
     assert state.delta_appearance == "Прежнее описание"
+
+
+def test_continue_from_chat_and_stop_in_postscript() -> None:
+    async def run() -> None:
+        engine, _, model, _, mood, _ = _create_engine()
+        state = engine._user_states.get(42)
+        state.user_gender = "male"
+        state.content_mode = "adult"
+        state.emotions.memory.observe(("play",), 1, creator=False)
+        state.emotions.memory.tiredness = 0.94
+        mood.classify.return_value = "neutral"
+        model.chat.return_value = "Ладно"
+        await engine.respond(42, "Мой велосипед синий.")
+        await engine.respond(42, "*обнимаю тебя*")
+        model.chat.return_value = "Я сама. Ты сказал «Я сама»."
+        result = await engine.respond(42, "Давай перейдём в РП")
+        assert result == "Я сам. Ты сказал «Я сама»."
+        prompt = model.chat.await_args.kwargs["system_prompt"]
+        assert state.roleplay_active and "Сменился только формат" in prompt
+        assert "обнимаю тебя" in prompt and "Сохраняемое настроение" not in prompt
+        assert "Усталость в накопленном" not in prompt
+        assert "сначала одним коротким вопросом" not in prompt
+        await engine.respond(42, "Лежу и жду, не двигаюсь")
+        await engine.respond(42, "Да конечно далеко не уйду :3, стоп рп")
+        assert not state.roleplay_active
+        model.chat.return_value = "Спасибо, хорошо."
+        await engine.respond(42, "Как ты себя чувствуешь?")
+        call = model.chat.await_args.kwargs
+        assert "Сохраняемое настроение" in call["system_prompt"]
+        assert any("велосипед" in t.user_message for t in call["history"])
+        assert all("Лежу и жду" not in t.user_message for t in call["history"])
+
+    asyncio.run(run())
+
+
+def test_stop_suffix_ignores_reported_commands_and_examples() -> None:
+    from protogen_delta.core.roleplay import split_roleplay_stop
+
+    for message in (
+        "Он сказал, стоп рп",
+        "Например, «стоп рп»",
+        "Переведи, стоп rp",
+        "Пример, стоп рп",
+    ):
+        assert split_roleplay_stop(message) is None
+    assert split_roleplay_stop("Хорошо! Стоп RP.") == ""
