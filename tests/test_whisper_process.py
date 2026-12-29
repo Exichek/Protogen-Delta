@@ -407,7 +407,7 @@ def test_cleanup_retries_only_transient_windows_directory_lock(
     async def scenario() -> None:
         client = WhisperProcess()
         locked = PermissionError("cwd still held")
-        locked.winerror = 32
+        setattr(locked, "winerror", 32)
         directory = Mock()
         directory.cleanup.side_effect = [locked, None]
         client._directory = directory
@@ -416,7 +416,7 @@ def test_cleanup_retries_only_transient_windows_directory_lock(
         assert directory.cleanup.call_count == 2 and client._directory is None
         client = WhisperProcess()
         denied = PermissionError("permanent access denial")
-        denied.winerror = 5
+        setattr(denied, "winerror", 5)
         directory = Mock()
         directory.cleanup.side_effect = denied
         client._directory = directory
