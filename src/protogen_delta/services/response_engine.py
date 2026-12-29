@@ -16,6 +16,7 @@ from protogen_delta.core.character_preferences import (
     preference_enabled,
 )
 from protogen_delta.core.chat_scope import ChatScopeOptions, chat_scope_options
+from protogen_delta.core.contact_preferences import contact_change
 from protogen_delta.core.conversation_clock import ConversationTiming
 from protogen_delta.core.conversation_safety import (
     declares_minor,
@@ -1508,6 +1509,18 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if restrained and mood == "playful":
             mood = user_state.mood = "neutral"
+        if mood == "horny" and not is_rp and not user_state.roleplay_active:
+            # Прямая просьба о дистанции важнее ошибки классификатора.
+            habits = user_state.relationship.habits
+            contact = contact_change(user_message)
+            if (
+                restrained
+                or contact.space is not None
+                or contact.affection is not None
+                or habits.contact_space
+                or habits.affection_paused
+            ):
+                mood = user_state.mood = "neutral"
         arousal_before = user_state.emotions.arousal
         change = apply_interaction_effects(
             user_state,
@@ -1568,6 +1581,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             restrained=restrained,
         )
         if request.boundary_changed:
+            # В одной просьбе могут быть две границы. Изменение дистанции
+            # сохраняем после доставки, не обучая привычку на этой реплике.
+            contact = contact_change(user_message)
+            if (
+                (contact.affection is not None or contact.space is not None)
+                and change is not None
+                and request.ordinary(gates, analysis, social=True)
+            ):
+                return replace(analysis, change=change)
             return analysis
         if change is not None and request.ordinary(gates, analysis, social=True):
             if review and feedback and not reasoning:

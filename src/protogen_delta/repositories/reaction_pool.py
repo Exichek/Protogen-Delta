@@ -89,6 +89,21 @@ class ReactionPool:
             (owner, now - WINDOW, now),
         ).fetchall()
 
+        # Отдельные ответы могут дословно повторять одну шутку в соседних
+        # окнах. Сверяемся с уже выбранными, не копируя их в новую таблицу.
+        def normalized(answer: str) -> str:
+            return " ".join(answer.casefold().split()).strip(" .!?…")
+
+        used = {
+            normalized(row[0])
+            for row in db.execute(
+                "SELECT r.output FROM reaction_pool p JOIN reply_revisions r ON r.key=p.source "
+                "AND r.owner=p.owner WHERE p.owner=? AND p.picked=1 AND p.reviewed>? "
+                "AND r.recallable AND r.applied=r.version",
+                (owner, now - 6 * 86400),
+            )
+        }
+
         def neighbor(at: float, previous: bool) -> str:
             op, order = ("<", "DESC") if previous else (">", "ASC")
             row = db.execute(
@@ -115,6 +130,7 @@ class ReactionPool:
                 neighbor(r[-1], False),
             )
             for r in rows
+            if normalized(r[6]) not in used
         ]
 
     async def marks(self, owner: int, now: float) -> list[Mark]:

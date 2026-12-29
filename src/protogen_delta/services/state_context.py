@@ -119,7 +119,8 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
             break
         user_text = visible(turn.user_message)
         if (
-            user_text.casefold() == current.casefold()
+            (i < 2 and _AFFECTION_POSITIVE.search(user_text))
+            or user_text.casefold() == current.casefold()
             or blocked(user_text)
             or _TOUCH.search(turn.assistant_message)
         ):
@@ -203,6 +204,14 @@ def intensity_context(
             "Максимальный эмоциональный отклик. Вырази, что именно так сильно задело тебя "
             "в этой реплике, сохрани свой характер. Не усиливай грубость или напор ради эффекта."
         )
+    memory = state.emotions.memory
+    subdued = max(memory.sadness, memory.tiredness, memory.anxiety)
+    if subdued >= 0.25 and subdued > max(memory.joy, memory.curiosity):
+        tone += " Даже сильное чувство можно выразить тихо. Сохрани сдержанность, без напора."
+    elif memory.joy >= 0.25 and not habits.teasing_duration():
+        tone += " Если шутка обоюдная, можно с улыбкой обыграть её по-новому."
+    elif memory.curiosity >= 0.25:
+        tone += " Подхвати конкретную деталь, которая тебя зацепила, без допроса."
     lines = [
         f"Интенсивность флирта Дельты: {level}%. Это внутренний фон. "
         "Меняй выразительность плавно, сохраняя манеру и настроение Дельты. "
@@ -214,7 +223,9 @@ def intensity_context(
     if not in_scene:
         lines.append(
             "Вы флиртуете в переписке. Сохрани этот формат без автоматического перехода в RP. "
-            "Передай своё состояние выбором слов, интонацией или паузой, без сценических ремарок."
+            "Передай своё состояние выбором слов, интонацией или паузой, без сценических ремарок. "
+            "Не объявляй, что принимаешь флирт. Не разыгрывай действие и не объясняй устройство "
+            "тела в ответ на комплимент. Вырази, как на тебя подействовали именно эти слова."
         )
     else:
         lines.append(

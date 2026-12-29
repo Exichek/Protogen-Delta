@@ -51,4 +51,6 @@ def test_precision_preserves_custom_body_and_acknowledges_correction() -> None:
     default = precision_context("Поправка, мы стоим.", ())
     assert "коротко признай" in default and "Не называй их нанитными" in default
     assert "Сохраняй живую манеру" in default
+    assert "Визор встроен в лицо" in default
+    assert "Визор встроен" not in precision_context("Привет", (), custom=True)
     assert "У стандартного Дельты" not in precision_context("Привет", (), custom=True)

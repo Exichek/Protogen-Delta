@@ -166,15 +166,15 @@ def test_dislike_alone_cannot_overwrite_own_interest(tmp_path: Path) -> None:
             "text": "Теперь интереснее симбиоз грибов.",
             "basis": "Собеседнику стало скучно.",
         }
-        with notes_scope(
-            42,
-            0,
-            note.id,
+        for message in (
             "Светящиеся грибы мне кажутся скучными. Тебе в грибах интереснее другое?",
+            "Я сам не люблю светящиеся грибы, скукота. А тебе в грибах что интереснее всего?",
+            "Мне это не зашло. Скукота! А тебе что интереснее в грибах?",
         ):
-            result = await service.review_tool(args)
-        assert not result["saved"] and result["decision"] == "keep"
-        assert (await service.repository.get(42, note.id)) == note
+            with notes_scope(42, 0, note.id, message):
+                result = await service.review_tool(args)
+            assert not result["saved"] and result["decision"] == "keep"
+            assert (await service.repository.get(42, note.id)) == note
         with notes_scope(
             42,
             0,

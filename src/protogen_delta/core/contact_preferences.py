@@ -15,6 +15,13 @@ _NO_TOUCH = re.compile(
     r"не (?:обнимай|трогай|флиртуй)(?: меня| со мной)?))$",
     re.I,
 )
+_JOINT_PAUSE = re.compile(
+    r"^(?:(?:только|давай|сейчас|пока|пожалуйста) +){0,3}без +"
+    r"(?:подколов +и +(?:без +)?(?:ласк[и]?|флирта|нежности)|"
+    r"(?:ласк[и]?|флирта|нежности) +и +(?:без +)?подколов)"
+    r"(?: +(?:дальше|пожалуйста|пока))?$",
+    re.I,
+)
 _RETURN = re.compile(
     r"^(?:я (?:уже )?вернул(?:ся|ась)|я снова здесь|давай снова общаться)$", re.I
 )
@@ -48,7 +55,7 @@ def contact_change(message: str) -> ContactChange:
             space = True
         elif _RETURN.fullmatch(part):
             space = False
-        elif _NO_TOUCH.fullmatch(part):
+        elif _NO_TOUCH.fullmatch(part) or _JOINT_PAUSE.fullmatch(part):
             affection = True
         elif _ALLOW.fullmatch(part):
             affection = False

@@ -190,3 +190,20 @@ def test_peak_respects_boundaries_without_treating_every_negation_as_refusal(
     )
     for message in ("Мне не нравится", "Не надо", "Мне больно", "маяк!", "Без флирта"):
         assert not intensity_context(state, in_scene=in_scene, message=message)
+
+
+def test_tone_respects_fatigue_and_does_not_repeat_recent_request() -> None:
+    from protogen_delta.services.interaction_state import apply_interaction_effects
+
+    rested, tired = UserState(), UserState()
+    tired.emotions.memory.tiredness = 0.8
+    for state in (rested, tired):
+        state.content_mode = "adult"
+        state.emotions.arousal = 0.75
+        apply_interaction_effects(state, mood="horny", insult_type="none")
+        assert state.emotions.arousal == pytest.approx(0.85)
+        state.history.append(ConversationTurn("Обними меня", "Ты мне тоже нравишься"))
+        assert not affection_cue(state, _TEXT, 0.75)
+    assert tired.emotions.playfulness < rested.emotions.playfulness
+    assert "тихо" in intensity_context(tired, in_scene=False)[0]
+    assert "тихо" not in intensity_context(rested, in_scene=False)[0]

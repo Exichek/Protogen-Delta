@@ -61,9 +61,12 @@ def apply_interaction_effects(
         )
 
     elif mood == "horny":
+        memory = user_state.emotions.memory
+        # Шкала общая, игривость зависит от того, сколько сейчас сил и радости.
+        strain = max(memory.tiredness, memory.sadness, memory.anxiety)
         user_state.emotions.adjust(
             arousal=0.10,
-            playfulness=0.02,
+            playfulness=0.02 * (1 - strain) * (1 + 0.5 * memory.joy),
         )
 
     elif mood == "angry" and not frustrated:
