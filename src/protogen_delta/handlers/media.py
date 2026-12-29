@@ -124,7 +124,7 @@ async def _download_image(
             detected,
         )
 
-    return ImageInput(data=data, mime_type=detected, label=label)
+    return ImageInput(data=data, mime_type=detected, label=label, detail="high")
 
 
 async def _download_animation(

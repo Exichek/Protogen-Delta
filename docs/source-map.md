@@ -102,3 +102,12 @@ services/response_engine.py и services/proactive.py.
 Правила и ограничения описаны в docs/release-awareness.md.
 
 [Проверка общения и диагностика](dialogue-acceptance.md) описывает выбор мимики при серьёзной беседе, проверку повторной доставки, счётчики инициативы и меню.
+
+## Обращения и исправления сообщений
+
+Род пользователя и его RP-персонажа задаётся в miniapp/profiles.py.
+Подсказки о роде, анатомии и признании поправок находятся в
+services/conversation_precision.py. Приём редакций Telegram находится
+в main.py, согласование версий и замена ответа — в services/reply_revisions.py,
+связи с сообщениями — в repositories/reply_revisions.py.
+Возможности и ограничения описаны в docs/conversation-corrections.md.

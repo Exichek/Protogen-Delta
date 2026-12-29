@@ -5,11 +5,12 @@ import logging
 from collections import Counter
 from contextlib import suppress
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramAPIError
+from aiogram.types import Message, Update
 from openai import AsyncOpenAI
 
 from protogen_delta.config.json_loader import load_json
@@ -19,6 +20,7 @@ from protogen_delta.core.input_operations import (
     InputOperations,
     MemoryInputsMiddleware,
     ReceiveInputsMiddleware,
+    input_ticket,
 )
 from protogen_delta.core.logging_config import setup_logging
 from protogen_delta.core.rate_limiter import MessageTokenBucket, UserRateLimiter
@@ -38,7 +40,6 @@ from protogen_delta.handlers.delivery_ledger import DeliveryLedgerMiddleware
 from protogen_delta.handlers.dialogue_archive import (
     ArchiveIncomingMiddleware,
     ArchiveOutgoingMiddleware,
-    archive_edit,
 )
 from protogen_delta.handlers.documents import create_document_router
 from protogen_delta.handlers.download import create_download_router
@@ -92,6 +93,7 @@ from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
 from protogen_delta.repositories.reminders import RemindersRepository
+from protogen_delta.repositories.reply_revisions import ReplyRevisionsRepository
 from protogen_delta.repositories.reply_supplements import ReplySupplementLimits
 from protogen_delta.repositories.stickers import StickersRepository
 from protogen_delta.repositories.user_facts import UserFactsRepository
@@ -129,6 +131,7 @@ from protogen_delta.services.proactive import ProactiveConfig, ProactiveMessenge
 from protogen_delta.services.public_github import PublicGithubReader
 from protogen_delta.services.release_journal import ReleaseJournal
 from protogen_delta.services.reminders import ReminderService
+from protogen_delta.services.reply_revisions import ReplyRevisions
 from protogen_delta.services.reply_supplements import ReplySupplements
 from protogen_delta.services.response_configuration import load_response_configuration
 from protogen_delta.services.response_engine import ResponseEngine
@@ -335,8 +338,6 @@ async def main() -> None:
         dispatcher.edited_message.outer_middleware(
             ArchiveIncomingMiddleware(dialogue_archive, input_operations)
         )
-        if settings.dialogue_archive_user_ids:
-            dispatcher.edited_message.register(archive_edit)
         dispatcher.message.outer_middleware(
             UserStatisticsMiddleware(
                 statistics_repository, user_states, input_operations
@@ -739,10 +740,29 @@ async def main() -> None:
             ),
         )
 
+        reply_revisions = ReplyRevisions(
+            ReplyRevisionsRepository(settings.data_dir), response_engine, bot
+        )
+
+        async def edited_text(message: Message, **data: Any) -> None:
+            ticket = input_ticket(data)
+            if ticket is not None and not input_operations.start_memory(ticket):
+                return
+            update = data.get("event_update")
+            if not isinstance(update, Update):
+                return
+            try:
+                await reply_revisions.edited(message, update.update_id)
+            except Exception:
+                logger.warning("Не удалось обновить ответ на исправленное сообщение")
+
+        dispatcher.edited_message.outer_middleware(SenderMiddleware())
+        dispatcher.edited_message.register(edited_text)
         input_batches = InputBatchMiddleware(
             response_engine,
             input_operations,
             delivery_ledger,
+            revisions=reply_revisions,
             bucket=MessageTokenBucket(
                 refill_seconds=(
                     max(2.5, settings.rate_limit_seconds)

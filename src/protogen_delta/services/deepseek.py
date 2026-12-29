@@ -9,7 +9,7 @@ from collections.abc import Collection, Sequence
 from copy import copy
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from openai import (
     APIConnectionError,
@@ -127,6 +127,13 @@ class ImageInput:
     data: bytes
     mime_type: str
     label: str = "изображение"
+    detail: Literal["auto", "low", "high"] = "auto"
+
+    def image_url(self) -> dict[str, str]:
+        value = {"url": self.data_url()}
+        if self.detail != "auto":
+            value["detail"] = self.detail
+        return value
 
     def data_url(self) -> str:
         """Преобразовать байты изображения в data URL для DeepSeek API."""
@@ -384,8 +391,7 @@ class DeepSeekService:
         started_at = perf_counter()
         content: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
         content.extend(
-            {"type": "image_url", "image_url": {"url": image.data_url()}}
-            for image in images
+            {"type": "image_url", "image_url": image.image_url()} for image in images
         )
         try:
             response = await self._complete(
@@ -513,9 +519,7 @@ class DeepSeekService:
             content.extend(
                 {
                     "type": "image_url",
-                    "image_url": {
-                        "url": image.data_url(),
-                    },
+                    "image_url": image.image_url(),
                 }
                 for image in images
             )
@@ -604,9 +608,7 @@ class DeepSeekService:
                         ),
                     }
                 )
-                content.append(
-                    {"type": "image_url", "image_url": {"url": image.data_url()}}
-                )
+                content.append({"type": "image_url", "image_url": image.image_url()})
         try:
             response = await self._complete(
                 client=self._client.with_options(timeout=60.0, max_retries=0),

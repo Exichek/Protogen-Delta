@@ -55,6 +55,8 @@ class UserStateRepository:
         emotions_updated_at: float,
         roleplay_active: bool,
         roleplay_configuration: str = "male",
+        user_gender: str = "",
+        roleplay_user_gender: str = "",
         roleplay_character: str = "",
         roleplay_fetishes: tuple[str, ...] = (),
         roleplay_preferences: str = "",
@@ -84,6 +86,8 @@ class UserStateRepository:
             emotions_updated_at=emotions_updated_at,
             roleplay_active=roleplay_active,
             roleplay_configuration=roleplay_configuration,
+            user_gender=user_gender,
+            roleplay_user_gender=roleplay_user_gender,
             roleplay_character=roleplay_character,
             roleplay_fetishes=roleplay_fetishes,
             roleplay_preferences=roleplay_preferences,
@@ -202,7 +206,7 @@ class UserStateRepository:
                         history_updated_at,
                         emotional_memory,
                         habits,
-                        delta_default_profile
+                        delta_default_profile, user_gender, roleplay_user_gender
                     FROM {table}
                     WHERE {where}
                     """,
@@ -258,6 +262,8 @@ class UserStateRepository:
             emotional_memory,
             habits,
             delta_default_profile,
+            user_gender,
+            roleplay_user_gender,
         ) = row
 
         age_restricted = bool(age_restricted) or restricted
@@ -290,6 +296,8 @@ class UserStateRepository:
             emotions_updated_at=emotions_updated_at,
             roleplay_active=bool(roleplay_active) and not age_restricted,
             roleplay_configuration=roleplay_configuration,
+            user_gender=user_gender,
+            roleplay_user_gender=roleplay_user_gender,
             roleplay_character=roleplay_character,
             roleplay_fetishes=self._decode_fetishes(roleplay_fetishes),
             roleplay_preferences=roleplay_preferences,
@@ -321,6 +329,8 @@ class UserStateRepository:
         emotions_updated_at: float,
         roleplay_active: bool,
         roleplay_configuration: str = "male",
+        user_gender: str = "",
+        roleplay_user_gender: str = "",
         roleplay_character: str = "",
         roleplay_fetishes: tuple[str, ...] = (),
         roleplay_preferences: str = "",
@@ -370,6 +380,7 @@ class UserStateRepository:
                     "outgoing_id": turn.outgoing_id,
                     "outgoing_chat_id": turn.outgoing_chat_id,
                     "outside_roleplay": turn.outside_roleplay,
+                    "source_key": turn.source_key,
                     "initiative_reason": (
                         turn.initiative_reason[:300] if turn.proactive else ""
                     ),
@@ -493,7 +504,8 @@ class UserStateRepository:
                     ),
                 )
                 connection.execute(
-                    f"UPDATE {table} SET emotional_memory=?,habits=?,delta_default_profile=? WHERE {where}",
+                    f"UPDATE {table} SET emotional_memory=?,habits=?,delta_default_profile=?,"
+                    f"user_gender=?,roleplay_user_gender=? WHERE {where}",
                     (
                         emotions.memory.encode(),
                         relationship.habits.encode(),
@@ -501,6 +513,12 @@ class UserStateRepository:
                             AppearanceProfile.decode(delta_default_profile)
                             or AppearanceProfile()
                         ).encode(),
+                        user_gender if user_gender in {"male", "female"} else "",
+                        (
+                            roleplay_user_gender
+                            if roleplay_user_gender in {"male", "female"}
+                            else ""
+                        ),
                         *key,
                     ),
                 )
@@ -587,6 +605,8 @@ class UserStateRepository:
                     row[1] for row in connection.execute(f"PRAGMA table_info({table})")
                 }
                 for name, declaration in (
+                    ("user_gender", "TEXT NOT NULL DEFAULT ''"),
+                    ("roleplay_user_gender", "TEXT NOT NULL DEFAULT ''"),
                     ("age_restricted", "INTEGER NOT NULL DEFAULT 0"),
                     ("delta_reference_restricted", "INTEGER NOT NULL DEFAULT 0"),
                     ("roleplay_stopword", "TEXT NOT NULL DEFAULT 'стоп'"),
@@ -723,6 +743,7 @@ class UserStateRepository:
                 ),
                 technical_topic_closed=item.get("technical_topic_closed") is True,
                 outside_roleplay=item.get("outside_roleplay") is True,
+                source_key=str(item.get("source_key") or "")[:160],
                 outgoing_chat_id=(
                     item["outgoing_chat_id"]
                     if type(item.get("outgoing_chat_id")) is int

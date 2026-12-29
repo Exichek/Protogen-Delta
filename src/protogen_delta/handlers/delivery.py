@@ -22,6 +22,7 @@ from protogen_delta.core.message_utils import (
 from protogen_delta.core.reaction_receipt import delivered_parts, reaction_receipt
 from protogen_delta.core.reply_capture import current_reply_capture
 from protogen_delta.core.reply_formatting import format_reply_parts
+from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.services.message_reactions import MessageReactionService
 from protogen_delta.services.response_engine import ReplyDelivery
 from protogen_delta.services.stickers import ContextualStickerService
@@ -109,7 +110,9 @@ def create_reply_delivery(
                     await sleep(reply_delay_seconds(chunk))
                 if format_capabilities:
                     text, entities = format_capability_headings(chunk)
-                    await message.answer(text, entities=entities, parse_mode=None)
+                    result = await message.answer(
+                        text, entities=entities, parse_mode=None
+                    )
                 else:
                     text, entities = formatted[index]
                     if entities:
@@ -126,7 +129,16 @@ def create_reply_delivery(
                         and result.message_id > 0
                     ):
                         delivered_parts.set((*parts, result.message_id))
+                revision = current_revision.get()
+                if revision is not None and isinstance(result, Message):
+                    revision.sent.append(result.message_id)
+                    if revision.record is not None:
+                        await revision.record(result.message_id)
                 sent += 1
+            revision = current_revision.get()
+            if revision is not None and revision.changed:
+                outcome = "sent"
+                return
             gif_service = current_face_gifs.get()
             gif_sent = False
             if gif_service is not None and user_id is not None and sent:

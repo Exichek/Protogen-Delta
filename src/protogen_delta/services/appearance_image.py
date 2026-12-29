@@ -32,7 +32,9 @@ def prepare_appearance_image(data: bytes) -> ImageInput:
         raise ValueError(
             "Не удалось прочитать картинку. Выбери JPEG, PNG или WebP."
         ) from error
-    return ImageInput(output.getvalue(), "image/jpeg", "референс облика из Mini App")
+    return ImageInput(
+        output.getvalue(), "image/jpeg", "референс облика из Mini App", detail="high"
+    )
 
 
 def prepare_appearance_upload(data: bytes) -> tuple[ImageInput, str]:

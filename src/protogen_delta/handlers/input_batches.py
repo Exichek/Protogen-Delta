@@ -26,12 +26,14 @@ from protogen_delta.core.reply_capture import (
     current_reply_capture,
     current_reply_sources,
 )
+from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.handlers.delivery import show_typing
 from protogen_delta.handlers.reply_context import telegram_reply_context
 from protogen_delta.handlers.rp import is_roleplay_stop_message
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
 from protogen_delta.services.delivery_ledger import DeliveryOperation, current_delivery
 from protogen_delta.services.dialogue_archive import current_archive_message
+from protogen_delta.services.reply_revisions import ReplyRevisions
 from protogen_delta.services.response_engine import (
     ReplyDelivery,
     ResponseBusyError,
@@ -91,6 +93,7 @@ class InputBatchMiddleware(BaseMiddleware):
         bucket: MessageTokenBucket | None = None,
         quiet_seconds: float = 1.8,
         max_wait_seconds: float = 6,
+        revisions: ReplyRevisions | None = None,
     ) -> None:
         if not 0 < quiet_seconds <= max_wait_seconds <= 30:
             raise ValueError("Некорректное окно сбора сообщений")
@@ -105,6 +108,7 @@ class InputBatchMiddleware(BaseMiddleware):
         self._count = 0
         self._workers: set[asyncio.Task[None]] = set()
         self._closed = False
+        self._revisions = revisions
 
     def snapshot(self) -> OperationSnapshot:
         """Показать занятость очереди без текста, имён и идентификаторов."""
@@ -210,6 +214,9 @@ class InputBatchMiddleware(BaseMiddleware):
         """Запустить прежний обработчик в его контексте, перехватив только обращение к модели."""
         if item.ticket is not None and not self._operations.is_current(item.ticket):
             return
+
+        if self._revisions is not None:
+            item.message = self._revisions.latest(item.message)
 
         def capture(
             owner: int, text: str, deliver: ReplyDelivery, options: dict[str, Any]
@@ -365,6 +372,33 @@ class InputBatchMiddleware(BaseMiddleware):
         token = current_delivery.set(primary)
         archive_token = current_archive_message.set(primary.key if primary else None)
         capture_token = current_reply_capture.set(None)
+        revision_token = None
+        delivery = parts[-1][1].deliver
+        if (
+            self._revisions is not None
+            and primary is not None
+            and queue.owner == queue.chat
+            and all(
+                item.message.text is not None
+                and not item.message.forward_origin
+                and not part.options.get("images")
+                and not part.options.get("attachment_text")
+                for item, part in parts
+            )
+            and len({item.message.message_id for item, _ in parts}) == len(parts)
+        ):
+            revision = await self._revisions.begin(
+                primary.key,
+                queue.owner,
+                queue.chat,
+                [
+                    {"id": item.message.message_id, "text": part.text}
+                    for item, part in parts
+                ],
+                text,
+            )
+            revision_token = current_revision.set(revision)
+            delivery = self._revisions.delivery(queue.owner, revision, delivery)
         sources_token = current_reply_sources.set(
             tuple(
                 ReplySource(
@@ -403,12 +437,14 @@ class InputBatchMiddleware(BaseMiddleware):
                 while True:
                     try:
                         await self._engine.respond_and_deliver(
-                            queue.owner, text, parts[-1][1].deliver, **options
+                            queue.owner, text, delivery, **options
                         )
                         break
                     except ResponseBusyError:
                         await asyncio.sleep(0.1)
         finally:
+            if revision_token is not None:
+                current_revision.reset(revision_token)
             current_reply_sources.reset(sources_token)
             current_reply_capture.reset(capture_token)
             current_archive_message.reset(archive_token)

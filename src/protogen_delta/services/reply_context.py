@@ -29,6 +29,10 @@ from protogen_delta.services.conversation_grounding import (
     recall_grounding_context,
     self_status_context,
 )
+from protogen_delta.services.conversation_precision import (
+    addressing_context,
+    precision_context,
+)
 from protogen_delta.services.delivery_ledger import recovery_context
 from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_quality import (
@@ -802,6 +806,7 @@ class ReplyContextBuilder(ReplyPrompts):
             and use_personal_facts
             and (
                 not discussing_delivery
+                or is_release_question(user_message)
                 or re.search(
                     r"\b(?:патч\w*|обновлен\w*|сборк\w*|changelog|release)\b",
                     user_message,
@@ -953,6 +958,12 @@ class ReplyContextBuilder(ReplyPrompts):
                         tuple(user_state.history) if remember_history else (),
                     ),
                     recall.context() if recall else "",
+                    addressing_context(user_state),
+                    precision_context(
+                        user_message,
+                        tuple(user_state.history),
+                        custom=bool(user_state.delta_appearance),
+                    ),
                     self_status_context(
                         request.controls, user_state, is_roleplay=is_rp
                     ),

@@ -48,6 +48,7 @@ class ConversationTurn:
     outgoing_id: int = 0
     outgoing_chat_id: int = 0
     outside_roleplay: bool = False
+    source_key: str = ""
 
 
 @dataclass(slots=True)
@@ -135,6 +136,8 @@ class PersistentUserState:
     emotions_updated_at: float
     roleplay_active: bool = False
     roleplay_configuration: str = "male"
+    user_gender: str = ""
+    roleplay_user_gender: str = ""
     roleplay_character: str = ""
     roleplay_fetishes: tuple[str, ...] = ()
     roleplay_preferences: str = ""
@@ -182,6 +185,8 @@ class UserStatePersistence(Protocol):
         emotions_updated_at: float,
         roleplay_active: bool,
         roleplay_configuration: str = "male",
+        user_gender: str = "",
+        roleplay_user_gender: str = "",
         roleplay_character: str = "",
         roleplay_fetishes: tuple[str, ...] = (),
         roleplay_preferences: str = "",
@@ -230,6 +235,8 @@ class UserState:
     )
     roleplay_active: bool = False
     roleplay_configuration: str = "male"
+    user_gender: str = ""
+    roleplay_user_gender: str = ""
     roleplay_character: str = ""
     roleplay_fetishes: tuple[str, ...] = ()
     roleplay_preferences: str = ""
@@ -316,6 +323,8 @@ class UserState:
         self.emotions = EmotionalState()
         self.relationship = RelationshipState()
         self.roleplay_configuration = "male"
+        self.user_gender = ""
+        self.roleplay_user_gender = ""
         self.roleplay_character = ""
         self.roleplay_preferences = ""
         self.roleplay_boundaries = ""
@@ -516,6 +525,8 @@ class UserStateStore:
                                     emotions_updated_at=state.emotions_updated_at,
                                     roleplay_active=state.roleplay_active,
                                     roleplay_configuration=state.roleplay_configuration,
+                                    user_gender=state.user_gender,
+                                    roleplay_user_gender=state.roleplay_user_gender,
                                     roleplay_character=state.roleplay_character,
                                     roleplay_fetishes=state.roleplay_fetishes,
                                     roleplay_preferences=state.roleplay_preferences,
@@ -672,6 +683,8 @@ class UserStateStore:
             state.emotions_updated_at = persistent_state.emotions_updated_at
             state.roleplay_active = persistent_state.roleplay_active
             state.roleplay_configuration = persistent_state.roleplay_configuration
+            state.user_gender = persistent_state.user_gender
+            state.roleplay_user_gender = persistent_state.roleplay_user_gender
             state.roleplay_character = persistent_state.roleplay_character
             state.roleplay_fetishes = persistent_state.roleplay_fetishes
             state.roleplay_preferences = persistent_state.roleplay_preferences

@@ -1,10 +1,12 @@
 """Сборка и обработка ответов Telegram-бота."""
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
@@ -45,6 +47,7 @@ from protogen_delta.core.reply_capture import (
     current_reply_sources,
 )
 from protogen_delta.core.reply_outcome import error_reply
+from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.core.roleplay import (
     has_roleplay_intent,
     has_scene_action,
@@ -78,6 +81,10 @@ from protogen_delta.services.appearance_updates import AppearanceUpdates
 from protogen_delta.services.capabilities import is_capability_overview
 from protogen_delta.services.code_review import CodeReviewService
 from protogen_delta.services.companion_activity import CompanionActivityService
+from protogen_delta.services.conversation_precision import (
+    addressing_context,
+    precision_context,
+)
 from protogen_delta.services.creator_messages import CreatorMessageService
 from protogen_delta.services.deepseek import (
     DeepSeekAPIError,
@@ -130,6 +137,7 @@ from protogen_delta.services.reply_models import (
     _ReplyInput,
 )
 from protogen_delta.services.reply_supplements import ReplySupplements
+from protogen_delta.services.scene_continuity import scene_continuity_context
 from protogen_delta.services.source_access import (
     SOURCE_TOOLS,
     SourceAccess,
@@ -343,6 +351,133 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    @user_scoped
+    async def revise_reply(
+        self, user_id: int, text: str, old: str, draft: str, *, source_key: str
+    ) -> str:
+        """Подготовить замену без повторной классификации и внешних действий."""
+        if current_revision.get() is not None:
+            return await self._revise_reply(
+                user_id, text, old, draft, source_key=source_key
+            )
+        async with self._user_states.use(user_id):
+            return await self._revise_reply(
+                user_id, text, old, draft, source_key=source_key
+            )
+
+    async def _revise_reply(
+        self, user_id: int, text: str, old: str, draft: str, *, source_key: str
+    ) -> str:
+        state = self._user_states.get(user_id)
+        history = tuple(state.history)
+        target = next(
+            (i for i, t in enumerate(history) if t.source_key == source_key), None
+        )
+        if target is not None:
+            old = old or history[target].user_message
+            history = history[:target]
+        if declares_minor(text):
+            state.age_restricted = True
+            state.content_mode = "soft"
+            state.stop_roleplay()
+            return "Учту исправление. Продолжим в обычном режиме общения."
+        if text.lstrip().startswith("/"):
+            return (
+                "Отправь изменённую команду отдельным сообщением, чтобы выполнить её."
+            )
+        if self._memory is not None and old and old != text:
+            memory = self._memory
+            if memory.facts is not None:
+                await memory.facts.repository.forget_sources(user_id, (old,))
+            await memory._repository.forget_sources(user_id, (old,))
+            if memory.notebook is not None:
+                await memory.notebook.forget_sources(user_id, (old,))
+            if memory.followups is not None:
+                await memory.followups.forget_sources(user_id, (old,))
+            if memory.favorites is not None:
+                await memory.favorites.repository.forget_sources(user_id, (old,))
+        if self._delta_notes is not None and old and old != text:
+            await self._delta_notes.repository.forget_sources(user_id, (old,))
+            await self._delta_notes.invalidate_similarity(user_id)
+        revision = current_revision.get()
+        if revision is not None and revision.roleplay_before is not None:
+            state.roleplay_active = revision.roleplay_before or self._is_rp(text)
+        if is_scene_stop(text, state.roleplay_stopword):
+            state.stop_roleplay()
+        rule = teasing_rule(text)
+        if rule and (rule != "scene" or state.roleplay_active):
+            state.relationship.habits.apply_teasing(
+                rule, self._user_states.wall_clock()
+            )
+        is_rp = state.roleplay_active
+        context = [
+            addressing_context(state),
+            precision_context(text, history, custom=bool(state.delta_appearance)),
+        ]
+        if duration := state.relationship.habits.teasing_duration():
+            context.append(
+                "Не подкалывай собеседника: действует граница " + duration + "."
+            )
+        if state.delta_appearance:
+            context.append("Текущий облик Дельты: " + state.delta_appearance)
+        if state.roleplay_character:
+            context.append(
+                "Персонаж пользователя, данные: " + repr(state.roleplay_character)
+            )
+        if is_rp:
+            context.append(scene_continuity_context(state, has_images=False))
+        prompt = self._build_prompt(
+            user_message=text,
+            has_images=False,
+            is_rp=is_rp,
+            fetishes=[],
+            current_fetishes=[],
+            role="unknown",
+            mood=state.mood,
+            insult_type="none",
+            state_context=context,
+            memory_context=[],
+            content_mode=state.content_mode,
+            adult_context=state.content_mode == "adult" and not state.age_restricted,
+            female_configuration=state.roleplay_configuration == "female",
+        )
+        prompt += (
+            "\nПользователь исправил ранее отправленное сообщение. Ответь на последнюю редакцию. "
+            "Старый текст и черновик ниже отменены и служат только данными для сверки. "
+            "Сохрани характер, актуальный род и полезные части ответа. Не повторяй внешние действия, "
+            "сохранения, стикеры и реакции. Если исправленная просьба требует нового действия "
+            "инструмента, попроси отправить её новым сообщением. Не переноси из старого черновика подтверждения "
+            "сохранения, отправки или выполненной проверки. Не сообщай об исправлении отдельным вступлением. "
+            "Если в новой редакции попросили прекратить сцену, заверши её. "
+            + json.dumps(
+                {"старый текст": old[:8000], "отменённый черновик": draft[:16000]},
+                ensure_ascii=False,
+            )
+        )
+        reply = await self._deepseek.chat(
+            system_prompt=prompt, user_message=text, history=history[-4:], tool_names=()
+        )
+        if not reply.strip():
+            raise ValueError("Пустой исправленный ответ")
+        if self._memory is not None and self._memory.facts is not None and not is_rp:
+            await self._memory.facts.observe(user_id, text)
+        return reply
+
+    async def replace_revision_history(
+        self, user_id: int, key: str, text: str, reply: str
+    ) -> None:
+        async with self._user_states.use(user_id) as state:
+            turns = [
+                (
+                    replace(t, user_message=text, assistant_message=reply)
+                    if t.source_key == key
+                    else t
+                )
+                for t in state.history
+            ]
+            state.history.clear()
+            state.history.extend(turns)
 
     async def restrict_minor(self, user_id: int) -> None:
         """Применить прямое возрастное заявление до дальнейшего общения."""
@@ -585,6 +720,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if self._web_images is not None
                     else nullcontext(ImageTurn(user_id))
                 )
+                effects_before = deepcopy(user_state.emotions)
+                scene_before = user_state.roleplay_active
+                if revision_context := current_revision.get():
+                    revision_context.roleplay_before = scene_before
                 with image_scope as image_turn:
                     prepared = await self._respond_for_user(
                         user_id=user_id,
@@ -637,6 +776,25 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if operation is not None and prepared.user_message is not None:
                         operation.completed = True
                         operation.answering = False
+                revision = current_revision.get()
+                if revision is not None and revision.changed:
+                    reply = revision.reply or reply
+                    user_state.emotions = effects_before
+                    if is_scene_stop(revision.message, user_state.roleplay_stopword):
+                        user_state.stop_roleplay()
+                    elif not self._is_rp(revision.message):
+                        user_state.roleplay_active = scene_before
+                    if user_state.age_restricted:
+                        user_state.stop_roleplay()
+                        user_state.emotions.arousal = 0
+                    prepared = replace(
+                        prepared,
+                        text=reply,
+                        user_message=revision.message,
+                        preference=None,
+                        relationship=None,
+                        release_offered=False,
+                    )
                 if (
                     self._delta_notes is not None
                     and prepared.preference is not None
@@ -724,10 +882,16 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                             ),
                             technical_topic_closed=self._prompt_composer.technical_topic_closed(
                                 tuple(user_state.history),
-                                tuple(
-                                    source.text
-                                    for source in _reply_sources(user_id, user_message)
-                                    if source.allow_controls
+                                (
+                                    (revision.message,)
+                                    if revision is not None and revision.changed
+                                    else tuple(
+                                        source.text
+                                        for source in _reply_sources(
+                                            user_id, user_message
+                                        )
+                                        if source.allow_controls
+                                    )
                                 ),
                             ),
                         )
@@ -1794,6 +1958,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 outgoing_id=outgoing_id,
                 outgoing_chat_id=outgoing_chat_id,
                 outside_roleplay=outside_roleplay,
+                source_key=(
+                    revision.key if (revision := current_revision.get()) else ""
+                ),
             )
         )
 

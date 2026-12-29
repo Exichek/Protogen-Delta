@@ -399,3 +399,29 @@ def test_transcriber_close_delegates_to_inference() -> None:
     transcriber = SpeechTranscriber(inference=cast(SpeechInference, inference))
     asyncio.run(transcriber.close())
     inference.close.assert_awaited_once()
+
+
+def test_cleanup_retries_only_transient_windows_directory_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        client = WhisperProcess()
+        locked = PermissionError("cwd still held")
+        setattr(locked, "winerror", 32)
+        directory = Mock()
+        directory.cleanup.side_effect = [locked, None]
+        client._directory = directory
+        monkeypatch.setattr(process_module.sys, "platform", "win32")
+        await client.close()
+        assert directory.cleanup.call_count == 2 and client._directory is None
+        client = WhisperProcess()
+        denied = PermissionError("permanent access denial")
+        setattr(denied, "winerror", 5)
+        directory = Mock()
+        directory.cleanup.side_effect = denied
+        client._directory = directory
+        with pytest.raises(PermissionError, match="permanent"):
+            await client.close()
+        assert directory.cleanup.call_count == 1
+
+    asyncio.run(scenario())

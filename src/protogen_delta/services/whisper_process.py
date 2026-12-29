@@ -195,8 +195,21 @@ class WhisperProcess:
                         await process.stdin.wait_closed()
         finally:
             if self._directory is not None:
-                self._directory.cleanup()
-                self._directory = None
+                for attempt in range(6):
+                    try:
+                        self._directory.cleanup()
+                    except PermissionError as error:
+                        # Windows may retain the child's cwd briefly after wait().
+                        if (
+                            sys.platform != "win32"
+                            or getattr(error, "winerror", None) != 32
+                            or attempt == 5
+                        ):
+                            raise
+                        await asyncio.sleep(0.05 * (attempt + 1))
+                    else:
+                        self._directory = None
+                        break
 
     async def close(self) -> None:
         await finish_operation(self._close())

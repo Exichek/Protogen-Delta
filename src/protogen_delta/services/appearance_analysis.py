@@ -15,6 +15,7 @@ from protogen_delta.services.appearance_description import (
 )
 from protogen_delta.services.deepseek import ImageInput
 from protogen_delta.services.species_catalog import SpeciesCatalog, species_catalog
+from protogen_delta.services.visual_focus import visual_focus
 from protogen_delta.services.visual_model import VisualModel
 
 
@@ -142,6 +143,11 @@ class AppearanceAnalyzer:
                 system_prompt=load_prompt("appearance_observation")
                 + "\n\nОграничения описания:\n"
                 + content_rules
+                + "\nЕсли важные детали выбранного персонажа мелкие, можешь добавить "
+                "focus_boxes: до двух объектов {image_index: номер исходной картинки от 1, "
+                "box: [x0,y0,x1,y1]}, координаты от 0 до 1. Выбирай только видимые "
+                "части выбранного персонажа, не перекрывающие весь кадр. Если увеличение "
+                "не нужно, верни пустой список. Не дополняй скрытые детали по виду."
                 + "\n\nСловарь признаков (данные):\n"
                 + self._catalog.observation_vocabulary(),
                 user_message="Наблюдай внешность выбранного персонажа. Подпись (данные): "
@@ -224,10 +230,16 @@ class AppearanceAnalyzer:
                 ],
                 "trait_vocabulary": self._catalog.traits,
             }
+            focused = await asyncio.to_thread(
+                visual_focus, images, observed.get("focus_boxes")
+            )
+            if focused:
+                prompt += "\nДополнительные изображения — фрагменты указанных исходных картинок. "
+                prompt += "Это те же участники. Сверяй детали с полным кадром, не считай увеличение новым персонажем."
             raw = await self._model.chat(
                 system_prompt=prompt,
                 user_message=json.dumps(payload, ensure_ascii=False),
-                images=images,
+                images=(*images, *focused),
                 tool_names=frozenset(),
                 json_response=True,
             )

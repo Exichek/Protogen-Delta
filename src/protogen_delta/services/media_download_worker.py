@@ -7,6 +7,7 @@ import re
 import signal
 import socket
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -277,10 +278,40 @@ def download_one(
     }
     if youtube:
         options.update(youtube_options())
-        if cookies:
-            options["cookiefile"] = str(cookies)
-    with YoutubeDL(options) as downloader:
-        info = downloader.extract_info(url, download=False)
+    with ExitStack() as sessions:
+        downloader = sessions.enter_context(YoutubeDL(options))
+        try:
+            info = downloader.extract_info(url, download=False)
+        except Exception as error:
+            if not (
+                youtube
+                and cookies
+                and classify_failure(error) in {"login", "youtube_age", "youtube_bot"}
+            ):
+                raise
+            diagnostics.failure_code = None
+            downloader = sessions.enter_context(
+                YoutubeDL({**options, "cookiefile": str(cookies)})
+            )
+            info = downloader.extract_info(url, download=False)
+        else:
+            if (
+                youtube
+                and cookies
+                and diagnostics.failure_code in {"login", "youtube_age", "youtube_bot"}
+                and not (
+                    info
+                    and any(
+                        f.get("vcodec") not in {None, "none", "images"}
+                        for f in info.get("formats", [])
+                    )
+                )
+            ):
+                diagnostics.failure_code = None
+                downloader = sessions.enter_context(
+                    YoutubeDL({**options, "cookiefile": str(cookies)})
+                )
+                info = downloader.extract_info(url, download=False)
         if twitter and info and info.get("_type") == "playlist":
             # A post may contain several videos; playlist_items=1 already
             # selects one. Explicit /video/N links select their own entry.
