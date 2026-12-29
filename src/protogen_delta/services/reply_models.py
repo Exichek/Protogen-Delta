@@ -43,6 +43,7 @@ class PreparedReply:
     release_offered: bool = False
     preference: tuple[str, str] | None = None
     preference_generation: int | None = None
+    restrained: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +184,7 @@ class _MessageAnalysis:
     reasoning: bool = False
     change: RelationshipChange | None = None
     arousal_before: float = 0.0
+    restrained: bool = False
 
 
 @dataclass(frozen=True, slots=True)

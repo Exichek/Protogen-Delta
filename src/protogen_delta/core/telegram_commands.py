@@ -4,7 +4,13 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+)
 from aiogram.types import (
     BotCommand,
     BotCommandScopeChat,
@@ -49,14 +55,31 @@ def commands_for_mode(mode: ContentMode = "unselected") -> list[BotCommand]:
     return commands
 
 
-async def set_user_commands(bot: Bot, user_id: int, mode: ContentMode) -> None:
+def _menu_failure(error: TelegramAPIError) -> str:
+    if isinstance(error, TelegramForbiddenError):
+        return "forbidden"
+    if isinstance(error, TelegramRetryAfter):
+        return "rate_limited"
+    if isinstance(error, TelegramNetworkError):
+        return "network"
+    if isinstance(error, TelegramBadRequest):
+        if "chat not found" in error.message.casefold():
+            return "chat_not_found"
+        return "bad_request"
+    return "api_error"
+
+
+async def set_user_commands(bot: Bot, user_id: int, mode: ContentMode) -> str:
     """Обновить личное меню, не отправляя сообщений и не отменяя сохранение режима."""
     try:
         await bot.set_my_commands(
             commands_for_mode(mode), scope=BotCommandScopeChat(chat_id=user_id)
         )
-    except TelegramAPIError:
-        logger.warning("Не удалось обновить меню команд пользователя %s", user_id)
+    except TelegramAPIError as error:
+        reason = _menu_failure(error)
+        logger.warning("Не удалось обновить меню команд reason=%s", reason)
+        return reason
+    return "updated"
 
 
 async def set_commands(bot: Bot, mini_app_url: str | None = None) -> None:

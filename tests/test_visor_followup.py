@@ -79,6 +79,9 @@ def test_panel_is_not_http_error_or_another_character() -> None:
         "У тебя на сайте 404 сбоку",
         "Это его круг с 404?",
         "Код 404",
+        "Какой у тебя значок на панели задач?",
+        "На сайте у тебя что написано сбоку?",
+        "Что у него за надпись у уха?",
         "«А для чего круг с 404 сбоку?»",
         "Этот шарф мягкий?",
     ]:
@@ -86,6 +89,7 @@ def test_panel_is_not_http_error_or_another_character() -> None:
     assert "щёчная панель" in composer.visor_followup(
         "Что у тебя за круг с 404?", [], 42
     )
+    assert "404" in composer.visor_followup("А что у тебя написано возле уха?", [], 42)
     assert "Глянец" in composer.visor_followup("Твой визор мягкий?", [], 42)
     assert "функциональный рот" in composer.visor_followup(
         "А как ты пьёшь чай?", recent, 42

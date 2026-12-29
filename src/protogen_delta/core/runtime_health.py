@@ -42,6 +42,8 @@ class RuntimeHealth:
             "archives",
             "inputs",
             "supplements",
+            "menus",
+            "initiative",
         }:
             raise ValueError("Неизвестная подсистема диагностики")
         self._diagnostics[name] = snapshot

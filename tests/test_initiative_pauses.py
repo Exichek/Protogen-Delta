@@ -103,6 +103,7 @@ def test_sent_fingerprints_survive_lost_history_and_are_scoped(tmp_path: Path) -
         assert not await service.run_once()
         model.chat.assert_awaited_once()
         bot.send_message.assert_not_awaited()
+        assert service.snapshot()["repeat"] == 1
         with closing(sqlite3.connect(tmp_path / "memories.db")) as db:
             assert (
                 db.execute(
@@ -155,6 +156,7 @@ def test_failed_delivery_does_not_remember_signature(tmp_path: Path) -> None:
             method=SendMessage(chat_id=7, text="x"), message="failed"
         )
         assert not await service.run_once()
+        assert service.snapshot()["delivery_error"] == 1
         assert not await repo.repeats_sent(7, MESSAGE, now[0])
 
     asyncio.run(run())

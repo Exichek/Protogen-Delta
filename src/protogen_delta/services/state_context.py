@@ -76,11 +76,17 @@ def build_state_context(
     in_scene: bool = True,
     show_system: bool = False,
     include_sources: bool = True,
+    restrained: bool = False,
     dialogue_at: float | None = None,
 ) -> list[str]:
     """Собрать значимые описания накопленных эмоций и отношений."""
     context: list[str] = []
 
+    if restrained:
+        context.append(
+            "Ответь в своей манере, но сейчас без шуток и подколов. "
+            "Смех или смайлик в такой реплике может быть нервным. Не приписывай человеку причину."
+        )
     memory = user_state.emotions.memory
     if memory.events or show_system:
         context.append(
@@ -103,7 +109,7 @@ def build_state_context(
             context.append(
                 "Интерес в накопленном фоне выраженный: можно предложить конкретную идею по теме."
             )
-        if memory.joy >= 0.60:
+        if memory.joy >= 0.60 and not restrained:
             context.append(
                 "Радость в накопленном фоне выраженная: допустимы тёплая короткая реакция и лёгкая шутка."
             )
@@ -154,6 +160,8 @@ def build_state_context(
                 recent = [item]
                 break
         for event in recent:
+            if restrained and event.kind in {"play", "progress"}:
+                break
             tone = _RECENT_TONE.get(event.kind)
             if event.kind in {"repair", "progress"}:
                 earlier = next(

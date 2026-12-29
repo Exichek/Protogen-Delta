@@ -14,6 +14,8 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, ReactionTypeEmoji
 
+from protogen_delta.core.conversation_tone import restrained_turn
+from protogen_delta.core.reaction_receipt import restrained_delivery
 from protogen_delta.core.reply_capture import current_reply_sources
 from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.user_state import UserState, UserStateStore
@@ -47,6 +49,8 @@ def choose_message_reaction(text: str, reply: str, state: UserState) -> str | No
     if _NEGATIVE.search(visible):
         if re.search(r"\b(?:сочувствую|жаль|поддерж\w*|рядом|обнимаю)\b", answer, re.I):
             return "😢" if warmth >= 0.1 or memory.sadness >= 0.1 else None
+        return None
+    if restrained_delivery.get() or restrained_turn(visible):
         return None
     if state.emotions.irritation >= 0.6 or state.mood == "angry":
         return None

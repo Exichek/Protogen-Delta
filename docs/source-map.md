@@ -98,3 +98,5 @@ services/release_journal.py. Условия подходящего момент�
 services/reply_context.py, подтверждение после доставки — в
 services/response_engine.py и services/proactive.py.
 Правила и ограничения описаны в docs/release-awareness.md.
+
+[Проверка общения и диагностика](dialogue-acceptance.md) описывает выбор мимики при серьёзной беседе, проверку повторной доставки, счётчики инициативы и меню.

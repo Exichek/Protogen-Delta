@@ -4,12 +4,12 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
 (async()=>{
   const browser=await chromium.launch({channel:process.env.MINIAPP_BROWSER_CHANNEL||undefined});
   try {
-    let arousal=80;
+    let arousal=80, calm=false;
     const page=await browser.newPage({viewport:{width:375,height:700}});
     await page.route("https://delta.test/**",async route=>{
       const path=new URL(route.request().url()).pathname;
       if(path==="/")return route.fulfill({contentType:"text/html",body:readMiniAppHtml()});
-      if(path==="/api/memory")return route.fulfill({json:{entries:[{label:"Общий момент",value:"Маяк"}],levels:{"интерес":45},arousal,events:[],articles:true}});
+      if(path==="/api/memory")return route.fulfill({json:{entries:[{label:"Общий момент",value:"Маяк"}],levels:{"интерес":45},calm_face:calm,arousal,events:[],articles:true}});
       if(path==="/api/memory/articles"){
         assert.deepEqual(route.request().postDataJSON(),{enabled:false});
         return route.fulfill({json:{enabled:false}});
@@ -29,6 +29,12 @@ const {readMiniAppHtml}=require("./miniapp_fixture.cjs");
     const face=page.locator("main > header > .delta-face");
     await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='curious');
     assert.equal(await face.getAttribute("data-emotion"),"curious");
+    for (const [quiet, expected] of [[true, "calm"], [false, "curious"]]) {
+      calm=quiet;
+      await page.locator("#delta-refresh").click();
+      await page.waitForFunction(key=>document.querySelector(".delta-face").dataset.emotion===key,expected);
+      assert.equal(await page.locator("#delta-feeling").textContent(),"Сейчас — интерес");
+    }
     for(const width of [320,375,560]){
       await page.setViewportSize({width,height:700});
       const box=await face.boundingBox(), title=await page.locator("header h1").boundingBox();

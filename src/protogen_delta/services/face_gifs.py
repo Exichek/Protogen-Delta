@@ -16,7 +16,9 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import FSInputFile, Message
 
+from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.face_gifs import FACE_GIF_PREFIX, face_gif_receipt
+from protogen_delta.core.reaction_receipt import restrained_delivery
 from protogen_delta.core.reply_capture import (
     current_reply_capture,
     current_reply_sources,
@@ -77,14 +79,11 @@ def choose_face_emotion(text: str, reply: str) -> FaceEmotion | None:
     )
     if not visible or _DECLINE.search(context):
         return None
+    quiet = restrained_delivery.get() or restrained_turn(context)
     for emotion, pattern in _PATTERNS:
+        if quiet and emotion != "sad":
+            continue
         if re.search(pattern, visible, re.I):
-            if emotion in {"happy", "laugh"} and re.search(
-                r"\b(?:не смешно|мне грустно|умер\w*|потерял\w*|болею)\b",
-                context,
-                re.I,
-            ):
-                continue
             return emotion
     return None
 

@@ -19,6 +19,7 @@ from protogen_delta.core.conversation_safety import (
     reference_is_child,
 )
 from protogen_delta.core.conversation_threads import clarified_plan
+from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.delta_notes import notes_scope
 from protogen_delta.core.face_gifs import own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
@@ -30,6 +31,7 @@ from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.reaction_receipt import (
     delivered_parts,
     reaction_receipt_scope,
+    restrained_delivery,
     with_reaction_receipt,
 )
 from protogen_delta.core.recall_evidence import (
@@ -629,6 +631,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         )
                     if operation is not None and prepared.error:
                         operation.failed = True
+                    restrained_delivery.set(prepared.restrained)
                     with error_reply(prepared.error), outgoing_kind("dialogue"):
                         await deliver(reply)
                     if operation is not None and prepared.user_message is not None:
@@ -1002,7 +1005,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             result = recall.check(result)
         prepared = await self._postprocess_reply(request, gates, analysis, result)
         return replace(
-            prepared, release_offered=context.release_offered and not prepared.error
+            prepared,
+            restrained=analysis.restrained,
+            release_offered=context.release_offered and not prepared.error,
         )
 
     async def _apply_reply_gates(
@@ -1252,6 +1257,21 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 ),
             )
 
+        restrained = (
+            not is_rp
+            and not user_state.roleplay_active
+            and restrained_turn(
+                "\n".join(request.controls),
+                (
+                    tuple(user_state.history)
+                    if request.remember_history and use_personal_facts
+                    else ()
+                ),
+                user_id,
+            )
+        )
+        if restrained and mood == "playful":
+            mood = user_state.mood = "neutral"
         arousal_before = user_state.emotions.arousal
         change = apply_interaction_effects(
             user_state,
@@ -1309,6 +1329,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             favorite,
             reasoning,
             arousal_before=arousal_before,
+            restrained=restrained,
         )
         if request.boundary_changed:
             return analysis

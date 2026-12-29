@@ -21,7 +21,9 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       throw error;
     }
   };
-  const setFace = mood => window.DeltaFace?.setMood(mood);
+  const setFace = (mood, calm) => window.DeltaFace?.setMood(
+    calm && ["радость", "интерес"].includes(mood) ? "спокойствие" : mood
+  );
   const renderArousal = value => {
     const available = Number.isFinite(value);
     document.querySelector('#delta-arousal').hidden = !available;
@@ -31,7 +33,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     document.querySelector('#delta-arousal-value').textContent = percent + '%';
   };
   const render = p => {
-    setFace(p.dominant_emotion);
+    setFace(p.dominant_emotion, p.calm_face);
     renderArousal(p.arousal);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
     document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
@@ -476,7 +478,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       const levels=Object.entries(data.levels).sort((a,b)=>b[1]-a[1]);
       const dominant=levels[0]?.[1]>0?levels[0][0]:"спокойствие";
       document.querySelector("#delta-feeling").textContent="Сейчас — "+dominant;
-      setFace(dominant);
+      setFace(dominant, data.calm_face);
       renderArousal(data.arousal);
       const bond=document.querySelector("#delta-relationship"), relation=data.relationship;
       if(bond){

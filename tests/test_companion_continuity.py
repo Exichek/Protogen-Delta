@@ -95,3 +95,16 @@ def test_mood_links_have_a_cause_and_silence_only_softens() -> None:
     assert all(
         a <= b for a, b in zip((memory.joy, memory.sadness, memory.anxiety), old)
     )
+
+
+def test_direct_no_scene_request_overrides_automatic_start() -> None:
+    from protogen_delta.core.roleplay import has_roleplay_intent, has_scene_action
+
+    assert casual_affection("*аккуратно чешу за ухом*")
+    assert not has_scene_action(
+        "*перебираю шерсть на макушке* Просто посидим, без сцены."
+    )
+    assert not has_roleplay_intent("Давай без РП, просто поболтаем.")
+    assert not has_roleplay_intent("Он сказал «давай РП»")
+    assert has_scene_action("*достаю меч* Он сказал «без сцены».")
+    assert has_roleplay_intent("Давай начнём РП")

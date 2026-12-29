@@ -2,6 +2,8 @@
 
 import re
 
+from protogen_delta.services.turn_contract import unquoted_control_text
+
 _SCENE = r"(?:rp|рп|сцен[ау]|сценк[ау]|ролку|ролевую\s+игру)"
 STOP_PATTERN = re.compile(
     r"^\s*(?:давай\s+)?(?:стоп\s*[,!;:—–-]\s*)?(?:"
@@ -60,7 +62,7 @@ def has_roleplay_action(text: str) -> bool:
 
 # Распознаём весь жест, чтобы «обнял и достал меч» оставалось сюжетным ходом.
 _GESTURE = re.compile(
-    r"(?:(?:нежно|мягко|крепко|тихо(?:нько)?|слегка|осторожно|сонно|улыбаясь)\s+)?(?:"
+    r"(?:(?:нежно|мягко|крепко|тихо(?:нько)?|слегка|осторожно|аккуратно|сонно|улыбаясь)\s+)?(?:"
     r"(?:обнимаю|обнял[аи]?|приобнял[аи]?|приобнимаю)(?:\s+тебя)?|"
     r"(?:глажу|погладил[аи]?)(?:\s+тебя)?\s+по\s+(?:голове|головке|ушам|спине|шерсти)|"
     r"(?:чешу|почесал[аи]?|почёсываю|почесываю)(?:\s+тебя)?\s+за\s+уш(?:ком|ками|ами)|"
@@ -87,8 +89,24 @@ def casual_affection(text: str) -> bool:
     return bool(gestures) and all(_GESTURE.fullmatch(part) for part in gestures)
 
 
+def _declines_scene(text: str) -> bool:
+    """Явное ограничение на начало сцены вне цитат, кода и самих действий."""
+    direct = re.sub(r"\*[^*\n]+\*", " ", unquoted_control_text(text))
+    return bool(
+        re.search(
+            r"\b(?:без (?:сцены|рп|rp|ролки|отыгрыша)|не (?:хочу|надо|начинай|давай) (?:сцен[уы]|рп|rp|ролку))\b",
+            direct,
+            re.I,
+        )
+    )
+
+
 def has_scene_action(text: str) -> bool:
-    return has_roleplay_action(text) and not casual_affection(text)
+    return (
+        has_roleplay_action(text)
+        and not casual_affection(text)
+        and not _declines_scene(text)
+    )
 
 
 def user_will_start_scene(text: str) -> bool:
@@ -104,7 +122,9 @@ def user_will_start_scene(text: str) -> bool:
 
 def has_roleplay_intent(text: str) -> bool:
     """Распознать явное предложение начать RP без действия в звёздочках."""
-    match = INTENT_PATTERN.search(text)
+    if _declines_scene(text):
+        return False
+    match = INTENT_PATTERN.search(unquoted_control_text(text))
     return match is not None and not re.search(r"\bне\s*$", text[: match.start()], re.I)
 
 

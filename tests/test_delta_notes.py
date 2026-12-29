@@ -270,3 +270,79 @@ def test_own_notes_are_included_in_online_backup(tmp_path: Path) -> None:
     restore_snapshot(snapshot, restored)
     entries = asyncio.run(DeltaNotesRepository(restored).entries(42))
     assert entries[0].text == "Сохранить при переносе"
+
+
+def test_notes_lifecycle_invalidates_only_own_vectors(tmp_path: Path) -> None:
+    from test_semantic_memory import PHOTO, QUERY, fake_model
+
+    from protogen_delta.repositories.memories import MemoriesRepository
+    from protogen_delta.services.memory import MemoryService
+
+    async def run() -> None:
+        semantic = fake_model(tmp_path)
+        repo = DeltaNotesRepository(tmp_path)
+        notes = DeltaNotesService(repo, semantic=semantic, clock=lambda: 123)
+        memory = MemoryService(
+            MemoriesRepository(tmp_path), notebook=repo, semantic=semantic
+        )
+        assert await semantic.best(43, QUERY, [PHOTO]) == 0
+        note = await repo.save(42, "Плёнка", PHOTO, "conversation", "", 12, 0)
+        assert PHOTO in await notes.context(42, QUERY, ordinary=True)
+        assert {k[0] for k in semantic._cache} == {42, 43}
+        with notes_scope(42, await repo.generation(42)):
+            await notes.save_tool(
+                {
+                    "id": note.id,
+                    "title": "Плёнка",
+                    "text": PHOTO + " в среду",
+                    "kind": "open_question",
+                }
+            )
+        assert {k[0] for k in semantic._cache} == {43}
+        assert "в среду" in await notes.context(42, QUERY, ordinary=True)
+        with notes_scope(42, await repo.generation(42)):
+            await notes.save_tool(
+                {
+                    "id": note.id,
+                    "title": "Плёнка",
+                    "text": "Снимки восстановлены",
+                    "status": "resolved",
+                    "basis": PHOTO,
+                }
+            )
+        assert not await notes.context(42, QUERY, ordinary=True)
+        assert {k[0] for k in semantic._cache} == {43}
+        assert (
+            await DeltaNotesRepository(tmp_path).get(42, note.id)
+        ).status == "resolved"
+        await memory._forget_related(42, (PHOTO,))
+        assert not await repo.entries(42)
+        note = await repo.save(
+            42,
+            "Фото",
+            PHOTO + " вчера",
+            "conversation",
+            "",
+            150,
+            await repo.generation(42),
+        )
+        app = MiniAppServer(TOKEN, UserStateStore(), delta_notes=notes).application()
+        headers = {"X-Telegram-Init-Data": _signed_init_data()}
+        async with TestClient(TestServer(app)) as client:
+            url = "/api/delta-notes/" + note.id
+            for action in ("/hide", "/show"):
+                if action == "/hide":
+                    assert PHOTO in await notes.context(42, QUERY, ordinary=True)
+                assert (await client.put(url + action, headers=headers)).status == 200
+                assert {k[0] for k in semantic._cache} == {43}
+                if action == "/hide":
+                    assert not await notes.context(42, QUERY, ordinary=True)
+            assert PHOTO in await notes.context(42, QUERY, ordinary=True)
+            assert (
+                await client.delete("/api/delta-notes", headers=headers)
+            ).status == 200
+        assert {k[0] for k in semantic._cache} == {43}
+        assert not await DeltaNotesRepository(tmp_path).entries(42, include_hidden=True)
+        assert not await notes.context(42, QUERY, ordinary=True)
+
+    asyncio.run(run())

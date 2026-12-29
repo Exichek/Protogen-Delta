@@ -129,6 +129,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 if analysis.change
                 else user_state
             ),
+            restrained=analysis.restrained,
             dialogue_at=(
                 None if is_rp or mood == "horny" else self._user_states.wall_clock()
             ),
@@ -163,7 +164,12 @@ class ReplyContextBuilder(ReplyPrompts):
             )
             if hint:
                 state_context.insert(1, hint)
-        if analysis.change is not None and analysis.change.cue and not focus:
+        if (
+            analysis.change is not None
+            and analysis.change.cue
+            and not focus
+            and not analysis.restrained
+        ):
             state_context.insert(1, analysis.change.cue)
         if (
             self._companion_activity is not None
@@ -818,6 +824,7 @@ class ReplyContextBuilder(ReplyPrompts):
                         and not contact_habits.contact_space
                         and not contact_habits.affection_paused
                         and not analysis.reasoning
+                        and not analysis.restrained
                         and not SERIOUS_TONE.search(user_message)
                         and not request.delivery_context_present
                         and not re.search(
@@ -884,6 +891,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 if not is_rp
                 and (
                     bool(focus)
+                    or analysis.restrained
                     or contact_habits.contact_space
                     or contact_habits.affection_paused
                     or (
@@ -929,6 +937,7 @@ class ReplyContextBuilder(ReplyPrompts):
             capability_overview=capability_overview,
             turn_context=turn_contract_context(
                 request.controls,
+                listening=focus == "listen" and not user_state.roleplay_active,
                 technical_topic_closed=self._prompt_composer.technical_topic_closed(
                     tuple(user_state.history), request.controls
                 ),

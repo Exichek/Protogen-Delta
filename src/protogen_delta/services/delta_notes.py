@@ -73,6 +73,9 @@ class DeltaNotesService:
             basis="Явный собственный выбор Дельты с причиной в ответе собеседнику.",
         )
 
+        if prior is not None:
+            await self.invalidate_similarity(user_id)
+
     async def preference_context(self, user_id: int, message: str) -> str:
         domain = preference_domain(message)
         if not domain or not preference_request(message):
@@ -100,6 +103,11 @@ class DeltaNotesService:
                 "Записная книжка доступна только в личном разговоре с её владельцем."
             )
         return owner
+
+    async def invalidate_similarity(self, owner: int) -> None:
+        """Удалить производные векторы владельца после изменения доступной записи."""
+        if self.semantic is not None:
+            await self.semantic.forget(owner)
 
     async def catalog(self, user_id: int) -> dict:
         return {
@@ -185,6 +193,8 @@ class DeltaNotesService:
             status=args.get("status"),
             basis=args.get("basis"),
         )
+        if prior is not None:
+            await self.invalidate_similarity(owner)
         notes_written.set(True)
         return {"saved": True, "note": note.public()}
 
