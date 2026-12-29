@@ -1113,7 +1113,11 @@ class ReplyContextBuilder(ReplyPrompts):
                     "несколько вопросов подряд и не повторяй это уточнение позже."
                 )
             scene_context.append(
-                scene_continuity_context(user_state, has_images=bool(images))
+                scene_continuity_context(
+                    user_state,
+                    has_images=bool(images),
+                    message="\n".join(request.controls),
+                )
             )
         else:
             if (

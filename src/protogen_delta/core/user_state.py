@@ -49,6 +49,8 @@ class ConversationTurn:
     outgoing_chat_id: int = 0
     outside_roleplay: bool = False
     ordinary_dialogue: bool = field(default=False, compare=False, kw_only=True)
+    scene_before: str = field(default="", kw_only=True, compare=False)
+    scene_direct: bool = field(default=True, kw_only=True, compare=False)
     source_key: str = ""
     user_at: float = 0
     reply_at: float = 0
@@ -307,7 +309,7 @@ class UserState:
             (
                 turn
                 if was_active and keep_dialogue and turn.ordinary_dialogue
-                else replace(turn, context_closed=True)
+                else replace(turn, context_closed=True, scene_before="")
             )
             for turn in self.history
         ]

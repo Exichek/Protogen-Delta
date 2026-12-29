@@ -1,0 +1,373 @@
+"""Положение двух участников. В снимок попадают только значения из словаря."""
+
+import json
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+
+from protogen_delta.core.user_state import ConversationTurn
+from protogen_delta.services.turn_contract import unquoted_control_text
+
+USER, DELTA = "пользователь", "Дельта"
+# Явный переход отличается от утверждения «я уже стою».
+_POSES = {
+    "лежит": (r"лежу|лежишь|лежа", r"ложусь|ложишься|лег(?:ла)?|улег(?:ся|лась)"),
+    "сидит": (
+        r"сижу|сидишь|сидя",
+        r"сажусь|садишься|сел[а]?|усел(?:ся|ась)|присел[а]?",
+    ),
+    "стоит": (
+        r"стою|стоишь|стоя",
+        r"встаю|встаешь|встал[а]?|поднял(?:ся|ась) на ноги",
+    ),
+    "на коленях": (
+        r"на коленях",
+        r"(?:встаю|встал[а]?|опускаюсь|опустил(?:ся|ась)) на колени",
+    ),
+}
+_SUPPORT = {
+    "на пятках": r"на пятк(?:и|ах)",
+    "на спине": r"на спин[уе]",
+    "на животе": r"на животе?",
+    "на левом боку": r"на лев(?:ый бок|ом боку)",
+    "на правом боку": r"на прав(?:ый бок|ом боку)",
+    "на боку": r"на бок[у]?",
+    "на корточках": r"на корточк(?:ах|и)",
+}
+_PLACE = {
+    "на полу": r"на пол[у]?",
+    "на диване": r"на диван[е]?",
+    "на кровати": r"на кроват[ьи]",
+    "на стуле": r"на стул[е]?",
+    "у стены": r"у стены",
+    "у окна": r"у окна",
+}
+_FACING = {
+    "спиной к партнёру": r"спиной(?: ко? (?:тебе|мне|партнеру))?",
+    "лицом к партнёру": r"лицом ко? (?:тебе|мне|партнеру)|ко? (?:тебе|мне) лицом",
+    "боком к партнёру": r"боком ко? (?:тебе|мне|партнеру)",
+    "от партнёра": r"отворачиваюсь|отвернул(?:ся|ась)",
+}
+_CONTACT = {
+    "обнимает партнёра": r"(?:обнимаю|обнял[а]?|приобнимаю|приобнял[а]?)(?: тебя)?",
+    "прижимается к партнёру": r"(?:прижимаюсь|прижал(?:ся|ась)) к тебе",
+    "держит партнёра за руку": r"(?:беру|взял[а]?|держу) (?:тебя за руку|твою (?:руку|ладонь))",
+    "гладит партнёра": r"(?:глажу|поглаживаю) тебя",
+}
+_HAND = {
+    "на плече партнёра": r"на тво[ею]м? плеч[ое]",
+    "на спине партнёра": r"на тво[юе]й? спин[уе]",
+    "на голове партнёра": r"на тво[юе]й? голов[уе]",
+    "на талии партнёра": r"на тво[юе]й? тали[ию]",
+    "держит фонарь": r"фонар[ьи]",
+    "держит карту": r"карт[ау]",
+    "держит чашку": r"чашку",
+}
+_FIELDS = {
+    "поза": set(_POSES),
+    "опора": set(_SUPPORT),
+    "место": set(_PLACE),
+    "ориентация": set(_FACING),
+    "контакт": set(_CONTACT),
+    "левая рука": set(_HAND),
+    "правая рука": set(_HAND),
+    "движение": {"неподвижно", "двигается"},
+}
+_SKIP = re.compile(
+    r"\b(?:если|бы|будто|словно|представь|допустим|возможно|наверное|помнишь|может|хочу|хочешь|"
+    r"раньше|вчера|думал[а]?|казалось|сказал[а]?|на (?:фото|картинке|арте)|"
+    r"персонаж|он|она|они|мы|кто|почему|зачем|когда|кажется|предположим|наверно)\b"
+)
+_TURN = re.compile(
+    r"\b(?:поворачиваюсь|разворачиваюсь|переворачиваюсь|(?:по|раз|пере)вернул(?:ся|ась)|"
+    r"отворачиваюсь|отвернул(?:ся|ась))\b"
+)
+_RELEASE = re.compile(
+    r"\b(?:отпускаю|отпустил[а]?|разжимаю|разомкнул[а]?|отстраняюсь|отхожу|отош[её]л|отодвигаюсь)\b"
+)
+_STILL = re.compile(
+    r"\b(?:не (?:двигаюсь|двигаешься|шевелюсь|шевелишься)|неподвижно|замер(?:ла)?|замираю|лежу и жду)\b"
+)
+_RESET = re.compile(
+    r"\b(?:новая сцена|начнем заново|(?:сцену|рп|rp) (?:с нуля|заново)|начинаем с нуля)\b"
+)
+
+
+def _match(options: dict[str, str], text: str) -> str:
+    return next((k for k, p in options.items() if re.search(rf"\b(?:{p})\b", text)), "")
+
+
+def _clauses(text: str) -> list[str]:
+    visible = (
+        unquoted_control_text(text[:16000])
+        .lower()
+        .replace("ё", "е")
+        .replace("лежу и жду", "лежу неподвижно")
+    )
+    parts = []
+    for sentence in re.findall(r"[^.!?;\n]+[.!?;]?", visible):
+        if sentence.endswith("?") or _SKIP.search(sentence):
+            continue
+        subject = ""
+        for raw in re.split(r"[*,:;.!…\n]|\s+(?:а|но|и|затем|потом)\s+", sentence):
+            part = " ".join(raw.split())
+            if not part:
+                continue
+            if explicit := re.search(r"\b(я|ты|дельта)\b", part):
+                subject = explicit[1]
+            elif subject and re.match(
+                r"^(?:сел[а]?|лег(?:ла)?|встал[а]?|замер(?:ла)?|(?:по|раз|пере)вернул(?:ся|ась)|"
+                r"обнял[а]?|усел(?:ся|ась)|неподвижно|спиной|лицом|боком)\b",
+                part,
+            ):
+                part = subject + " " + part
+            else:
+                subject = ""
+            parts.append(part)
+    return parts
+
+
+class Scene:
+    """Снимок до хода позволяет переиграть отредактированную реплику без будущих ходов."""
+
+    def __init__(self, saved: str = "") -> None:
+        self.actors: dict[str, dict[str, str]] = {USER: {}, DELTA: {}}
+        if not saved:
+            return
+        try:
+            data = json.loads(saved)
+        except ValueError, RecursionError:
+            return
+        for actor, facts in self.actors.items():
+            raw = data.get(actor) if isinstance(data, dict) else None
+            if isinstance(raw, dict):
+                for key, allowed in _FIELDS.items():
+                    value = raw.get(key)
+                    if isinstance(value, str) and value in allowed:
+                        facts[key] = value
+
+    def save(self) -> str:
+        return json.dumps(self.actors, ensure_ascii=False, separators=(",", ":"))
+
+    def _separate(self) -> None:
+        for facts in self.actors.values():
+            facts.pop("контакт", None)
+            for hand in ("левая рука", "правая рука"):
+                if "партнёра" in facts.get(hand, ""):
+                    facts.pop(hand)
+
+    def observe(self, text: str, *, assistant: bool = False) -> str:
+        """Вернуть первое явное противоречие. Модель не управляет собеседником."""
+        conflict = ""
+        for part in _clauses(text):
+            if not assistant and _RESET.search(part) and not re.search(r"\bне\b", part):
+                for facts in self.actors.values():
+                    facts.clear()
+                continue
+            subject = re.search(r"\b(я|ты|дельта)\b", part)
+            other = bool(
+                subject
+                and (subject[1] == "ты" or subject[1] == "дельта" and not assistant)
+            )
+            if not subject and re.search(
+                r"\b(?:лежишь|сидишь|стоишь|двигаешься|шевелишься|встаешь|садишься|ложишься|"
+                r"поворачиваешься|задаешь темп|подхватываешь темп)\b",
+                part,
+            ):
+                other = True
+            if re.match(r"^тво(?:я|ю|ей) (?:лев|прав)\w* (?:рук|лап|ладон)", part):
+                other = True
+            actor = DELTA if assistant != other else USER
+            facts = self.actors[actor]
+            still = bool(_STILL.search(part))
+            part = re.sub(
+                r"\bне (?:двигаюсь|двигаешься|шевелюсь|шевелишься)\b", "", part
+            )
+            denied = bool(re.search(r"\b(?:не|никогда|никто)\b", part))
+            if (
+                assistant
+                and not denied
+                and self.actors[USER].get("движение") == "неподвижно"
+                and re.search(
+                    r"\b(?:подхватываю|ловлю|повторяю|подстраиваюсь под) твой (?:темп|ритм)\b",
+                    part,
+                )
+            ):
+                conflict = conflict or "Собеседник неподвижен. Не приписывай ему ритм."
+            if re.search(
+                r"\b(?:руки|рука|голова|ладонь|лапа|карта|чашка|фонарь|хвост|нос|визор|кот|пес)\b",
+                part,
+            ):
+                # «Рука лежит» не задаёт положение всего тела.
+                body = False
+            else:
+                body = True
+            pose = ""
+            changed = False
+            if body:
+                if part.startswith("дельта "):
+                    part = re.sub(
+                        r"^дельта (леж|сид|сто)ит\b",
+                        lambda m: {"леж": "лежу", "сид": "сижу", "сто": "стою"}[m[1]],
+                        part,
+                    )
+                for name, (static, transition) in reversed(_POSES.items()):
+                    changed = bool(re.search(rf"\b(?:{transition})\b", part))
+                    if changed or re.search(rf"\b(?:{static})\b", part):
+                        pose = name
+                        break
+            turned = body and bool(_TURN.search(part) or "поворачиваешься" in part)
+            moving = bool(
+                re.search(
+                    r"\b(?:двигаюсь|двигаешься|шевелюсь|шевелишься|задаешь темп|подхватываешь темп)\b",
+                    part,
+                )
+            )
+            if assistant and actor == USER:
+                if not denied and (
+                    pose
+                    and pose != facts.get("поза")
+                    or (changed or moving or turned)
+                    and facts.get("движение") == "неподвижно"
+                    or (direction := _match(_FACING, part))
+                    and direction != facts.get("ориентация")
+                ):
+                    conflict = (
+                        conflict or "Не меняй позу и движения собеседника за него."
+                    )
+                continue
+            if denied:
+                if not assistant and pose and not changed and facts.get("поза") == pose:
+                    facts.pop("поза", None)
+                    facts.pop("опора", None)
+                continue
+            if pose:
+                old = facts.get("поза")
+                if assistant and pose != old and not changed:
+                    conflict = (
+                        conflict
+                        or "Сохрани свою позу. Не описывай другую без перехода."
+                    )
+                    continue
+                if pose != old or changed:
+                    facts.pop("опора", None)
+                    if old or changed:
+                        self._separate()
+                        facts.pop("место", None)
+                facts["поза"] = pose
+            if turned:
+                self._separate()
+                facts.pop("ориентация", None)
+                if "на бок" in part or "на спину" in part or "на живот" in part:
+                    facts.pop("опора", None)
+            if still:
+                facts["движение"] = "неподвижно"
+            elif changed or turned or moving:
+                facts.pop("движение", None)
+                if moving:
+                    facts["движение"] = "двигается"
+            if pose or turned:
+                if support := _match(_SUPPORT, part):
+                    facts["опора"] = support
+                if place := _match(_PLACE, part):
+                    facts["место"] = place
+            if body and (
+                pose
+                or turned
+                or re.match(r"^(?:я |ты )?(?:спиной|боком|лицом)\b", part)
+            ):
+                facing = _match(_FACING, part)
+                if facing and not re.search(r"спиной ко? (?!мне|тебе|партнеру)", part):
+                    if facts.get("ориентация") != facing:
+                        self._separate()
+                    facts["ориентация"] = facing
+            if _RELEASE.search(part):
+                self._separate()
+            if not other and (contact := _match(_CONTACT, part)):
+                if not re.search(r"\b(?:кота|его|ее|себя|подушку|друга)\b", part):
+                    facts["контакт"] = contact
+            if other:
+                part = re.sub(r"\bмо(ю|ей|ем|е)\b", r"тво\1", part)
+            hand = re.search(
+                r"\b(лев|прав)(?:ая|ую|ой)(?: рукой| руку| рука| ладонь| ладонью| лапой| лапу| лапа)?\b",
+                part,
+            )
+            if hand:
+                key = "левая рука" if hand[1] == "лев" else "правая рука"
+                if re.search(
+                    r"\b(?:убираю|убрал[а]?|опускаю|отпускаю|отпустил[а]?|выпускаю|кладу (?:карту|фонарь|чашку))\b",
+                    part,
+                ):
+                    facts.pop(key, None)
+                elif value := _match(_HAND, part):
+                    if value.startswith("держит"):
+                        for owner in self.actors.values():
+                            for side in ("левая рука", "правая рука"):
+                                if owner.get(side) == value:
+                                    owner.pop(side)
+                    facts[key] = value
+            elif re.search(r"\b(?:кладу|выпускаю|опускаю|отдаю|передаю)\b", part):
+                item = _match(_HAND, part)
+                for side in ("левая рука", "правая рука"):
+                    if facts.get(side) == item:
+                        facts.pop(side)
+        return conflict
+
+    def apply_turn(self, turn: ConversationTurn) -> None:
+        if turn.scene_direct and not (turn.outside_roleplay or turn.proactive):
+            self.observe(turn.user_message)
+            self.observe(turn.assistant_message, assistant=True)
+
+    def conflict(self, reply: str, message: str) -> str:
+        """Проверить черновик на копии, не выдавая его за выполненные действия."""
+        visible = unquoted_control_text(message)
+        if (
+            re.search(
+                r"\b(?:поправ\w*|ошиб\w*|перепутал\w*|не .{1,40},? а |я же)\b",
+                visible,
+                re.I,
+            )
+            and not re.search(r"сме[хюя]|смешок|хихик|усме[хш]|ахах", visible, re.I)
+            and re.search(
+                r"\b(?:твой (?:смешок|смех)|ты (?:сме[её]шься|хихикаешь|усмехаешься))\b",
+                unquoted_control_text(reply),
+                re.I,
+            )
+        ):
+            return "Поправка собеседника не означает, что он смеётся."
+        return Scene(self.save()).observe(reply, assistant=True)
+
+
+def prior_scene(history: Sequence[ConversationTurn], *, carry: bool = False) -> Scene:
+    """В обычном случае достаточно предыдущего снимка и одного доставленного ответа."""
+    for turn in reversed(history):
+        if turn.context_closed:
+            return Scene()
+        if turn.scene_before:
+            scene = Scene(turn.scene_before)
+            scene.apply_turn(turn)
+            return scene
+        if not turn.outside_roleplay and not turn.proactive:
+            break
+    scene = Scene()
+    if carry:
+        for turn in history[-3:]:
+            if turn.context_closed or turn.outside_roleplay or turn.proactive:
+                scene = Scene()
+            else:
+                scene.apply_turn(turn)
+    return scene
+
+
+def replay_scene(turns: list[ConversationTurn], index: int) -> None:
+    """Обновить зависимые снимки в доступной части истории после правки."""
+    if not turns[index].scene_before or turns[index].context_closed:
+        return
+    scene = Scene(turns[index].scene_before)
+    for i in range(index, len(turns)):
+        turn = turns[i]
+        if turn.context_closed:
+            break
+        if turn.scene_before:
+            turns[i] = replace(turn, scene_before=scene.save())
+            scene.apply_turn(turn)

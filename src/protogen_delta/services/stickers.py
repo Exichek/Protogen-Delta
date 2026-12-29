@@ -13,6 +13,7 @@ from aiogram.exceptions import TelegramAPIError
 
 from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_tone import restrained_turn
+from protogen_delta.core.face_gifs import face_heat
 from protogen_delta.core.reaction_receipt import restrained_delivery
 from protogen_delta.core.reply_outcome import reply_error
 from protogen_delta.core.user_state import UserState, UserStateStore
@@ -41,7 +42,7 @@ _CONTEXT_PATTERNS = {
     "laugh": r"\b(?:ахах\w*|хаха\w*|лол|ржу\w*|смешн\w*|lol|rofl|[xх][dд]+)\b|[:;=]-?[dDДд]+|[😂🤣]",
     "oops": r"\b(?:упс|ой|неловк\w*|oops)\b",
     "okay": r"^\s*(?:окей|ок|понял\w*|согласен|okay|ok)\b",
-    "oral": r"\b(?:минет\w*|отсос\w*|сос[аёе]\w*|oral)\b",
+    "oral": r"\b(?:минет\w*|отсос\w*|сос(?:ать|у|ал[аи]?|[её](?:т|шь)|ут|и)|oral)\b",
     "rimming": r"\b(?:римминг\w*|анилингус\w*|rimming)\b",
     "dominance": r"\b(?:доминир\w*|подчини\w*|dominance)\b",
     "humiliation": r"\b(?:униж\w*|humiliation)\b",
@@ -53,6 +54,36 @@ _CONTEXT_PATTERNS = {
     "playful": r"[:;]-?[pр3]|;-?\)|\b(?:uwu|owo)\b|[😜😝]",
     "love": r"[❤💜💕]",
 }
+
+
+_PAIR_TAGS = {
+    "cuddle",
+    "kiss",
+    "praise",
+    "oral",
+    "rimming",
+    "dominance",
+    "humiliation",
+    "love",
+    "horny",
+}
+
+
+def _rising_tags(text: str) -> set[str]:
+    """Дополнительные поводы только внутри подтверждённого флирта."""
+    visible = _reaction_text(text)
+    return {
+        tag
+        for tag, pattern in (
+            (
+                "cuddle",
+                r"\b(?:прижимаюсь|прижал(?:ся|ась)|обхватываю|поглаживаю|глажу|ласкаю)\b",
+            ),
+            ("kiss", r"\b(?:целую|чмок\w*|целуй)\b|💋"),
+            ("praise", r"\b(?:хороший мальчик|умничка|молодчин\w*)\b"),
+        )
+        if re.search(pattern, visible, re.I)
+    }
 
 
 def _adult_stickers_allowed(state: UserState) -> bool:
@@ -349,10 +380,30 @@ class ContextualStickerService:
             return False
         semantic_tags = sticker_context_tags(context_text)
         greeting = "greeting" in semantic_tags
-        if (
+        state = self._user_states.get_conversation(user_id, scope_chat_id)
+        heat = face_heat.get()
+        rising = (
+            heat[1] / 100
+            if heat
+            and heat[1] > heat[0]
+            and not requested
+            and not greeting
+            and scope_chat_id is None
+            and chat_id == user_id
+            and _adult_stickers_allowed(state)
+            and not state.relationship.habits.contact_space
+            and not state.relationship.habits.affection_paused
+            else 0.0
+        )
+        if rising:
+            semantic_tags.update(_rising_tags(context_text))
+        early = (
             not requested
             and not greeting
             and reaction.replies_since_sticker < self._min_replies
+        )
+        if early and not (
+            rising and reaction.replies_since_sticker >= max(2, self._min_replies - 1)
         ):
             logger.debug("Sticker reaction outcome=gap")
             return False
@@ -366,11 +417,12 @@ class ContextualStickerService:
         if self._chance == 0:
             return False
 
-        state = self._user_states.get_conversation(user_id, scope_chat_id)
         tags = {tag.strip().lower() for tag in context_tags if tag.strip()}
         semantic_tags.update(sticker_reply_tags(reply_text))
         tags.update(semantic_tags)
         tags.add(state.mood)
+        if rising:
+            tags.add("horny")
         if state.roleplay_active:
             tags.add("rp")
         category = reaction_context(
@@ -406,28 +458,45 @@ class ContextualStickerService:
             greeting_entries = [entry for entry in entries if "greeting" in entry.tags]
             entries = greeting_entries or entries
 
+        recent = {key for key, at in reaction.recent if 0 <= now - at < 1800}
+        fresh = [entry for entry in entries if entry.file_unique_id not in recent]
+        if not fresh and not requested and not greeting:
+            return False
+        entries = fresh or entries
+        if rising:
+            pairs = [
+                entry
+                for entry in entries
+                if entry.rating == "adult"
+                and entry.set_name == "delta_sticksss"
+                and _PAIR_TAGS.intersection(entry.tags, tags)
+            ]
+            if pairs:
+                entries = pairs
+            elif early:
+                return False
+            else:
+                rising = 0
         # Явный повод не теряется за случайным фильтром; интервалы остаются общими.
         explicit_match = any(
             semantic_tags.intersection(entry.tags) for entry in entries
         )
         if (
             not requested
-            and not explicit_match
-            and self._random_value() >= self._chance
+            and (not explicit_match or early)
+            and self._random_value() >= self._chance + (1 - self._chance) * 0.7 * rising
         ):
             logger.debug("Sticker reaction outcome=probability")
             return False
 
         def score(entry: StickerEntry) -> int:
+            if rising:
+                # Общий фон не вытесняет конкретное совпадение (например, объятие).
+                return len(semantic_tags.intersection(entry.tags))
             return 10 * len(semantic_tags.intersection(entry.tags)) + len(
                 tags.intersection(entry.tags)
             )
 
-        recent = {key for key, at in reaction.recent if 0 <= now - at < 1800}
-        fresh = [entry for entry in entries if entry.file_unique_id not in recent]
-        if not fresh and not requested and not greeting:
-            return False
-        entries = fresh or entries
         best_score = max(map(score, entries))
         entries = [entry for entry in entries if score(entry) == best_score]
         selected = self._choose(entries)
