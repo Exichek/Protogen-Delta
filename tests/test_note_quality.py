@@ -189,7 +189,12 @@ def test_tool_accepts_full_basis_and_preserves_metadata_on_edit(tmp_path: Path) 
             note = result["data"]["note"]
         with notes_scope(42, 0):
             updated = await service.save_tool(
-                {"id": note["id"], "title": "Интерес", "text": "Изменённый интерес."}
+                {
+                    "id": note["id"],
+                    "title": "Интерес",
+                    "text": "Изменённый интерес.",
+                    "basis": "а" * 400,
+                }
             )
             assert (
                 updated["note"]["kind"] == "interest"

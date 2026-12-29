@@ -1536,14 +1536,22 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 else None
             )
             notebook_generation = None
+            interest_review_id = None
             if notebook_owner is not None:
                 assert self._delta_notes is not None
                 notebook_generation = request.notes_generation
-                tool_names |= DELTA_NOTE_TOOLS
+                tool_names |= DELTA_NOTE_TOOLS - {"review_delta_interest"}
                 if current_recall.get():
                     tool_names -= {"save_delta_note"}
                     prompt += "\nПри сверке прошлой переписки собственные заметки доступны только для чтения."
                 else:
+                    interest_review_id = await self._delta_notes.interest_review_id(
+                        request.user_id, "\n".join(request.controls)
+                    )
+                    if interest_review_id:
+                        tool_names = (tool_names - {"save_delta_note"}) | {
+                            "review_delta_interest"
+                        }
                     prompt += (
                         "\nУ тебя есть собственная записная книжка: "
                         "list_delta_notes, read_delta_note, save_delta_note. "
@@ -1553,6 +1561,16 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         "Для общих шуток, своего мнения с причиной или незакрытой темы сначала проверь "
                         "прежнюю запись. Уточняй старую запись по id, если изменился вывод. "
                         "В kind отличай hypothesis, interest, idea, open_question и preference. "
+                        "Сохраняй собственный интерес с конкретной деталью, которая тебя зацепила. "
+                        "Пауза и несогласие собеседника сами по себе не отменяют твой вкус. "
+                        "Меняй позицию при новом доводе, опыте или обнаруженной ошибке, "
+                        "а в basis называй конкретную причину. История прежних позиций сохраняется "
+                        "при уточнении записи по id. Если ты явно пересмотрел уже записанный "
+                        "интерес или собственный выбор, обнови эту запись через save_delta_note "
+                        "с её id и новой причиной в basis, чтобы пересмотр пережил паузу. "
+                        "Если причина не изменилась, можешь остаться "
+                        "при своём и спокойно объяснить почему. Общая шутка становится привычкой "
+                        "по взаимному отклику; предложение ещё не означает, что она прижилась. "
                         "В basis кратко укажи основание. При закрытии вопроса используй status=resolved, "
                         "при опровержении status=dismissed. Для старых записей найди id через список "
                         "с status=all. Собственная догадка и её запись не подтверждают факт о собеседнике. Отличай "
@@ -1564,7 +1582,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     )
             with (
                 dialogue_owner(archive_owner),
-                notes_scope(notebook_owner, notebook_generation),
+                notes_scope(
+                    notebook_owner,
+                    notebook_generation,
+                    interest_review_id,
+                    "\n".join(request.controls),
+                ),
                 source_owner(source_user),
                 source_study_scope(
                     source_user is not None and source_study_requested(request.controls)

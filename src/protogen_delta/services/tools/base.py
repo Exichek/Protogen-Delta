@@ -15,7 +15,7 @@ ToolHandler = Callable[[dict[str, str]], Awaitable[dict[str, Any]]]
 
 
 def _argument_limit(name: str, key: str) -> int:
-    if name == "save_delta_note":
+    if name in {"save_delta_note", "review_delta_interest"}:
         if key == "text":
             return 2000
         if key == "basis":
@@ -93,7 +93,11 @@ class ToolExecutor:
             if name not in self.registry.tools or len(raw_arguments) > (
                 60000
                 if name == "save_keepsake_note"
-                else 20000 if name == "save_delta_note" else 4096
+                else (
+                    20000
+                    if name in {"save_delta_note", "review_delta_interest"}
+                    else 4096
+                )
             ):
                 raise ValueError("Неизвестный инструмент или слишком большие аргументы")
             tool = self.registry.tools[name]
