@@ -16,34 +16,53 @@ def continue_interaction(state: UserState, message: str) -> bool:
         return False
     if not state.history or state.relationship.habits.contact_space:
         return False
-    last = state.history[-1]
-    if (
-        last.context_closed
-        or last.proactive
-        or last.outside_roleplay
-        or last.technical_topic_closed
-    ):
+    if state.relationship.habits.affection_paused:
         return False
-    text = unquoted_control_text(last.user_message)
-    if re.search(
-        r"\b(?:нет|стоп|не хочу|хватит|отстань|отпусти|перестань|без флирта)\b",
-        text,
-        re.I,
-    ):
-        return False
-    return bool(
-        re.search(
-            r"\b(?:продолж\w*|с того же места|переходим|перейд[её]м)\b", message, re.I
-        )
-        or roleplay_actions(text)
-        or re.search(
-            r"\b(?:обним\w*|обнял[аи]?|прижима\w*|прижал\w*|глажу|погладил[аи]?|"
-            r"целу\w*|поцеловал[аи]?|ласка\w*|нежн\w*|трогаю|флирт\w*|"
-            r"чешу|почесал[аи]?|мурлы\w*|устроил\w* рядом|продолжаю)\b",
+    # Короткий обмен после жеста не отменяет этот жест. Смена темы
+    # и закрытие эпизода останавливают поиск раньше лимита.
+    for index, turn in enumerate(reversed(state.history)):
+        if (
+            index == 3
+            or turn.context_closed
+            or turn.proactive
+            or turn.outside_roleplay
+            or turn.technical_topic_closed
+        ):
+            return False
+        text = unquoted_control_text(turn.user_message)
+        if not text.strip() or re.search(
+            r"\b(?:нет|стоп|не хочу|хватит|отстань|отпусти|перестань|без флирта|сменим тему)\b",
             text,
             re.I,
-        )
-    )
+        ):
+            return False
+        if (
+            re.search(
+                r"\b(?:продолж\w*|с того же места|переходим|перейд[её]м)\b",
+                message,
+                re.I,
+            )
+            or roleplay_actions(text)
+            or re.search(
+                r"\b(?:обним\w*|обнял[аи]?|прижима\w*|прижал\w*|глажу|погладил[аи]?|"
+                r"целу\w*|поцеловал[аи]?|ласка\w*|нежн\w*|трогаю|флирт\w*|"
+                r"чешу|почесал[аи]?|мурлы\w*|устроил\w* рядом|продолжаю)\b",
+                text,
+                re.I,
+            )
+        ):
+            return True
+        if len(text) > 90 or any(
+            not re.fullmatch(
+                r"3|м[рум]+|хехе*|ах|ага|да|ещ[её]|хорошо|тебе|ты|как|"
+                r"мне|мальчику|девочке|вс[её]|нравится|приятно|мой|моя|милый|милая|протоген\w*",
+                word,
+                re.I,
+            )
+            for word in re.findall(r"\w+", text)
+        ):
+            return False
+    return False
 
 
 def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
@@ -124,7 +143,7 @@ def scene_continuity_context(state: UserState, *, has_images: bool) -> str:
 
 
 def align_self_reference(text: str, configuration: str) -> str:
-    """Исправить только однозначную форму «я сам/сама» от лица Дельты."""
+    """Согласовать «сам/сама» при явном первом лице вне цитат."""
     if configuration not in {"male", "female"}:
         return text
     expected = "сама" if configuration == "female" else "сам"
@@ -136,7 +155,8 @@ def align_self_reference(text: str, configuration: str) -> str:
 
     return re.sub(
         r'(?ms:^\s*>[^\n]*|\x60\x60\x60.*?\x60\x60\x60|\x60[^\x60]*\x60|«[^»]*»|“[^”]*”|"[^"]*")|'
-        r"(\bя[ \t]+)(сама|сам)\b(?=$|[\s]*[.!?,…:;—])",
+        r"(\b(?:я|двигаюсь|делаю|начинаю(?: двигаться)?|продолжаю(?: двигаться)?|справлюсь)[ \t]+)"
+        r"(сама|сам)\b(?=$|[\s]*[.!?,…:;—])",
         fix,
         text,
         flags=re.I,

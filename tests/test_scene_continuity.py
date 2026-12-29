@@ -187,3 +187,28 @@ def test_stop_suffix_ignores_reported_commands_and_examples() -> None:
     ):
         assert split_roleplay_stop(message) is None
     assert split_roleplay_stop("Хорошо! Стоп RP.") == ""
+
+
+def test_short_exchange_keeps_touch_but_not_across_topic_change() -> None:
+    from protogen_delta.services.scene_continuity import (
+        align_self_reference,
+        continue_interaction,
+    )
+
+    state = UserState()
+    state.history.extend(
+        [
+            ConversationTurn("Глажу тебя за ухом", "Мрр"),
+            ConversationTurn("Мрррр, мальчику всё нравится? Мой протогенчик? :3", "Да"),
+        ]
+    )
+    assert continue_interaction(state, "Давай РП")
+    assert not continue_interaction(state, "Давай РП с нуля")
+    state.history.append(ConversationTurn("Как погода?", "Ясно"))
+    assert not continue_interaction(state, "Давай РП")
+    for gender, target in [("male", "сам"), ("female", "сама")]:
+        assert (
+            align_self_reference("Начинаю двигаться сама, я сам.", gender)
+            == f"Начинаю двигаться {target}, я {target}."
+        )
+        assert align_self_reference("Ты сама. «Я сам».", gender) == "Ты сама. «Я сам»."
