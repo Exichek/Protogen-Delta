@@ -61,7 +61,11 @@ from protogen_delta.services.rp_profile_context import saved_character_context
 from protogen_delta.services.rp_speech_style import roleplay_speech_style
 from protogen_delta.services.scene_continuity import scene_continuity_context
 from protogen_delta.services.source_access import SourceAccess
-from protogen_delta.services.state_context import affection_cue, build_state_context
+from protogen_delta.services.state_context import (
+    affection_cue,
+    build_state_context,
+    intensity_context,
+)
 from protogen_delta.services.turn_contract import (
     turn_contract_context,
     unquoted_control_text,
@@ -128,22 +132,29 @@ class ReplyContextBuilder(ReplyPrompts):
             and not reference_is_child(user_state.roleplay_character)
         )
 
+        effective_state = (
+            replace(user_state, relationship=analysis.change.state)
+            if analysis.change
+            else user_state
+        )
+        # Отдельный блок защищает тон от вытеснения длинной историей и описанием облика.
+        intensity: list[str] = []
+        if (
+            adult_allowed
+            and not technical_topic
+            and not focus
+            and not analysis.restrained
+            and (is_rp or mood == "horny")
+        ):
+            intensity = intensity_context(
+                effective_state, in_scene=is_rp, message=user_message
+            )
         state_context = build_state_context(
-            (
-                replace(user_state, relationship=analysis.change.state)
-                if analysis.change
-                else user_state
-            ),
+            effective_state,
             restrained=analysis.restrained,
             dialogue_at=(
                 None if is_rp or mood == "horny" else self._user_states.wall_clock()
             ),
-            in_scene=is_rp or user_state.roleplay_active,
-            include_intimate=adult_allowed
-            and not technical_topic
-            and not focus
-            and not (contact_habits.contact_space or contact_habits.affection_paused)
-            and (is_rp or mood == "horny"),
             show_system=bool(
                 re.search(
                     r"\b(?:настроени\w*|радост\w*|счастлив\w*|эмоци\w*|чувству\w*|привязан\w*|тревог\w*)\b",
@@ -465,7 +476,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     user_id,
                 )
 
-        scene_context: list[str] = []
+        scene_context: list[str] = intensity if is_rp else []
 
         if (
             not is_rp
@@ -599,17 +610,12 @@ class ReplyContextBuilder(ReplyPrompts):
                 and not fact_update.removed_sources
                 and request.ordinary(gates, None, social=True)
             ):
-                if (
-                    not contact_habits.contact_space
-                    and not contact_habits.affection_paused
-                    and not focus
-                    and (
-                        affection := affection_cue(
-                            user_state, own, analysis.arousal_before
-                        )
+                if intensity and (
+                    affection := affection_cue(
+                        effective_state, own, analysis.arousal_before
                     )
                 ):
-                    state_context.insert(1, affection)
+                    intensity.append(affection)
             if not appearance_profile_context(user_state, conversation=True):
                 if cue := character_cue(own):
                     state_context.insert(1, cue)
@@ -954,6 +960,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     current_time_context(
                         self._user_states.wall_clock(), is_roleplay=is_rp
                     ),
+                    *(() if is_rp else intensity),
                     conversation_timing_context(request.controls, request.timing),
                     recall_grounding_context(
                         request.controls,

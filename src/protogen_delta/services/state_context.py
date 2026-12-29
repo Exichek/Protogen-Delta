@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 
 from protogen_delta.core.contact_preferences import contact_context
+from protogen_delta.core.conversation_safety import is_scene_stop
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emotional_memory import EMOTION_LABELS, EVENT_LABELS
 from protogen_delta.core.user_state import UserState
@@ -43,7 +44,9 @@ _AFFECTION_POSITIVE = re.compile(
     re.I,
 )
 _AFFECTION_NEGATIVE = re.compile(
-    r"\b(?:не(?! останавливайся\b)|без|неприятно|больно|некомфортно|передумал[а]?|"
+    r"\b(?:не (?:очень |так |совсем )?(?:нравится|приятно|комфортно|продолжай|"
+    r"сильнее|глубже|ж[её]стче|готов[а]?|уверен[а]?|согласен|согласна)|"
+    r"неприятно|больно|некомфортно|передумал[а]?|"
     r"перестань|притормози|остановись|пауза|неуверен\w*)\b",
     re.I,
 )
@@ -63,8 +66,7 @@ _ONGOING_INTIMACY = re.compile(
 
 
 def affection_cue(state: UserState, message: str, before: float) -> str:
-    """Подсказать одну короткую просьбу при пересечении порога снизу."""
-    from protogen_delta.core.conversation_safety import is_scene_stop
+    """Допустить естественную просьбу в ответ на взаимный флирт, без привязки к порогу."""
     from protogen_delta.services.turn_contract import unquoted_control_text
 
     habits = state.relationship.habits
@@ -80,8 +82,7 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
     ):
         return ""
     old, now = round(100 * before), round(100 * state.emotions.arousal)
-    hot = old < 70 <= now
-    if not (old < 25 <= now or hot):
+    if now <= old:
         return ""
 
     def visible(text: str) -> str:
@@ -93,6 +94,9 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
             or SERIOUS_TONE.search(text)
             or _DECLINE.search(text)
             or _AFFECTION_NEGATIVE.search(text)
+            # Для инициативы нужна недвусмысленная реплика. В обычной
+            # интонации слова «не» и «без» сами по себе не означают отказ.
+            or re.search(r"\b(?:не(?! останавливайся\b)|без)\b", text, re.I)
         )
 
     def uncertain(text: str) -> bool:
@@ -114,7 +118,11 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
         if turn.context_closed or turn.outside_roleplay or turn.proactive:
             break
         user_text = visible(turn.user_message)
-        if blocked(user_text) or _TOUCH.search(turn.assistant_message):
+        if (
+            user_text.casefold() == current.casefold()
+            or blocked(user_text)
+            or _TOUCH.search(turn.assistant_message)
+        ):
             return ""
         sent_at = getattr(turn, "user_at", 0) or state.history_updated_at
         if (
@@ -128,8 +136,7 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
     # Обычное «да» и давнее сообщение не устанавливают контекст.
     wants_more = _CONTINUE.fullmatch(current)
     if (
-        hot
-        and state.content_mode == "adult"
+        state.content_mode == "adult"
         and wants_more
         and _ONGOING_INTIMACY.search(previous)
     ):
@@ -151,12 +158,87 @@ def affection_cue(state: UserState, message: str, before: float) -> str:
         )
 
     return (
-        "Только если флирт взаимный и момент подходит, сам коротко "
+        "В первую очередь откликнись на слова собеседника. Просьба необязательна. "
+        "Только если тебе этого хочется и момент подходит, сам коротко "
         + request
         + " Говори своими словами в тоне разговора, без упоминания шкалы. "
         "Не описывай и не придумывай действия собеседника, не начинай RP. "
         "Оставь собеседнику выбор. Если сомневаешься, пропусти просьбу."
     )
+
+
+def intensity_context(
+    state: UserState, *, in_scene: bool, message: str = ""
+) -> list[str]:
+    """Передать текущий уровень без события на пороге или отдельной отправки."""
+    habits = state.relationship.habits
+    if (
+        habits.contact_space
+        or habits.affection_paused
+        or state.age_restricted
+        or state.content_mode == "soft"
+        or state.delta_reference_restricted
+        or state.roleplay_character_restricted
+        or (message and is_scene_stop(message, state.roleplay_stopword))
+        or SERIOUS_TONE.search(message)
+        or _DECLINE.search(message)
+        or _AFFECTION_NEGATIVE.search(message)
+    ):
+        return []
+    level = round(100 * state.emotions.arousal)
+    if level <= 0:
+        return []
+    if level < 25:
+        tone = "Едва заметная теплота, если уместна."
+    elif level < 50:
+        tone = "Лёгкое волнение может выдать одно чуть более тёплое слово или короткая заминка."
+    elif level < 75:
+        tone = "В голосе больше уверенности, возбуждение заметнее, желание можно выразить прямее."
+    elif level < 85:
+        tone = "Волнение сильнее. Пусть оно чувствуется в ритме фразы и искренности реакции."
+    elif level < 100:
+        tone = "Дельта уже распалён. В словах чувствуется сильное желание и непосредственность."
+    else:
+        tone = (
+            "Максимальный эмоциональный отклик. Вырази, что именно так сильно задело тебя "
+            "в этой реплике, сохрани свой характер. Не усиливай грубость или напор ради эффекта."
+        )
+    lines = [
+        f"Интенсивность флирта Дельты: {level}%. Это внутренний фон. "
+        "Меняй выразительность плавно, сохраняя манеру и настроение Дельты. "
+        "Вплетай её в ответ на текущую реплику. Не объявляй уровень или его изменение, "
+        "не добавляй отдельную реплику, обязательную просьбу или повторяющийся жест. "
+        "Смысл разговора и границы важнее. Не придавай нейтральной ситуации интимный смысл. "
+        + tone
+    ]
+    if not in_scene:
+        lines.append(
+            "Вы флиртуете в переписке. Сохрани этот формат без автоматического перехода в RP. "
+            "Передай своё состояние выбором слов, интонацией или паузой, без сценических ремарок."
+        )
+    else:
+        lines.append(
+            "Уже с первого хода сцены сохрани накопленное состояние. "
+            "Если это подходит к происходящему, покажи его в собственной реакции, речи "
+            "или движении, меняя детали от хода к ходу. Не описывай действия за собеседника."
+        )
+        if level >= 75:
+            lines.append(
+                "В уже установленной интимной сцене возбуждение Дельты очень сильное. "
+                "Грубость усиливай только тогда, когда она уже явно принята текущей динамикой. "
+                "Сохраняй связность и компактность: один насыщенный ответ лучше длинного перечисления."
+            )
+        elif level >= 50:
+            lines.append(
+                "В уже установленной интимной сцене у Дельты выраженное возбуждение. "
+                "Он может проявить инициативу в рамках согласованной динамики."
+            )
+        elif level >= 25:
+            lines.append(
+                "В уже установленной интимной сцене возбуждение Дельты становится заметным. "
+                "Достаточно одной естественной реакции по ситуации."
+            )
+    return lines
 
 
 def build_state_context(
@@ -373,43 +455,8 @@ def build_state_context(
     elif emotions.playfulness >= 0.25:
         context.append("В настроении Дельты всё ещё остаётся немного игривости.")
 
-    if include_intimate and not (
-        relationship.habits.contact_space or relationship.habits.affection_paused
-    ):
-        if emotions.arousal >= 0.70:
-            context.append(
-                f"Интенсивность флирта Дельты: {round(100 * emotions.arousal)}%. "
-                "Порог 70% достигнут: в уже установленном взрослом разговоре "
-                "сделай тон заметно более игривым и флиртующим. Чем ближе "
-                "уровень к 100%, тем смелее могут быть комплименты, "
-                "поддразнивание и двусмысленные намёки. Сохраняй согласованную "
-                "манеру общения и учитывай реакцию собеседника."
-            )
-        if not in_scene:
-            context.append(
-                "Вы флиртуете в переписке. Сохрани этот формат без автоматического перехода в RP."
-            )
-        elif emotions.arousal >= 0.75:
-            context.append(
-                "В уже установленной интимной сцене возбуждение Дельты очень "
-                "сильное. Он может действовать смелее, настойчивее и инициативнее, "
-                "писать ярче и конкретнее. Грубость усиливай только тогда, когда "
-                "она уже явно принята текущей динамикой. Сохраняй связность и "
-                "компактность: один насыщенный ответ лучше длинного перечисления."
-            )
-        elif emotions.arousal >= 0.50:
-            context.append(
-                "В уже установленной интимной сцене у Дельты выраженное "
-                "возбуждение. Он может чаще сам двигать сцену, действовать увереннее "
-                "и описывать ощущения конкретнее, не растягивая ответ и не меняя "
-                "согласованную динамику без причины."
-            )
-        elif emotions.arousal >= 0.25:
-            context.append(
-                "В уже установленной интимной сцене возбуждение Дельты становится "
-                "заметным. Сделай реакцию более вовлечённой и чувственной, но пока "
-                "не форсируй грубость или резкую эскалацию самостоятельно."
-            )
+    if include_intimate:
+        context.extend(intensity_context(user_state, in_scene=in_scene))
 
     if context:
         context.append(
