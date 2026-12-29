@@ -32,6 +32,13 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
    assert.equal(await face.getAttribute('data-emotion'),'happy','Просмотр не меняет настроение');
   }
   await page.emulateMedia({reducedMotion:'reduce'});
+  for(const key of ['aroused','shy']){
+   await dialog.locator(`[data-face-emotion="${key}"]`).click();
+   for(const layer of ['.cheeks','.blush-haze']){
+    const opacity=Number(await dialog.locator(layer).getAttribute('opacity'));
+    assert(key==='aroused'?opacity===0:opacity>0);
+   }
+  }
   await dialog.locator('[data-face-emotion="annoyed"]').click();
   assert((await dialog.locator('.anger-mark').getAttribute('transform')).includes('translate(548 505)'));
   assert.equal(await dialog.locator('.anger-mark').getAttribute('opacity'),'1');
