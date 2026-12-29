@@ -34,38 +34,128 @@ _TOUCH = re.compile(
 )
 
 
+_AFFECTION_POSITIVE = re.compile(
+    r"\b(?:мне (?:это |так |очень )?нравится с тобой флиртовать|"
+    r"хочу (?:ещ[её] )?(?:ласки|объятий|нежности)|"
+    r"хочу (?:тебя (?:обнять|погладить)|(?:обнять|погладить) тебя)|"
+    r"давай (?:снова )?(?:обнимемся|обниматься|флиртовать)|"
+    r"(?:погладь|обними) меня|(?:глажу|обнимаю|поч[её]сываю) (?:тебя|тво\w+))\b",
+    re.I,
+)
+_AFFECTION_NEGATIVE = re.compile(
+    r"\b(?:не(?! останавливайся\b)|без|неприятно|больно|некомфортно|передумал[а]?|"
+    r"перестань|притормози|остановись|пауза|неуверен\w*)\b",
+    re.I,
+)
+# Указание на продолжение требует конкретного недавнего действия.
+_CONTINUE = re.compile(
+    r"(?:не останавливайся|продолжай|продолжи|ещ[её]|сильнее|глубже|ж[её]стче|"
+    r"мне (?:это |так )?нравится|да[, ]+продолжай)[!.,… )]*",
+    re.I,
+)
+_ONGOING_INTIMACY = re.compile(
+    r"\b(?:(?:ебу|еб[её]шь|трахаю|трахаешь) (?:меня|тебя)|"
+    r"(?:меня|тебя) (?:ебут|трахают|еб[её]шь|трахаешь)|"
+    r"(?:сосу|сос[её]шь|сос[её]т|сосут) (?:твой |мой )?(?:член|хуй)|"
+    r"(?:член|хуй) (?:у (?:меня|тебя) )?в (?:рот|рту|заднице|пизде|тебе|мне))\b",
+    re.I,
+)
+
+
 def affection_cue(state: UserState, message: str, before: float) -> str:
-    """Предложить один жест при росте шкалы, с паузой после просьбы или отказа."""
-    # Те же проценты, что видны в Mini App, с учётом затухания между репликами.
+    """Подсказать одну короткую просьбу при пересечении порога снизу."""
+    from protogen_delta.core.conversation_safety import is_scene_stop
+    from protogen_delta.services.turn_contract import unquoted_control_text
+
+    habits = state.relationship.habits
     if (
-        state.relationship.habits.contact_space
-        or state.relationship.habits.affection_paused
-    ):
-        return ""
-    old, now = round(100 * before), round(100 * state.emotions.arousal)
-    if not any(old < level <= now for level in (25, 70)):
-        return ""
-    if (
-        SERIOUS_TONE.search(message)
-        or _DECLINE.search(message)
+        habits.contact_space
+        or habits.affection_paused
+        or state.age_restricted
+        or state.roleplay_active
+        or state.content_mode == "soft"
+        or state.delta_reference_restricted
+        or state.roleplay_character_restricted
         or state.emotions.irritation >= 0.25
     ):
         return ""
-    for turn in reversed(list(state.history)[-8:]):
-        if turn.context_closed:
+    old, now = round(100 * before), round(100 * state.emotions.arousal)
+    hot = old < 70 <= now
+    if not (old < 25 <= now or hot):
+        return ""
+
+    def visible(text: str) -> str:
+        return " ".join(unquoted_control_text(text).split())
+
+    def blocked(text: str) -> bool:
+        return bool(
+            is_scene_stop(text, state.roleplay_stopword)
+            or SERIOUS_TONE.search(text)
+            or _DECLINE.search(text)
+            or _AFFECTION_NEGATIVE.search(text)
+        )
+
+    def uncertain(text: str) -> bool:
+        return bool(
+            re.search(
+                r"\?|(?:^|\s)(?:если|переведи|цитирую|представь|объясни|допустим|"
+                r"например|сказал[аи]?|значит|написал[аи]?|фраза|раньше|вчера)\b",
+                text,
+                re.I,
+            )
+        )
+
+    current = visible(message)
+    if not current or blocked(current) or uncertain(current):
+        return ""
+
+    previous = ""
+    for i, turn in enumerate(reversed(list(state.history)[-8:])):
+        if turn.context_closed or turn.outside_roleplay or turn.proactive:
             break
-        if _DECLINE.search(turn.user_message) or _TOUCH.search(turn.assistant_message):
+        user_text = visible(turn.user_message)
+        if blocked(user_text) or _TOUCH.search(turn.assistant_message):
             return ""
-    gesture = (
-        "попроси немного ласки, подходящей твоему нынешнему облику"
-        if state.delta_appearance
-        else "попроси погладить тебя или почесать за ухом"
-    )
+        sent_at = getattr(turn, "user_at", 0) or state.history_updated_at
+        if (
+            i == 0
+            and not uncertain(user_text)
+            and sent_at > 0
+            and 0 <= state.emotions_updated_at - sent_at <= 600
+        ):
+            previous = user_text
+
+    # Обычное «да» и давнее сообщение не устанавливают контекст.
+    wants_more = _CONTINUE.fullmatch(current)
+    if (
+        hot
+        and state.content_mode == "adult"
+        and wants_more
+        and _ONGOING_INTIMACY.search(previous)
+    ):
+        request = (
+            "попроси чуть усилить или продолжить только то, что уже происходит. "
+            "Не предлагай новых действий. Если действие неясно, пропусти просьбу."
+        )
+    elif not _AFFECTION_POSITIVE.search(current):
+        return ""
+    elif state.delta_appearance:
+        request = (
+            "попроси о лёгкой ласке, подходящей твоему нынешнему облику. "
+            "Не переходи к сексу."
+        )
+    else:
+        request = (
+            "попроси погладить тебя или почесать за ухом. Выбери что-то одно. "
+            "Не переходи к сексу."
+        )
+
     return (
-        "Если флирт взаимный и момент подходит, сам коротко " + gesture + ". "
-        "Скажи своими словами в тоне разговора, без упоминания шкалы. "
-        "Если тебя уже гладят, можешь попросить ещё чуть-чуть. "
-        "Оставь собеседнику выбор, не описывай его действия и не начинай RP."
+        "Только если флирт взаимный и момент подходит, сам коротко "
+        + request
+        + " Говори своими словами в тоне разговора, без упоминания шкалы. "
+        "Не описывай и не придумывай действия собеседника, не начинай RP. "
+        "Оставь собеседнику выбор. Если сомневаешься, пропусти просьбу."
     )
 
 
