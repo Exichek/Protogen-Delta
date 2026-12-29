@@ -14,6 +14,7 @@ from time import time
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.types import ReplyParameters
 
 from protogen_delta.core.appearance_profile import active_appearance_profile
 from protogen_delta.core.async_completion import finish_operation
@@ -36,6 +37,7 @@ from protogen_delta.repositories.initiative_followups import (
     InitiativeFollowupsRepository,
 )
 from protogen_delta.repositories.memories import MemoriesRepository
+from protogen_delta.repositories.reaction_pool import ReactionPool
 from protogen_delta.services.appearance_profile_context import (
     appearance_profile_context,
 )
@@ -57,6 +59,12 @@ from protogen_delta.services.initiative_planner import (
     unsuitable_initiative,
 )
 from protogen_delta.services.prompt_composer import PromptComposer
+from protogen_delta.services.reaction_recall import (
+    PLAN,
+    RULES,
+    parse_choice,
+    recall_context,
+)
 from protogen_delta.services.release_journal import ReleaseJournal
 from protogen_delta.services.rp_speech_style import roleplay_speech_style
 from protogen_delta.services.state_context import build_state_context
@@ -307,6 +315,7 @@ class ProactiveMessenger:
         initiative: InitiativeRepository | None = None,
         followups: InitiativeFollowupsRepository | None = None,
         discovery_web: WebSearchService | None = None,
+        reaction_pool: ReactionPool | None = None,
     ) -> None:
         self._bot = bot
         self._deepseek = deepseek
@@ -325,6 +334,8 @@ class ProactiveMessenger:
         self._initiative = initiative
         self._followups = followups
         self._discovery_web = discovery_web
+        self._pool = reaction_pool
+        self._reaction_retry: dict[int, float] = {}
         self._outcomes: Counter[str] = Counter()
 
     def snapshot(self) -> OperationSnapshot:
@@ -361,6 +372,7 @@ class ProactiveMessenger:
         kind: str,
         activity_version: int,
         plan: InitiativePlan | None = None,
+        reply_to: int = 0,
     ) -> bool:
         token = proactive_delivery.set(True)
         try:
@@ -379,7 +391,17 @@ class ProactiveMessenger:
                     scene = self._user_states.get(user_id).roleplay_active
                 with outgoing_kind("scene" if scene else "bot"):
                     visible, entities = format_reply_text(text)
-                    if entities:
+                    if reply_to:
+                        await self._bot.send_message(
+                            user_id,
+                            visible,
+                            entities=entities,
+                            parse_mode=None,
+                            reply_parameters=ReplyParameters(
+                                message_id=reply_to, allow_sending_without_reply=False
+                            ),
+                        )
+                    elif entities:
                         await self._bot.send_message(
                             user_id, visible, entities=entities, parse_mode=None
                         )
@@ -440,6 +462,84 @@ class ProactiveMessenger:
             async with self._user_states.use_conversation(user_id) as state:
                 yield _ConversationSnapshot.from_state(state)
 
+    async def _reaction_reply(self, owner: int) -> bool:
+        if self._pool is None or self._user_states is None:
+            return False
+        now = self._clock()
+        version = await self._repository.reaction_version(
+            owner, now, limits=self._initiative is not None
+        )
+        if version is None:
+            return False
+        marks = await self._pool.marks(owner, now)
+        async with self._conversation(owner) as snapshot:
+            payload, options = recall_context(
+                self._user_states.get(owner), owner, marks
+            )
+        if not options:
+            return False
+        self._outcomes["reaction_review"] += 1
+        with llm_user(owner):
+            raw = await self._deepseek.draft_supplement(
+                self._system_prompt + "\n" + _PROACTIVE_RULES + "\n" + RULES,
+                payload,
+                metric="reaction_recall",
+            )
+        mid, text = parse_choice(raw, options)
+        if text and (
+            _PRESSURE_PATTERN.search(text)
+            or repeats_initiative(text, snapshot.history)
+            or self._initiative is not None
+            and await self._initiative.repeats_sent(owner, text, self._clock())
+        ):
+            mid, text = 0, ""
+        async with self._conversation(owner) as current:
+            now = self._clock()
+            if (
+                self._stop.is_set()
+                or self._is_quiet_hour(self._local_datetime().hour)
+                or current != snapshot
+                or not recall_context(self._user_states.get(owner), owner, marks)[1]
+                or version
+                != await self._repository.reaction_version(
+                    owner, now, limits=self._initiative is not None
+                )
+            ):
+                return False
+            if not await self._pool.consume(owner, now, marks, mid):
+                return False
+            if not text:
+                self._outcomes["reaction_silence"] += 1
+                return False
+            await finish_operation(
+                self._deliver(owner, text, "text", version, PLAN, reply_to=mid)
+            )
+            self._outcomes["reaction_sent"] += 1
+            return True
+
+    async def _review_reactions(self, now: float) -> int:
+        if self._pool is None:
+            return 0
+        sent = 0
+        self._reaction_retry = {
+            k: v for k, v in self._reaction_retry.items() if v > now
+        }
+        for owner in await self._pool.due(now):
+            if self._stop.is_set() or self._is_quiet_hour(self._local_datetime().hour):
+                break
+            if owner in self._reaction_retry:
+                continue
+            self._reaction_retry[owner] = now + 300
+            try:
+                sent += int(await self._reaction_reply(owner))
+            except TelegramForbiddenError:
+                await self._repository.suspend_proactive_delivery(owner)
+            except Exception:
+                self._outcomes["reaction_error"] += 1
+                self._reaction_retry[owner] = now + 3600
+                logger.warning("Возвращение к отмеченной теме пропущено")
+        return sent
+
     async def run_once(self) -> int:
         async with self._run_lock:
             return await self._run_once()
@@ -449,6 +549,11 @@ class ProactiveMessenger:
         if self._stop.is_set() or self._is_quiet_hour(self._local_datetime().hour):
             return 0
         now = self._clock()
+        sent = 0
+        try:
+            sent = await self._review_reactions(now)
+        except Exception:
+            logger.warning("Не удалось проверить очередь реакций")
         candidates = await self._repository.due_candidates(
             now=now,
             idle_seconds=self._config.idle_seconds,
@@ -461,7 +566,6 @@ class ProactiveMessenger:
         )
         if not candidates:
             self._outcomes["no_candidate"] += 1
-        sent = 0
         for candidate in candidates:
             if self._stop.is_set():
                 break

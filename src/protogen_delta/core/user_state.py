@@ -49,6 +49,8 @@ class ConversationTurn:
     outgoing_chat_id: int = 0
     outside_roleplay: bool = False
     source_key: str = ""
+    user_at: float = 0
+    reply_at: float = 0
 
 
 @dataclass(slots=True)

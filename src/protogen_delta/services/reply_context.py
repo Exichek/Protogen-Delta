@@ -33,6 +33,7 @@ from protogen_delta.services.conversation_precision import (
     addressing_context,
     precision_context,
 )
+from protogen_delta.services.conversation_timing import conversation_timing_context
 from protogen_delta.services.delivery_ledger import recovery_context
 from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.dialogue_quality import (
@@ -953,6 +954,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     current_time_context(
                         self._user_states.wall_clock(), is_roleplay=is_rp
                     ),
+                    conversation_timing_context(request.controls, request.timing),
                     recall_grounding_context(
                         request.controls,
                         tuple(user_state.history) if remember_history else (),

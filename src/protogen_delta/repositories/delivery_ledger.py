@@ -81,7 +81,7 @@ class DeliveryLedgerRepository:
 
         await finish_operation(asyncio.to_thread(update))
 
-    async def forget(self, owners: frozenset[int]) -> None:
+    async def forget(self, owners: frozenset[int], *, preserve: str = "") -> None:
         def update() -> None:
             with closing(self._connect()) as db, db:
                 tables = {
@@ -93,12 +93,13 @@ class DeliveryLedgerRepository:
                 for owner in owners:
                     if "reply_revisions" in tables:
                         db.execute(
-                            "DELETE FROM reply_revisions WHERE owner=?", (owner,)
+                            "DELETE FROM reply_revisions WHERE owner=? AND key<>?",
+                            (owner, preserve),
                         )
                     db.execute(
                         "UPDATE delivery_ledger SET state='forgotten',confirmed_chunks=0 "
-                        "WHERE owner=?",
-                        (owner,),
+                        "WHERE owner=? AND source_key<>?",
+                        (owner, preserve),
                     )
 
         await finish_operation(asyncio.to_thread(update))

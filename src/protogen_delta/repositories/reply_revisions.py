@@ -26,10 +26,34 @@ class ReplyRevisionsRepository:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS reply_revisions_owner ON reply_revisions(owner,chat,updated_at)"
             )
+            columns = {r[1] for r in db.execute("PRAGMA table_info(reply_revisions)")}
+            for name, declaration in (
+                ("source_text", "TEXT NOT NULL DEFAULT ''"),
+                ("source_inputs", "TEXT NOT NULL DEFAULT '[]'"),
+                ("created_at", "REAL NOT NULL DEFAULT 0"),
+                ("linked", "INTEGER NOT NULL DEFAULT 0"),
+                ("recallable", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if name not in columns:
+                    db.execute(
+                        f"ALTER TABLE reply_revisions ADD COLUMN {name} {declaration}"
+                    )
+            db.execute(
+                "UPDATE reply_revisions SET source_inputs=inputs,created_at=updated_at "
+                "WHERE created_at=0"
+            )
         self.path.chmod(0o600)
 
     async def begin(
-        self, key: str, owner: int, chat: int, inputs: list[dict], edited: bool = False
+        self,
+        key: str,
+        owner: int,
+        chat: int,
+        inputs: list[dict],
+        edited: bool = False,
+        *,
+        original: str = "",
+        source_at: float | None = None,
     ) -> None:
         if owner != chat or not 1 <= len(inputs) <= 16:
             raise ValueError("Исправление доступно для личных текстовых сообщений.")
@@ -45,8 +69,9 @@ class ReplyRevisionsRepository:
                     (time() - 7 * 86400,),
                 )
                 db.execute(
-                    "INSERT OR IGNORE INTO reply_revisions(key,owner,chat,inputs,version,updated_at) "
-                    "VALUES(?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO reply_revisions(key,owner,chat,inputs,version,"
+                    "updated_at,source_text,source_inputs,created_at,linked) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,1)",
                     (
                         key,
                         owner,
@@ -54,6 +79,9 @@ class ReplyRevisionsRepository:
                         json.dumps(inputs, ensure_ascii=False),
                         int(edited),
                         time(),
+                        original[:16000],
+                        json.dumps(inputs, ensure_ascii=False),
+                        source_at if source_at is not None else time(),
                     ),
                 )
 
@@ -70,7 +98,7 @@ class ReplyRevisionsRepository:
                 if not row:
                     return None
                 out = dict(row)
-                for field in ("inputs", "reply_ids"):
+                for field in ("inputs", "reply_ids", "source_inputs"):
                     out[field] = json.loads(out[field])
                 return out
 
@@ -135,12 +163,36 @@ class ReplyRevisionsRepository:
 
         await finish_operation(asyncio.to_thread(write))
 
-    async def finish(self, key: str, owner: int, version: int, reply: str) -> None:
+    async def finish(
+        self,
+        key: str,
+        owner: int,
+        version: int,
+        reply: str,
+        *,
+        message: str | None = None,
+        inputs: list[dict] | None = None,
+        recallable: bool = False,
+    ) -> None:
         def write() -> None:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute(
-                    "UPDATE reply_revisions SET applied=?,output=? WHERE key=? AND owner=?",
-                    (version, reply[:16000], key, owner),
+                    "UPDATE reply_revisions SET applied=?,output=?,linked=1,recallable=?,"
+                    "source_text=coalesce(?,source_text),"
+                    "source_inputs=coalesce(?,source_inputs) WHERE key=? AND owner=?",
+                    (
+                        version,
+                        reply[:16000],
+                        int(recallable and version == 0),
+                        message,
+                        (
+                            json.dumps(inputs, ensure_ascii=False)
+                            if inputs is not None
+                            else None
+                        ),
+                        key,
+                        owner,
+                    ),
                 )
 
         await finish_operation(asyncio.to_thread(write))

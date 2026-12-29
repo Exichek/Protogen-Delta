@@ -15,7 +15,15 @@ from protogen_delta.core.favorite_messages import (
     FavoriteMessage,
     FavoriteReason,
 )
+from protogen_delta.core.memory_origin import MemoryOrigin
 from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.repositories.memory_origins import (
+    bind_origin,
+    clear_origins,
+    initialize_origins,
+    invalidate_origin,
+    writable_origin,
+)
 
 
 class FavoritesRepository:
@@ -44,7 +52,13 @@ class FavoritesRepository:
             """)
             if not indexed:
                 db.execute("INSERT INTO favorites_fts(favorites_fts) VALUES('rebuild')")
+            initialize_origins(db, "favorite")
         self.path.chmod(0o600)
+
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> int:
+        return await invalidate_origin(self.path, user_id, origin, sources)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -84,10 +98,14 @@ class FavoritesRepository:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             with db:
-                if db.execute(
-                    "SELECT 1 FROM favorite_messages WHERE user_id=? AND digest=?",
+                if not writable_origin(db, user_id):
+                    return False
+                prior = db.execute(
+                    "SELECT id FROM favorite_messages WHERE user_id=? AND digest=?",
                     (user_id, digest),
-                ).fetchone():
+                ).fetchone()
+                if prior:
+                    bind_origin(db, user_id, "favorite", prior[0])
                     return False
                 count, latest = db.execute(
                     "SELECT COALESCE(SUM(CASE WHEN created_at>=? THEN 1 ELSE 0 END),0),MAX(created_at) "
@@ -108,6 +126,11 @@ class FavoritesRepository:
                         " ".join(memory_terms(text, limit=2048)),
                     ),
                 )
+                row = db.execute(
+                    "SELECT id FROM favorite_messages WHERE user_id=? AND digest=?",
+                    (user_id, digest),
+                ).fetchone()
+                bind_origin(db, user_id, "favorite", row[0])
         return True
 
     @staticmethod
@@ -176,6 +199,7 @@ class FavoritesRepository:
     def _delete(self, user_id: int, message_id: int | None) -> bool:
         with closing(self._connect()) as db, db:
             if message_id is None:
+                clear_origins(db, user_id)
                 cursor = db.execute(
                     "DELETE FROM favorite_messages WHERE user_id=?", (user_id,)
                 )

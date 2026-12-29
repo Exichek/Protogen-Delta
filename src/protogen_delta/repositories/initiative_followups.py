@@ -21,6 +21,13 @@ from protogen_delta.core.initiative_followup import (
     split_exams,
     visible_plan_text,
 )
+from protogen_delta.core.memory_origin import MemoryOrigin
+from protogen_delta.repositories.memory_origins import (
+    bind_origin,
+    initialize_origins,
+    invalidate_origin,
+    writable_origin,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +83,12 @@ class InitiativeFollowupsRepository:
                         "UPDATE initiative_followups SET topic=? WHERE id=?",
                         (plan_key(topic, source), row_id),
                     )
+            initialize_origins(db, "followup")
+
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> int:
+        return await invalidate_origin(self._path, user_id, origin, sources)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path)
@@ -99,6 +112,8 @@ class InitiativeFollowupsRepository:
     ) -> str:
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if not writable_origin(db, user_id):
+                return ""
             db.execute("DELETE FROM initiative_followups WHERE expires_at<=?", (now,))
             context = ""
             for message in messages[:8]:
@@ -186,6 +201,7 @@ class InitiativeFollowupsRepository:
                     user_id,
                 ),
             )
+            bind_origin(db, user_id, "followup", previous[0])
             return
         if previous and existing and previous[0] != existing[0]:
             db.execute(
@@ -210,6 +226,12 @@ class InitiativeFollowupsRepository:
                 previous[1] if previous else 0,
             ),
         )
+        row = db.execute(
+            "SELECT id FROM initiative_followups WHERE user_id=? AND topic=? AND event_day=?",
+            (user_id, key, plan.event_day),
+        ).fetchone()
+        if row:
+            bind_origin(db, user_id, "followup", row[0])
 
     def _edit(
         self, db: sqlite3.Connection, user_id: int, edit: PlanEdit, now: float

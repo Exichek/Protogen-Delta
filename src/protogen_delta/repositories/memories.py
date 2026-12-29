@@ -22,6 +22,7 @@ from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MIN_SECONDS,
 )
 from protogen_delta.core.initiative_preferences import InitiativePreferences
+from protogen_delta.core.memory_origin import MemoryOrigin, memory_origin
 from protogen_delta.core.memory_revisions import retains_revision, revision_priority
 from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
@@ -35,6 +36,13 @@ from protogen_delta.repositories.initiative import (
     DAILY_LIMIT,
     MIN_INTERVAL_SECONDS,
     MSK,
+)
+from protogen_delta.repositories.memory_origins import (
+    bind_origin,
+    clear_origins,
+    initialize_origins,
+    invalidate_origin,
+    writable_origin,
 )
 
 MemoryKind = Literal["grievance", "funny", "topic"]
@@ -80,23 +88,33 @@ class MemoriesRepository:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> int:
+        return await invalidate_origin(self._path, user_id, origin, sources)
+
     async def shared_values(
         self, user_id: int, update: tuple[str, str] | None = None
     ) -> dict[str, str]:
         """Атомарно заменить одно решение и получить текущие значения владельца."""
-        return await asyncio.to_thread(self._shared_values_sync, user_id, update)
+        return await finish_operation(
+            asyncio.to_thread(self._shared_values_sync, user_id, update)
+        )
 
     def _shared_values_sync(
         self, user_id: int, update: tuple[str, str] | None
     ) -> dict[str, str]:
         with closing(self._connect()) as db, db:
             if update is not None:
+                db.execute("BEGIN IMMEDIATE")
+            if update is not None and writable_origin(db, user_id):
                 key, value = update
                 db.execute(
                     "INSERT INTO shared_decisions(user_id,field,value) VALUES(?,?,?) "
                     "ON CONFLICT(user_id,field) DO UPDATE SET value=excluded.value",
                     (user_id, key, value),
                 )
+                bind_origin(db, user_id, "decision", key)
                 if key.startswith("moment:"):
                     db.execute(
                         "DELETE FROM shared_decisions WHERE rowid IN (SELECT rowid FROM shared_decisions "
@@ -230,8 +248,16 @@ class MemoriesRepository:
         """Сохранить эпизод; при переполнении сначала удалять менее важные."""
         if type(importance) is not int or not 1 <= importance <= 3:
             raise ValueError("importance должен быть целым числом от 1 до 3")
-        await asyncio.to_thread(
-            self._remember_sync, user_id, kind, text, created_at, importance, ordinary
+        await finish_operation(
+            asyncio.to_thread(
+                self._remember_sync,
+                user_id,
+                kind,
+                text,
+                created_at,
+                importance,
+                ordinary,
+            )
         )
 
     async def ordinary(self, user_id: int) -> list[Memory]:
@@ -407,6 +433,42 @@ class MemoriesRepository:
             quiet_end_at,
         )
 
+    async def reaction_version(
+        self, owner: int, now: float, *, limits: bool
+    ) -> int | None:
+        """Пауза, запреты и дневной лимит общие для всех поводов инициативы."""
+
+        def read() -> int | None:
+            with closing(self._connect()) as db:
+                row = db.execute(
+                    "SELECT activity_version FROM engagement WHERE user_id=? AND proactive_enabled=1 "
+                    "AND delivery_suspended=0 AND unanswered_count=0 AND initiative_wait=0 "
+                    "AND initiative_pause BETWEEN 0 AND ? AND last_user_message_at>0 "
+                    "AND max(last_user_message_at,last_dialogue_activity_at)<=? "
+                    "AND (last_proactive_at IS NULL OR last_proactive_at<=?)",
+                    (owner, now, now - 900, now - MIN_INTERVAL_SECONDS),
+                ).fetchone()
+                if not row:
+                    return None
+                if (
+                    limits
+                    and db.execute(
+                        "SELECT 1 FROM initiative_state WHERE user_id=? AND (deferred_until>? OR "
+                        "(last_sent_at>0 AND last_sent_at>?) OR (sent_day=? AND sent_today>=?))",
+                        (
+                            owner,
+                            now,
+                            now - MIN_INTERVAL_SECONDS,
+                            datetime.fromtimestamp(now, MSK).date().isoformat(),
+                            DAILY_LIMIT,
+                        ),
+                    ).fetchone()
+                ):
+                    return None
+                return int(row[0])
+
+        return await asyncio.to_thread(read)
+
     async def note_proactive_sent(
         self,
         user_id: int,
@@ -561,10 +623,15 @@ class MemoriesRepository:
         if not clean:
             return
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not writable_origin(connection, user_id):
+                return
+            origin = memory_origin()
+            if origin is not None and origin.correcting:
+                created_at = origin.created_at
             if ordinary and kind in {"topic", "funny"} and retains_revision(clean):
                 importance = max(importance, 2)
             if ordinary and kind in {"topic", "funny"} and "не " in clean.casefold():
-                connection.execute("BEGIN IMMEDIATE")
                 previous = connection.execute(
                     "SELECT id,text,ordinary,kind FROM memories WHERE user_id=? "
                     "AND created_at BETWEEN ? AND ? ORDER BY created_at DESC,id DESC LIMIT 1",
@@ -589,6 +656,7 @@ class MemoriesRepository:
                     created_at = excluded.created_at,
                     importance = MAX(memories.importance, excluded.importance),
                     ordinary = excluded.ordinary
+                WHERE ?=0 OR excluded.created_at >= memories.created_at
                 """,
                 (
                     user_id,
@@ -598,8 +666,15 @@ class MemoriesRepository:
                     memory_index_text(clean),
                     importance,
                     ordinary,
+                    int(origin is not None and origin.correcting),
                 ),
             )
+            row = connection.execute(
+                "SELECT id FROM memories WHERE user_id=? AND kind=? AND text=?",
+                (user_id, kind, clean),
+            ).fetchone()
+            if row:
+                bind_origin(connection, user_id, "episode", row[0])
             connection.execute(
                 """
                 DELETE FROM memories
@@ -893,6 +968,7 @@ class MemoriesRepository:
     def _delete_user_sync(self, user_id: int) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute("DELETE FROM engagement WHERE user_id = ?", (user_id,))
+            clear_origins(connection, user_id)
             connection.execute("DELETE FROM memories WHERE user_id = ?", (user_id,))
             connection.execute(
                 "DELETE FROM shared_decisions WHERE user_id = ?", (user_id,)
@@ -950,6 +1026,7 @@ class MemoriesRepository:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS memories_user_time ON memories(user_id, created_at DESC)"
             )
+            initialize_origins(connection, "episode", "decision")
             columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(memories)")
             }
