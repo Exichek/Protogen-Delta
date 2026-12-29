@@ -62,3 +62,5 @@
 числом не пересчитываются. Telegram должен действительно передать событие боту.
 
 Запуск проверки — `python -m pytest -q tests/test_relationship_weeks.py`.
+
+История интересов и прежних позиций описана в [отдельной справке](personality-continuity.md).

@@ -1,6 +1,7 @@
 """Отдельная небольшая SQLite-книжка Дельты с изоляцией собеседников."""
 
 import asyncio
+import json
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
@@ -16,9 +17,7 @@ NOTE_KINDS = frozenset(
     {"reflection", "hypothesis", "interest", "idea", "open_question", "preference"}
 )
 NOTE_STATUSES = frozenset({"active", "resolved", "dismissed"})
-NOTE_COLUMNS = (
-    "id,title,text,source,reference,created_at,updated_at,hidden,kind,status,basis"
-)
+NOTE_COLUMNS = "id,title,text,source,reference,created_at,updated_at,hidden,kind,status,basis,history"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +33,7 @@ class DeltaNote:
     kind: str = "reflection"
     status: str = "active"
     basis: str = ""
+    history: tuple[dict, ...] = ()
 
     def public(self) -> dict:
         return asdict(self)
@@ -52,6 +52,7 @@ class DeltaNote:
             row[8],
             row[9],
             row[10],
+            tuple(json.loads(row[11])),
         )
 
 
@@ -82,6 +83,10 @@ class DeltaNotesRepository:
                     db.execute(
                         f"ALTER TABLE notes ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'"
                     )
+            if "history" not in columns:
+                db.execute(
+                    "ALTER TABLE notes ADD COLUMN history TEXT NOT NULL DEFAULT '[]'"
+                )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS notes_owner ON notes(user_id,updated_at)"
             )
@@ -115,22 +120,7 @@ class DeltaNotesRepository:
                     "ORDER BY updated_at DESC,id LIMIT ?",
                     (user_id, include_hidden, active_only, MAX_DELTA_NOTES),
                 ).fetchall()
-                return tuple(
-                    DeltaNote(
-                        row[0],
-                        row[1],
-                        row[2],
-                        row[3],
-                        row[4],
-                        row[5],
-                        row[6],
-                        bool(row[7]),
-                        row[8],
-                        row[9],
-                        row[10],
-                    )
-                    for row in rows
-                )
+                return tuple(DeltaNote.from_row(row) for row in rows)
 
         return await asyncio.to_thread(read)
 
@@ -207,6 +197,20 @@ class DeltaNotesRepository:
                         raise ValueError(
                             "В книжке уже 100 заметок. Можно уточнить существующую или удалить ненужные."
                         )
+                history = prior.history if prior else ()
+                if prior and (
+                    prior.text != text.strip()
+                    or (status is not None and prior.status != status)
+                ):
+                    history = (
+                        *history,
+                        {
+                            "text": prior.text,
+                            "status": prior.status,
+                            "basis": prior.basis,
+                            "updated_at": prior.updated_at,
+                        },
+                    )[-3:]
                 note = DeltaNote(
                     prior.id if prior else uuid4().hex,
                     title.strip(),
@@ -227,6 +231,7 @@ class DeltaNotesRepository:
                         if basis is not None
                         else prior.basis if prior else ""
                     ),
+                    history,
                 )
                 if note.status != "active" and not note.basis:
                     raise ValueError(
@@ -235,7 +240,7 @@ class DeltaNotesRepository:
                 if prior:
                     db.execute(
                         "UPDATE notes SET title=?,text=?,source=?,reference=?,updated_at=?,"
-                        "kind=?,status=?,basis=? WHERE user_id=? AND id=?",
+                        "kind=?,status=?,basis=?,history=? WHERE user_id=? AND id=?",
                         (
                             note.title,
                             note.text,
@@ -245,6 +250,7 @@ class DeltaNotesRepository:
                             note.kind,
                             note.status,
                             note.basis,
+                            json.dumps(note.history, ensure_ascii=False),
                             user_id,
                             note.id,
                         ),
@@ -304,11 +310,11 @@ class DeltaNotesRepository:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 rows = db.execute(
-                    "SELECT id,title,text,basis,source FROM notes WHERE user_id=? AND hidden=0",
+                    "SELECT id,title,text,basis,source,history FROM notes WHERE user_id=? AND hidden=0",
                     (user_id,),
                 ).fetchall()
-                for note_id, title, body, basis, source in rows:
-                    text = f"{title} {body} {basis}"
+                for note_id, title, body, basis, source, history in rows:
+                    text = f"{title} {body} {basis} {history}"
                     words = set(memory_terms(text, limit=1100))
                     if (
                         (forget_all and source == "conversation")
