@@ -7,6 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from time import time
 
+from protogen_delta.core.async_completion import finish_operation
+
 
 class ReplyRevisionsRepository:
     def __init__(self, data_dir: Path) -> None:
@@ -55,7 +57,7 @@ class ReplyRevisionsRepository:
                     ),
                 )
 
-        await asyncio.to_thread(write)
+        await finish_operation(asyncio.to_thread(write))
 
     async def get(self, key: str, owner: int) -> dict | None:
         def read() -> dict | None:
@@ -111,7 +113,7 @@ class ReplyRevisionsRepository:
                     return str(key) if changed else None
                 return None
 
-        return await asyncio.to_thread(write)
+        return await finish_operation(asyncio.to_thread(write))
 
     async def sent(self, key: str, owner: int, message_id: int) -> None:
         def write() -> None:
@@ -131,7 +133,7 @@ class ReplyRevisionsRepository:
                     (json.dumps(ids), key),
                 )
 
-        await asyncio.to_thread(write)
+        await finish_operation(asyncio.to_thread(write))
 
     async def finish(self, key: str, owner: int, version: int, reply: str) -> None:
         def write() -> None:
@@ -141,7 +143,7 @@ class ReplyRevisionsRepository:
                     (version, reply[:16000], key, owner),
                 )
 
-        await asyncio.to_thread(write)
+        await finish_operation(asyncio.to_thread(write))
 
     async def set_ids(self, key: str, owner: int, ids: list[int]) -> None:
         def write() -> None:
@@ -151,4 +153,4 @@ class ReplyRevisionsRepository:
                     (json.dumps(ids), key, owner),
                 )
 
-        await asyncio.to_thread(write)
+        await finish_operation(asyncio.to_thread(write))

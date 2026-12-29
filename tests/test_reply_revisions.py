@@ -1,11 +1,13 @@
 """Последняя редакция побеждает без повторных эмоций, стикеров и отправки дублей."""
 
 import asyncio
+import sqlite3
+import threading
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
-from unittest.mock import AsyncMock
+from typing import Any, cast
+from unittest.mock import AsyncMock, patch
 
 from aiogram import Bot
 from aiogram.types import Chat, Message, User
@@ -292,5 +294,45 @@ def test_inflight_revision_discards_scene_started_by_cancelled_text(
             "Стоп-слово текущей сцены"
             not in api.chat.await_args.kwargs["system_prompt"]
         )
+
+    asyncio.run(run())
+
+
+def test_reset_waits_for_cancelled_catalog_write_before_forgetting(
+    tmp_path: Path,
+) -> None:
+    async def run() -> None:
+        repo = ReplyRevisionsRepository(tmp_path)
+        connect = sqlite3.connect
+        entered, release = threading.Event(), threading.Event()
+
+        def held_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError("Не отпущена тестовая запись")
+            return cast(sqlite3.Connection, connect(*args, **kwargs))
+
+        with patch(
+            "protogen_delta.repositories.reply_revisions.sqlite3.connect",
+            side_effect=held_connect,
+        ):
+            task = asyncio.create_task(
+                repo.begin("reset-race", 42, 42, [{"id": 5, "text": "Временный"}])
+            )
+            try:
+                assert await asyncio.to_thread(entered.wait, 3)
+                task.cancel()
+                await asyncio.sleep(0)
+                assert not task.done()
+            finally:
+                release.set()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise AssertionError("Отмена записи была потеряна")
+        await DeliveryLedgerRepository(tmp_path).forget(frozenset({42}))
+        assert await repo.get("reset-race", 42) is None
 
     asyncio.run(run())
