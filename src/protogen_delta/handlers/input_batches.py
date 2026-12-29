@@ -392,7 +392,11 @@ class InputBatchMiddleware(BaseMiddleware):
                 queue.owner,
                 queue.chat,
                 [
-                    {"id": item.message.message_id, "text": part.text}
+                    {
+                        "id": item.message.message_id,
+                        "text": part.text,
+                        "at": item.message.date.timestamp(),
+                    }
                     for item, part in parts
                 ],
                 text,
@@ -403,6 +407,7 @@ class InputBatchMiddleware(BaseMiddleware):
             tuple(
                 ReplySource(
                     text=part.text,
+                    received_at=item.message.date.timestamp(),
                     model_text=part.options.get("model_message_override") or part.text,
                     allow_controls=item.message.forward_origin is None,
                     own_reply_text=(

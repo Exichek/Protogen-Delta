@@ -1,6 +1,7 @@
 """Постоянные, подтверждённые словами пользователя факты."""
 
 import asyncio
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -8,7 +9,15 @@ from pathlib import Path
 from typing import Literal
 
 from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.memory_origin import MemoryOrigin, memory_origin
 from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.repositories.memory_origins import (
+    bind_origin,
+    clear_origins,
+    initialize_origins,
+    invalidate_origin,
+    writable_origin,
+)
 
 FACT_LABELS = {
     "name": "Имя",
@@ -64,6 +73,12 @@ class UserFactsRepository:
                 source TEXT NOT NULL, updated_at REAL NOT NULL,
                 PRIMARY KEY(user_id, field, value_key)
             )""")
+            initialize_origins(connection, "fact")
+
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> int:
+        return await invalidate_origin(self._path, user_id, origin, sources)
 
     async def all(self, user_id: int) -> list[UserFact]:
         return await asyncio.to_thread(self._all_sync, user_id)
@@ -116,29 +131,74 @@ class UserFactsRepository:
                 or len(change.source) > 240
             ):
                 raise ValueError("Некорректный факт профиля")
-        return await asyncio.to_thread(self._apply_sync, user_id, changes, at)
+        return await finish_operation(
+            asyncio.to_thread(self._apply_sync, user_id, changes, at)
+        )
 
     def _apply_sync(
         self, user_id: int, changes: list[FactChange], at: float
     ) -> FactsUpdate:
+        origin = memory_origin()
+        if origin is not None:
+            at = origin.created_at
         changed = 0
         removed: list[str] = []
         removed_values: list[str] = []
         with closing(sqlite3.connect(self._path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if not writable_origin(connection, user_id):
+                return FactsUpdate()
             for change in changes:
                 value = change.value.strip()
                 rows = connection.execute(
-                    "SELECT value_key, source, value FROM user_facts WHERE user_id=? AND field=?",
+                    "SELECT value_key, source, value, updated_at FROM user_facts WHERE user_id=? AND field=?",
                     (user_id, change.key),
                 ).fetchall()
                 identity = value.casefold()
+                if (
+                    origin is not None
+                    and origin.correcting
+                    and (
+                        change.key in _SINGLE_FIELDS
+                        or change.action in {"replace", "forget"}
+                    )
+                    and any(
+                        r[3] > at
+                        or connection.execute(
+                            "SELECT 1 FROM memory_origins WHERE owner=? AND kind='fact' AND entity=? "
+                            "AND source_key!=? AND source_at>=?",
+                            (
+                                user_id,
+                                json.dumps(
+                                    (change.key, r[0]),
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                ),
+                                origin.key,
+                                at,
+                            ),
+                        ).fetchone()
+                        for r in rows
+                    )
+                ):
+                    continue
                 if change.action != "forget" and any(r[0] == identity for r in rows):
                     if change.action == "add" or len(rows) == 1:
+                        prior = next(r for r in rows if r[0] == identity)
+                        if prior[3] <= at:
+                            connection.execute(
+                                "UPDATE user_facts SET source=?,updated_at=? "
+                                "WHERE user_id=? AND field=? AND value_key=?",
+                                (change.source, at, user_id, change.key, identity),
+                            )
+                            bind_origin(
+                                connection, user_id, "fact", change.key, identity
+                            )
                         continue
                 replace = change.action == "replace" or (
                     change.action != "forget" and change.key in _SINGLE_FIELDS
                 )
-                for old_identity, source, old_value in rows:
+                for old_identity, source, old_value, _ in rows:
                     if replace or (
                         change.action == "forget"
                         and (not value or old_identity == identity)
@@ -176,6 +236,7 @@ class UserFactsRepository:
                     "INSERT OR REPLACE INTO user_facts VALUES (?, ?, ?, ?, ?, ?)",
                     (user_id, change.key, identity, value, change.source, at),
                 )
+                bind_origin(connection, user_id, "fact", change.key, identity)
                 changed += 1
         return FactsUpdate(
             changed,
@@ -187,6 +248,14 @@ class UserFactsRepository:
     async def clear(self, user_id: int, key: str | None = None) -> FactsUpdate:
         facts = await self.all(user_id)
         fields = [key] if key is not None else list(dict.fromkeys(f.key for f in facts))
-        return await self.apply(
+        result = await self.apply(
             user_id, [FactChange(field, "forget") for field in fields], 0.0
         )
+        if key is None:
+
+            def clear() -> None:
+                with closing(sqlite3.connect(self._path)) as db, db:
+                    clear_origins(db, user_id)
+
+            await finish_operation(asyncio.to_thread(clear))
+        return result

@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from protogen_delta.core.async_completion import finish_operation
+from protogen_delta.core.memory_origin import MemoryOrigin
 from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.repositories.memory_origins import (
+    bind_origin,
+    clear_origins,
+    initialize_origins,
+    invalidate_origin,
+    writable_origin,
+)
 
 MAX_DELTA_NOTES = 100
 NOTE_KINDS = frozenset(
@@ -94,6 +103,12 @@ class DeltaNotesRepository:
                 "CREATE TABLE IF NOT EXISTS notes_generation "
                 "(user_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL)"
             )
+            initialize_origins(db, "note")
+
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> int:
+        return await invalidate_origin(self.path, user_id, origin, sources)
 
     @staticmethod
     def _generation(db: sqlite3.Connection, user_id: int) -> int:
@@ -159,6 +174,8 @@ class DeltaNotesRepository:
         def write() -> DeltaNote:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
+                if not writable_origin(db, user_id):
+                    raise ValueError("Источник заметки уже исправлен.")
                 if self._generation(db, user_id) != generation:
                     raise ValueError(
                         "Записная книжка изменилась; старый ответ не может вернуть удалённое."
@@ -187,7 +204,16 @@ class DeltaNotesRepository:
                         (user_id, text.strip()),
                     ).fetchone()
                     if row:
-                        return DeltaNote.from_row(row)
+                        existing = DeltaNote.from_row(row)
+                        bind_origin(
+                            db,
+                            user_id,
+                            "note",
+                            existing.id,
+                            independent=source != "conversation"
+                            or existing.reference.startswith("preference:"),
+                        )
+                        return existing
                     if (
                         db.execute(
                             "SELECT COUNT(*) FROM notes WHERE user_id=?", (user_id,)
@@ -274,9 +300,17 @@ class DeltaNotesRepository:
                             note.basis,
                         ),
                     )
+                bind_origin(
+                    db,
+                    user_id,
+                    "note",
+                    note.id,
+                    independent=source != "conversation"
+                    or note.reference.startswith("preference:"),
+                )
                 return note
 
-        return await asyncio.to_thread(write)
+        return await finish_operation(asyncio.to_thread(write))
 
     @staticmethod
     def _invalidate(db: sqlite3.Connection, user_id: int) -> None:
@@ -296,7 +330,7 @@ class DeltaNotesRepository:
                     return
                 self._invalidate(db, user_id)
 
-        await asyncio.to_thread(update)
+        await finish_operation(asyncio.to_thread(update))
 
     async def forget_sources(
         self, user_id: int, sources: tuple[str, ...], *, forget_all: bool = False
@@ -327,7 +361,7 @@ class DeltaNotesRepository:
                         )
                 self._invalidate(db, user_id)
 
-        await asyncio.to_thread(update)
+        await finish_operation(asyncio.to_thread(update))
 
     async def delete(self, user_id: int, note_id: str | None = None) -> None:
         def remove() -> None:
@@ -335,10 +369,11 @@ class DeltaNotesRepository:
                 db.execute("BEGIN IMMEDIATE")
                 if note_id is None:
                     db.execute("DELETE FROM notes WHERE user_id=?", (user_id,))
+                    clear_origins(db, user_id)
                 else:
                     db.execute(
                         "DELETE FROM notes WHERE user_id=? AND id=?", (user_id, note_id)
                     )
                 self._invalidate(db, user_id)
 
-        await asyncio.to_thread(remove)
+        await finish_operation(asyncio.to_thread(remove))

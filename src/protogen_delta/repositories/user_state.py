@@ -381,6 +381,8 @@ class UserStateRepository:
                     "outgoing_chat_id": turn.outgoing_chat_id,
                     "outside_roleplay": turn.outside_roleplay,
                     "source_key": turn.source_key,
+                    "user_at": turn.user_at,
+                    "reply_at": turn.reply_at,
                     "initiative_reason": (
                         turn.initiative_reason[:300] if turn.proactive else ""
                     ),
@@ -543,6 +545,18 @@ class UserStateRepository:
         table, where, key = self._scope(user_id)
         try:
             with closing(sqlite3.connect(self._path)) as connection, connection:
+                if connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='conversation_clocks'"
+                ).fetchone():
+                    if isinstance(user_id, int):
+                        connection.execute(
+                            "DELETE FROM conversation_clocks WHERE owner=?", (user_id,)
+                        )
+                    else:
+                        connection.execute(
+                            "DELETE FROM conversation_clocks WHERE owner=? AND chat=?",
+                            (user_id[1], user_id[0]),
+                        )
                 connection.execute(
                     f"DELETE FROM {table} WHERE {where}",
                     key,
@@ -744,6 +758,18 @@ class UserStateRepository:
                 technical_topic_closed=item.get("technical_topic_closed") is True,
                 outside_roleplay=item.get("outside_roleplay") is True,
                 source_key=str(item.get("source_key") or "")[:160],
+                user_at=(
+                    float(item["user_at"])
+                    if type(item.get("user_at")) in {int, float}
+                    and 0 < item["user_at"] < 253402300800
+                    else 0
+                ),
+                reply_at=(
+                    float(item["reply_at"])
+                    if type(item.get("reply_at")) in {int, float}
+                    and 0 < item["reply_at"] < 253402300800
+                    else 0
+                ),
                 outgoing_chat_id=(
                     item["outgoing_chat_id"]
                     if type(item.get("outgoing_chat_id")) is int

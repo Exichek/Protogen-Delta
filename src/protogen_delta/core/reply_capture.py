@@ -23,6 +23,7 @@ class ReplySource:
     allow_facts: bool
     reply_target_present: bool = False
     own_reply_text: str = ""
+    received_at: float = 0
 
 
 current_reply_sources: ContextVar[tuple[ReplySource, ...] | None] = ContextVar(

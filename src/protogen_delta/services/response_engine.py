@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from copy import deepcopy
@@ -15,6 +16,7 @@ from protogen_delta.core.character_preferences import (
     preference_enabled,
 )
 from protogen_delta.core.chat_scope import ChatScopeOptions, chat_scope_options
+from protogen_delta.core.conversation_clock import ConversationTiming
 from protogen_delta.core.conversation_safety import (
     declares_minor,
     is_scene_stop,
@@ -29,6 +31,7 @@ from protogen_delta.core.habit_feedback import Feedback, Review
 from protogen_delta.core.keepsakes import keepsake_scope
 from protogen_delta.core.llm_budget import LlmBudgetError, user_scoped
 from protogen_delta.core.log_context import bind_log_context
+from protogen_delta.core.memory_origin import memory_origin
 from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.reaction_receipt import (
     delivered_parts,
@@ -68,6 +71,7 @@ from protogen_delta.core.user_state import (
 )
 from protogen_delta.core.web_image_request import is_web_image_request, web_image_limit
 from protogen_delta.handlers.outgoing_context import outgoing_kind
+from protogen_delta.repositories.conversation_clock import ConversationClockRepository
 from protogen_delta.repositories.outgoing_messages import (
     OutgoingMessage,
     OutgoingMessagesRepository,
@@ -252,6 +256,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         companion_activity: CompanionActivityService | None = None,
         example_contract: ExampleContract = "legacy",
         example_guidance: ExampleGuidance | None = None,
+        conversation_clock: ConversationClockRepository | None = None,
     ) -> None:
         """Сохранить сервисы и статические данные движка."""
         if not config.system_prompt.strip():
@@ -260,6 +265,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if not config.rp_prompt.strip():
             raise ValueError("RP-промпт не может быть пустым")
 
+        self._conversation_clock = conversation_clock
         self._deepseek = deepseek
         self._appearance_model = (
             appearance_model if appearance_model is not None else deepseek
@@ -377,6 +383,16 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if target is not None:
             old = old or history[target].user_message
             history = history[:target]
+        origin = memory_origin()
+        if origin is not None:
+            sources = (old,) if old else ()
+            if self._memory is not None:
+                await self._memory.invalidate_source(user_id, origin, sources)
+            if self._delta_notes is not None:
+                await self._delta_notes.repository.invalidate_source(
+                    user_id, origin, sources
+                )
+                await self._delta_notes.invalidate_similarity(user_id)
         if declares_minor(text):
             state.age_restricted = True
             state.content_mode = "soft"
@@ -386,7 +402,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             return (
                 "Отправь изменённую команду отдельным сообщением, чтобы выполнить её."
             )
-        if self._memory is not None and old and old != text:
+        if origin is None and self._memory is not None and old and old != text:
             memory = self._memory
             if memory.facts is not None:
                 await memory.facts.repository.forget_sources(user_id, (old,))
@@ -397,7 +413,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 await memory.followups.forget_sources(user_id, (old,))
             if memory.favorites is not None:
                 await memory.favorites.repository.forget_sources(user_id, (old,))
-        if self._delta_notes is not None and old and old != text:
+        if origin is None and self._delta_notes is not None and old and old != text:
             await self._delta_notes.repository.forget_sources(user_id, (old,))
             await self._delta_notes.invalidate_similarity(user_id)
         revision = current_revision.get()
@@ -460,8 +476,14 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if not reply.strip():
             raise ValueError("Пустой исправленный ответ")
-        if self._memory is not None and self._memory.facts is not None and not is_rp:
-            await self._memory.facts.observe(user_id, text)
+        latest = origin is None or origin.current is None or await origin.current()
+        if latest and self._memory is not None and not is_rp:
+            if self._memory.facts is not None:
+                await self._memory.facts.observe(user_id, text)
+            if origin is not None and (
+                origin.current is None or await origin.current()
+            ):
+                await self._memory.revised_episode(user_id, text, origin)
         return reply
 
     async def replace_revision_history(
@@ -586,6 +608,23 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             async with self._user_states.use_conversation(
                 user_id, chat_id
             ) as user_state:
+                timing = None
+                if self._conversation_clock is not None:
+                    # Для пачки берём часы последней реплики. Правки обрабатываются отдельно.
+                    arrival = max(
+                        (
+                            s.received_at
+                            for s in current_reply_sources.get() or ()
+                            if s.received_at > 0
+                        ),
+                        default=self._user_states.wall_clock(),
+                    )
+                    try:
+                        timing = await self._conversation_clock.receive(
+                            user_id, chat_id, arrival
+                        )
+                    except sqlite3.Error, ValueError:
+                        logger.warning("Не удалось определить длительность паузы")
                 if chat_id is None and (
                     images
                     or attachment_text is not None
@@ -739,6 +778,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         delivery_context_present=delivery_context_present,
                         pending_review=pending_review,
                         outgoing=outgoing,
+                        timing=timing,
                     )
                 if image_turn.receipts and not prepared.error:
                     prepared = replace(prepared, text="Фото отправлено.")
@@ -770,6 +810,25 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         )
                     if operation is not None and prepared.error:
                         operation.failed = True
+                    if (source := current_revision.get()) is not None:
+                        source.recallable = bool(
+                            prepared.user_message
+                            and prepared.remember_history
+                            and not (
+                                prepared.forgotten
+                                or prepared.error
+                                or prepared.restrained
+                                or user_state.roleplay_active
+                                or user_state.age_restricted
+                                or prepared.outside_roleplay
+                                or scene_before
+                                or images
+                                or attachment_text
+                                or model_message_override
+                            )
+                            and use_personal_facts
+                            and chat_id is None
+                        )
                     restrained_delivery.set(prepared.restrained)
                     with error_reply(prepared.error), outgoing_kind("dialogue"):
                         await deliver(reply)
@@ -811,6 +870,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     except Exception:
                         logger.warning("Не удалось сохранить собственный выбор Дельты")
                 if prepared.user_message is not None:
+                    reply_at = 0.0
+                    if timing is not None and self._conversation_clock is not None:
+                        reply_at = self._user_states.wall_clock()
+                        try:
+                            await self._conversation_clock.replied(
+                                user_id, chat_id, reply_at
+                            )
+                        except sqlite3.Error, ValueError:
+                            logger.warning("Не удалось сохранить время ответа")
                     if prepared.relationship is not None:
                         user_state.relationship = prepared.relationship
                     user_state.relationship.habits.delivered(
@@ -874,6 +942,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                                 user_id if seen_outgoing_id and chat_id is None else 0
                             ),
                             outside_roleplay=prepared.outside_roleplay,
+                            user_at=timing.current_at if timing else 0,
+                            reply_at=reply_at,
                             sender_id=(
                                 sender.user_id
                                 if (sender := current_sender.get()) is not None
@@ -1001,6 +1071,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         delivery_context_present: bool = False,
         pending_review: str = "",
         outgoing: tuple[OutgoingMessage, ...] = (),
+        timing: ConversationTiming | None = None,
     ) -> PreparedReply:
         """Обработать сообщение внутри блокировки состояния пользователя."""
         notebook_generation = (
@@ -1034,6 +1105,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             pending_review,
             outgoing,
             notebook_generation,
+            timing=timing,
         )
         # Прямые границы принадлежат входящему сообщению. Они действуют даже при
         # ошибке классификации или доставки. Отклик на привычку по-прежнему
@@ -1947,12 +2019,16 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         outgoing_id: int = 0,
         outgoing_chat_id: int = 0,
         outside_roleplay: bool = False,
+        user_at: float = 0,
+        reply_at: float = 0,
     ) -> None:
         """Сохранить завершённый ход в истории пользователя."""
         user_state.history.append(
             ConversationTurn(
                 user_message=user_message,
                 assistant_message=assistant_message,
+                user_at=user_at,
+                reply_at=reply_at,
                 sender_id=sender_id,
                 technical_topic_closed=technical_topic_closed,
                 outgoing_id=outgoing_id,

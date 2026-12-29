@@ -8,6 +8,7 @@ from dataclasses import replace
 from time import time
 
 from protogen_delta.config.prompt_loader import load_prompt
+from protogen_delta.core.memory_origin import memory_origin
 from protogen_delta.repositories.user_facts import (
     FACT_LABELS,
     FactChange,
@@ -167,6 +168,13 @@ class UserFactsService:
                     )
                     raw = await self._deepseek.extract_user_facts(self._prompt, message)
             changes = parse_fact_changes(raw, text)
+            origin = memory_origin()
+            if (
+                origin is not None
+                and origin.current is not None
+                and not await origin.current()
+            ):
+                return FactsUpdate(attempted=True)
             result = await self.repository.apply(user_id, changes, time())
             return replace(result, attempted=True)
         except Exception as error:

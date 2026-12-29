@@ -77,6 +77,7 @@ from protogen_delta.miniapp.tools import MiniAppTools
 from protogen_delta.repositories.art_sources import ArtSourcesRepository
 from protogen_delta.repositories.code_reviews import CodeReviewsRepository
 from protogen_delta.repositories.companion_activity import CompanionActivityRepository
+from protogen_delta.repositories.conversation_clock import ConversationClockRepository
 from protogen_delta.repositories.creator_messages import CreatorMessagesRepository
 from protogen_delta.repositories.delivery_ledger import DeliveryLedgerRepository
 from protogen_delta.repositories.delta_notes import DeltaNotesRepository
@@ -92,6 +93,7 @@ from protogen_delta.repositories.keepsakes import KeepsakesRepository
 from protogen_delta.repositories.llm_usage import LlmUsageRepository
 from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
+from protogen_delta.repositories.reaction_pool import ReactionPool
 from protogen_delta.repositories.reminders import RemindersRepository
 from protogen_delta.repositories.reply_revisions import ReplyRevisionsRepository
 from protogen_delta.repositories.reply_supplements import ReplySupplementLimits
@@ -317,7 +319,9 @@ async def main() -> None:
             persistence=user_state_repository,
             shared_dialogue=shared_dialogue,
         )
-        register_telegram_feedback(dispatcher, user_states)
+        revisions_repository = ReplyRevisionsRepository(settings.data_dir)
+        reaction_pool = ReactionPool(revisions_repository)
+        register_telegram_feedback(dispatcher, user_states, reaction_pool)
         creator_messages = CreatorMessageService(
             bot, creator_messages_repository, user_states
         )
@@ -535,6 +539,7 @@ async def main() -> None:
                 FaceGifMiddleware(FaceGifService(bot, outgoing=outgoing_messages))
             )
         response_engine = ResponseEngine(
+            conversation_clock=ConversationClockRepository(settings.data_dir),
             web_images=web_images,
             code_reviews=code_reviews,
             outgoing_messages=outgoing_messages,
@@ -740,9 +745,7 @@ async def main() -> None:
             ),
         )
 
-        reply_revisions = ReplyRevisions(
-            ReplyRevisionsRepository(settings.data_dir), response_engine, bot
-        )
+        reply_revisions = ReplyRevisions(revisions_repository, response_engine, bot)
 
         async def edited_text(message: Message, **data: Any) -> None:
             ticket = input_ticket(data)
@@ -856,6 +859,7 @@ async def main() -> None:
         )
 
         proactive_messenger = ProactiveMessenger(
+            reaction_pool=reaction_pool,
             bot=bot,
             deepseek=deepseek,
             repository=memories_repository,

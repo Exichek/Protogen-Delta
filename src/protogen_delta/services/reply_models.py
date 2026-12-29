@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from protogen_delta.core.conversation_clock import ConversationTiming
 from protogen_delta.core.emoticons import visible_style_text
 from protogen_delta.core.favorite_messages import FavoriteReason
 from protogen_delta.core.reply_capture import ReplySource
@@ -93,6 +94,7 @@ class _ReplyInput:
     pending_review: str = ""
     outgoing: tuple[OutgoingMessage, ...] = ()
     notes_generation: int | None = None
+    timing: ConversationTiming | None = None
     boundary_changed: bool = False
     plan_context: str = ""
     clarified_plan: str = ""

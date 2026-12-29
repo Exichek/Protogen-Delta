@@ -20,6 +20,7 @@ from protogen_delta.core.initiative_followup import (
     visible_plan_text,
 )
 from protogen_delta.core.input_operations import InputOperations
+from protogen_delta.core.memory_origin import MemoryOrigin
 from protogen_delta.core.memory_revisions import (
     Revision,
     recall_topic,
@@ -231,6 +232,28 @@ class MemoryService:
         if self.delivery_ledger is not None:
             # Из тела старого запроса нельзя повторно вернуть забытые сведения.
             await self.delivery_ledger.forget(self.dialogue_members(user_id))
+
+    async def invalidate_source(
+        self, user_id: int, origin: MemoryOrigin, sources: tuple[str, ...] = ()
+    ) -> None:
+        await self._repository.invalidate_source(user_id, origin, sources)
+        if self.facts is not None:
+            await self.facts.repository.invalidate_source(user_id, origin, sources)
+        if self.notebook is not None:
+            await self.notebook.invalidate_source(user_id, origin, sources)
+        if self.followups is not None:
+            await self.followups.invalidate_source(user_id, origin, sources)
+        if self.favorites is not None:
+            await self.favorites.repository.invalidate_source(user_id, origin, sources)
+        if self.semantic is not None:
+            await self.semantic.forget(user_id)
+
+    async def revised_episode(
+        self, user_id: int, text: str, origin: MemoryOrigin
+    ) -> None:
+        await self._repository.remember(
+            user_id, "topic", text, origin.created_at, ordinary=True
+        )
 
     async def note_message(
         self,

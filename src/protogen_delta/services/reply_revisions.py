@@ -12,6 +12,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
 from protogen_delta.core.conversation_safety import declares_minor
+from protogen_delta.core.memory_origin import MemoryOrigin, origin_scope
 from protogen_delta.core.message_utils import split_message
 from protogen_delta.core.reply_revision import ReplyRevision
 from protogen_delta.repositories.reply_revisions import ReplyRevisionsRepository
@@ -49,13 +50,31 @@ class ReplyRevisions:
                     item["text"] = pending[1]
                     item["update_id"] = pending[0]
             await self.repository.begin(
-                key, owner, chat, values, edited=values != inputs
+                key,
+                owner,
+                chat,
+                values,
+                edited=values != inputs,
+                original=original,
+                source_at=max(
+                    (float(x["at"]) for x in inputs if "at" in x), default=None
+                ),
             )
 
         async def record(message_id: int) -> None:
             await self.repository.sent(key, owner, message_id)
 
-        return ReplyRevision(key, original, original, record=record)
+        stored = await self.repository.get(key, owner)
+        if stored is None:
+            raise asyncio.CancelledError
+        return ReplyRevision(
+            key,
+            original,
+            original,
+            record=record,
+            version=0,
+            source_at=stored["created_at"],
+        )
 
     async def _replace(self, record: dict, reply: str) -> None:
         chunks = split_message(reply)
@@ -95,12 +114,36 @@ class ReplyRevisions:
             raise asyncio.CancelledError
         text = ctx.original if record["version"] == 0 else joined(record["inputs"])
         if text != ctx.message:
-            reply = await self.engine.revise_reply(
-                owner, text, ctx.message, reply, source_key=ctx.key
-            )
+            reply = await self._regenerate(record, text, ctx.message, reply)
             ctx.message = text
+            ctx.version = record["version"]
         ctx.reply = reply
         return record, reply
+
+    async def _regenerate(self, record: dict, text: str, old: str, draft: str) -> str:
+        async def current() -> bool:
+            latest = await self.repository.get(record["key"], record["owner"])
+            return latest is not None and latest["version"] == record["version"]
+
+        origin = MemoryOrigin(
+            record["key"],
+            record["version"],
+            record["created_at"],
+            correcting=True,
+            current=current,
+            legacy=not record["linked"],
+        )
+        with origin_scope(origin):
+            reply = await self.engine.revise_reply(
+                record["owner"],
+                text,
+                old or record["source_text"] or joined(record["source_inputs"]),
+                draft,
+                source_key=record["key"],
+            )
+            if not isinstance(reply, str):
+                raise TypeError("Исправленный ответ должен быть текстом.")
+            return reply
 
     def delivery(
         self, owner: int, ctx: ReplyRevision, deliver: Callable[[str], Awaitable[None]]
@@ -115,7 +158,15 @@ class ReplyRevisions:
                     if check["version"] == record["version"]:
                         break
                 await deliver(reply)
-                await self.repository.finish(ctx.key, owner, record["version"], reply)
+                await self.repository.finish(
+                    ctx.key,
+                    owner,
+                    record["version"],
+                    reply,
+                    message=ctx.message,
+                    inputs=record["inputs"],
+                    recallable=ctx.recallable,
+                )
                 while True:
                     current = await self.repository.get(ctx.key, owner)
                     if current is None:
@@ -125,7 +176,12 @@ class ReplyRevisions:
                     record, reply = await self._latest_reply(ctx, owner, reply)
                     await self._replace(record, reply)
                     await self.repository.finish(
-                        ctx.key, owner, record["version"], reply
+                        ctx.key,
+                        owner,
+                        record["version"],
+                        reply,
+                        message=ctx.message,
+                        inputs=record["inputs"],
                     )
                 ctx.reply = reply
 
@@ -158,9 +214,7 @@ class ReplyRevisions:
                 return
             while record["version"] != record["applied"]:
                 text = joined(record["inputs"])
-                reply = await self.engine.revise_reply(
-                    owner, text, "", record["output"], source_key=key
-                )
+                reply = await self._regenerate(record, text, "", record["output"])
                 check = await self.repository.get(key, owner)
                 if check is None:
                     return
@@ -168,7 +222,14 @@ class ReplyRevisions:
                     record = check
                     continue
                 await self._replace(record, reply)
-                await self.repository.finish(key, owner, record["version"], reply)
+                await self.repository.finish(
+                    key,
+                    owner,
+                    record["version"],
+                    reply,
+                    message=text,
+                    inputs=record["inputs"],
+                )
                 await self.engine.replace_revision_history(owner, key, text, reply)
                 record = await self.repository.get(key, owner)
                 if record is None:
