@@ -26,6 +26,8 @@ async function main(){
     await page.setContent(html.replace(/<script src="https:\/\/telegram.org[^>]+><\/script>/,setup));
     await page.waitForFunction(()=>document.querySelector('#hello').textContent.includes('42'));
     const checkbox=page.locator('#rp-allow-profanity');assert(!(await checkbox.isChecked()));checks++;
+    await page.locator('#user-gender').selectOption('male');
+    await page.locator('#rp-user-gender').selectOption('female');
     await checkbox.check();await page.evaluate(()=>{window.failure=true;});await page.locator('#save').click();
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Сохранение не удалось'));
     assert(await checkbox.isChecked());assert.equal(await page.evaluate(()=>window.calls.at(-1).body.roleplay_allow_profanity),true);checks++;
@@ -33,6 +35,10 @@ async function main(){
     await page.waitForFunction(()=>Boolean(window.resolveSave));assert(await checkbox.isDisabled());checks++;
     await page.evaluate(()=>{window.deferred=false;window.resolveSave();});await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено.');
     assert(await checkbox.isChecked());assert(await checkbox.isEnabled());checks++;
+    assert.equal(await page.locator('#user-gender').inputValue(),'male');
+    assert.equal(await page.locator('#rp-user-gender').inputValue(),'female');
+    assert.equal(await page.evaluate(()=>window.profile.user_gender),'male');
+    assert.equal(await page.evaluate(()=>window.profile.roleplay_user_gender),'female');checks++;
     await page.evaluate(async()=>{document.querySelector('#rp-allow-profanity').checked=false;render(await api());});assert(await checkbox.isChecked());checks++;
     await checkbox.uncheck();await page.locator('#save').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено.');
     assert(!(await checkbox.isChecked()));assert.equal(await page.evaluate(()=>window.calls.at(-1).body.roleplay_allow_profanity),false);checks++;

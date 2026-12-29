@@ -378,6 +378,11 @@
     <label for="content-mode">Режим общения</label>
     <select id="content-mode"><option value="soft">Мягкий</option><option value="adult">18+</option></select>
     <p id="age-restriction-hint" class="muted" hidden>Обычный режим выбран по указанному тобой возрасту.</p>
+    <label for="user-gender">Как обращаться ко мне</label>
+    <select id="user-gender"><option value="">Не указан</option><option value="male">В мужском роде</option><option value="female">В женском роде</option></select>
+    <label for="rp-user-gender">Род моего персонажа в RP</label>
+    <select id="rp-user-gender"><option value="">Как в обычном общении</option><option value="male">Мужской</option><option value="female">Женский</option></select>
+    <p class="muted">Эти настройки относятся к тебе. Конфигурация Дельты выбирается отдельно.</p>
     <label for="configuration">Конфигурация Дельты в RP</label>
     <select id="configuration"><option value="male">Мужская</option><option value="female">Женская</option></select>
     <label class="checkbox-setting" for="rp-allow-profanity"><input id="rp-allow-profanity" type="checkbox">Разрешить мат в RP</label>
@@ -556,7 +561,7 @@
     </section>
     <section class="card">
       <b>Скачать видео или GIF</b>
-      <label for="download-url">Ссылка на публичное видео или GIF из X</label>
+      <label for="download-url">Ссылка на публичное видео или GIF</label>
       <input id="download-url" type="url" maxlength="2048" placeholder="https://www.youtube.com/watch?v=…">
       <button id="download-video" type="button">Скачать и отправить мне в чат</button>
       <div id="download-status" class="tool-status" role="status"></div>

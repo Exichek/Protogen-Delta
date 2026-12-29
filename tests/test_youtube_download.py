@@ -500,3 +500,38 @@ with Popen([runtime,'run',*sorted(DENO_RUN_FLAGS),'-'],text=True,
             os.kill(pid, 0)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("needs_session", [False, True])
+def test_public_youtube_uses_session_only_for_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, needs_session: bool
+) -> None:
+    import yt_dlp
+
+    seen: list[dict[str, Any]] = []
+
+    def factory(options: dict[str, Any]) -> Mock:
+        seen.append(options)
+        client = Mock()
+        client.__enter__ = Mock(return_value=client)
+        client.__exit__ = Mock(return_value=None)
+        if needs_session and "cookiefile" not in options:
+            client.extract_info.side_effect = RuntimeError("Login required")
+        else:
+            client.extract_info.return_value = {
+                "duration": 10,
+                "url": "https://example.com/synthetic.mp4",
+                "vcodec": "h264",
+                "acodec": "aac",
+                "title": "Synthetic",
+            }
+        return client
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", factory)
+    worker.download_one(
+        tmp_path, "https://youtu.be/synthetic", tmp_path / "session.txt"
+    )
+    assert "cookiefile" not in seen[0]
+    assert len(seen) == (2 if needs_session else 1)
+    if needs_session:
+        assert seen[1]["cookiefile"] == str(tmp_path / "session.txt")

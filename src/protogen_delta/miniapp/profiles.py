@@ -79,6 +79,8 @@ def _profile(
         "roleplay_allow_profanity": state.roleplay_allow_profanity,
         "roleplay_active": state.roleplay_active,
         "roleplay_configuration": state.roleplay_configuration,
+        "user_gender": state.user_gender,
+        "roleplay_user_gender": state.roleplay_user_gender,
         "roleplay_character": state.roleplay_character,
         "roleplay_character_thumbnail": (
             state.roleplay_character_thumbnail if state.roleplay_character else ""
@@ -246,6 +248,8 @@ class ProfileRoutes:
             "roleplay_configuration",
             "roleplay_character",
             "expected_character",
+            "user_gender",
+            "roleplay_user_gender",
             "roleplay_preferences",
             "roleplay_boundaries",
             "roleplay_stopword",
@@ -253,6 +257,14 @@ class ProfileRoutes:
         }
         if set(payload) - allowed:
             raise web.HTTPBadRequest(text="Переданы неизвестные настройки")
+        for key in ("user_gender", "roleplay_user_gender"):
+            if key in payload and (
+                not isinstance(payload[key], str)
+                or payload[key] not in {"", "male", "female"}
+            ):
+                raise web.HTTPBadRequest(
+                    text="Выбери мужской, женский род или «Не указан»."
+                )
         content_mode = payload.get("content_mode")
         stopword = payload.get("roleplay_stopword")
         if stopword is not None:
@@ -323,6 +335,9 @@ class ProfileRoutes:
                     text="Персонаж уже изменился. Открой панель заново."
                 )
             previous_mode = state.content_mode
+            for key in ("user_gender", "roleplay_user_gender"):
+                if key in payload:
+                    setattr(state, key, payload[key])
             if allow_profanity is not None:
                 state.roleplay_allow_profanity = allow_profanity
             if stopword is not None:
@@ -366,6 +381,7 @@ class ProfileRoutes:
             state.stop_roleplay()
             state.roleplay_configuration = "male"
             state.roleplay_character = ""
+            state.roleplay_user_gender = ""
             state.roleplay_character_thumbnail = ""
             state.roleplay_character_restricted = False
             state.roleplay_fetishes = ()

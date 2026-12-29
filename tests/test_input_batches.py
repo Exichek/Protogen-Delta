@@ -671,3 +671,34 @@ def test_reset_during_worker_registration_leaves_no_old_queue(
             await h.close()
 
     asyncio.run(run())
+
+
+def test_revision_during_collection_reaches_real_text_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from protogen_delta.repositories.reply_revisions import ReplyRevisionsRepository
+    from protogen_delta.services.reply_revisions import ReplyRevisions
+
+    async def run() -> None:
+        h = Harness(tmp_path, monkeypatch)
+        revisions = ReplyRevisions(ReplyRevisionsRepository(tmp_path), h.engine, h.bot)
+        h.batch._revisions = revisions
+        h.routers(create_text_router(h.engine))
+        try:
+            await h.feed(message(5, "Первый текст"))
+            await revisions.edited(message(5, "Исправленный текст"), 100)
+            await h.drain()
+            call = h.model.chat.await_args
+            assert call is not None
+            assert "Исправленный текст" in call.kwargs["user_message"]
+            state = h.engine._user_states.get(123456)
+            assert len(state.history) == 1
+            assert state.history[0].user_message == "Исправленный текст"
+            assert state.history[0].source_key
+            row = await revisions.repository.get(state.history[0].source_key, 123456)
+            assert row is not None and row["inputs"][0]["text"] == "Исправленный текст"
+            h.answer.assert_awaited_once()
+        finally:
+            await h.close()
+
+    asyncio.run(run())
