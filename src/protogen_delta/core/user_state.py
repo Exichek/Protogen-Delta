@@ -306,7 +306,7 @@ class UserState:
         closed = [
             (
                 turn
-                if keep_dialogue and turn.ordinary_dialogue
+                if was_active and keep_dialogue and turn.ordinary_dialogue
                 else replace(turn, context_closed=True)
             )
             for turn in self.history
