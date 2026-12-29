@@ -1536,14 +1536,22 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 else None
             )
             notebook_generation = None
+            interest_review_id = None
             if notebook_owner is not None:
                 assert self._delta_notes is not None
                 notebook_generation = request.notes_generation
-                tool_names |= DELTA_NOTE_TOOLS
+                tool_names |= DELTA_NOTE_TOOLS - {"review_delta_interest"}
                 if current_recall.get():
                     tool_names -= {"save_delta_note"}
                     prompt += "\nПри сверке прошлой переписки собственные заметки доступны только для чтения."
                 else:
+                    interest_review_id = await self._delta_notes.interest_review_id(
+                        request.user_id, "\n".join(request.controls)
+                    )
+                    if interest_review_id:
+                        tool_names = (tool_names - {"save_delta_note"}) | {
+                            "review_delta_interest"
+                        }
                     prompt += (
                         "\nУ тебя есть собственная записная книжка: "
                         "list_delta_notes, read_delta_note, save_delta_note. "
@@ -1574,7 +1582,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     )
             with (
                 dialogue_owner(archive_owner),
-                notes_scope(notebook_owner, notebook_generation),
+                notes_scope(
+                    notebook_owner,
+                    notebook_generation,
+                    interest_review_id,
+                    "\n".join(request.controls),
+                ),
                 source_owner(source_user),
                 source_study_scope(
                     source_user is not None and source_study_requested(request.controls)

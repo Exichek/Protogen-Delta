@@ -11,7 +11,13 @@ from protogen_delta.core.character_preferences import (
     preference_request,
     preference_title,
 )
-from protogen_delta.core.delta_notes import notes_generation, notes_owner, notes_written
+from protogen_delta.core.delta_notes import (
+    notes_generation,
+    notes_owner,
+    notes_review,
+    notes_review_message,
+    notes_written,
+)
 from protogen_delta.core.memory_search import memory_terms, recall_terms, related_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.repositories.delta_notes import (
@@ -22,7 +28,9 @@ from protogen_delta.repositories.delta_notes import (
 )
 from protogen_delta.services.semantic_memory import SemanticMemory
 
-DELTA_NOTE_TOOLS = frozenset({"list_delta_notes", "read_delta_note", "save_delta_note"})
+DELTA_NOTE_TOOLS = frozenset(
+    {"list_delta_notes", "read_delta_note", "save_delta_note", "review_delta_interest"}
+)
 
 
 class DeltaNotesService:
@@ -75,6 +83,85 @@ class DeltaNotesService:
 
         if prior is not None:
             await self.invalidate_similarity(user_id)
+
+    async def interest_review_id(self, user_id: int, message: str) -> str | None:
+        """Сверять записанный интерес при прямом сравнении собственных предпочтений."""
+        from protogen_delta.services.turn_contract import unquoted_control_text
+
+        if (
+            current_recall.get()
+            or message != unquoted_control_text(message)
+            or len(message) > 400
+            or not re.search(
+                r"\b(?:тебе|тебя|ты)\b.{0,60}\b(?:интереснее|ближе|передумал|"
+                r"мнение|по-прежнему|больше не нравится)\b",
+                message,
+                re.I,
+            )
+        ):
+            return None
+        entries = await self.repository.entries(user_id, active_only=True)
+        selected = self._select(entries, message)
+        generic = set(
+            memory_terms(
+                "интерес интереснее интересно интересует нравится ближе мнение теперь "
+                "сейчас по-прежнему другое что-нибудь почему скучно кажется"
+            )
+        )
+        topic = set(memory_terms(message)) - generic
+        interests = [
+            n
+            for n in selected
+            if n.kind == "interest"
+            and topic.intersection(set(memory_terms(n.title + " " + n.text)) - generic)
+        ]
+        return interests[0].id if len(interests) == 1 else None
+
+    async def review_tool(self, args: dict[str, str]) -> dict:
+        note_id = notes_review.get()
+        if not note_id or current_recall.get():
+            raise ValueError("Пересмотр интереса не выбран для этой реплики.")
+        note = await self.repository.get(self._owner(), note_id)
+        if note.kind != "interest" or note.status != "active":
+            raise ValueError("Интерес больше не актуален.")
+        incoming = notes_review_message.get()
+        only_dislike = re.search(
+            r"\b(?:мне|меня|я)\b.{0,60}(?:скучн|неинтересн|не нрав)", incoming, re.I
+        ) and not re.search(
+            r"\b(?:потому|поскольку|ведь|зато|например|но|обнаружил|проверил)\b",
+            incoming,
+            re.I,
+        )
+        only_dislike = only_dislike and all(
+            re.search(
+                r"\b(?:мне|меня|я)\b.{0,60}(?:скучн|неинтересн|не нрав)", part, re.I
+            )
+            or part.rstrip().endswith("?")
+            for part in re.split(r"(?<=[.!?])\s+", incoming.strip())
+            if part.strip()
+        )
+        if only_dislike:
+            return {
+                "saved": False,
+                "decision": "keep",
+                "note": note.public(),
+                "notice": "Собеседник высказал только свой вкус. Сохрани свою прежнюю "
+                "позицию и объясни её коротко, без декларации независимости.",
+            }
+        if args["decision"] == "keep":
+            return {"saved": False, "decision": "keep", "note": note.public()}
+        if args["decision"] != "revise":
+            raise ValueError("Выбери keep или revise.")
+        if not args.get("text", "").strip() or not args.get("basis", "").strip():
+            raise ValueError("Для пересмотра нужны text и конкретная причина в basis.")
+        return await self.save_tool(
+            {
+                "id": note.id,
+                "title": note.title,
+                "text": args["text"],
+                "basis": args["basis"],
+            }
+        )
 
     async def preference_context(self, user_id: int, message: str) -> str:
         domain = preference_domain(message)

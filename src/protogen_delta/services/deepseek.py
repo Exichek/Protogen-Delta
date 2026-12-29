@@ -24,7 +24,7 @@ from openai import (
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 
 from protogen_delta.config.prompt_loader import load_prompt
-from protogen_delta.core.delta_notes import notes_owner
+from protogen_delta.core.delta_notes import notes_owner, notes_review
 from protogen_delta.core.keepsakes import keepsake_owner
 from protogen_delta.core.llm_budget import current_llm_user
 from protogen_delta.core.operation_metrics import OperationMetrics, OperationSnapshot
@@ -658,6 +658,8 @@ class DeepSeekService:
             available_tools -= KEEPSAKE_TOOLS
         if notes_owner.get() is None:
             available_tools -= DELTA_NOTE_TOOLS
+        if not notes_review.get():
+            available_tools.discard("review_delta_interest")
         if current_source_owner.get() is None:
             available_tools -= SOURCE_TOOLS
         studying_source = (
@@ -668,6 +670,12 @@ class DeepSeekService:
         max_rounds = SOURCE_STUDY_ROUNDS if studying_source else 3
         max_calls = SOURCE_STUDY_CALLS if studying_source else 6
         forced_tool = _forced_web_tool(user_message, available_tools)
+        if (
+            forced_tool is None
+            and notes_review.get()
+            and "review_delta_interest" in available_tools
+        ):
+            forced_tool = "review_delta_interest"
         web_expected = _forced_web_tool(user_message, requested_tools) in {
             "web_search",
             "fetch_web_page",
