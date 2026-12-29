@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 current_face_gifs: ContextVar["FaceGifService | None"] = ContextVar(
     "face_gifs", default=None
 )
+# Проценты до и после уместного флирта, только в момент доставки.
+face_heat: ContextVar[tuple[int, int] | None] = ContextVar("face_heat", default=None)
 face_gif_receipt: ContextVar[str | None] = ContextVar("face_gif_receipt", default=None)
 face_gif_reply: ContextVar[str | None] = ContextVar("face_gif_reply", default=None)
 FACE_GIF_PREFIX = "Подтверждённая GIF-мимика Дельты: "

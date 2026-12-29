@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime
 from importlib.resources import files
+from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
@@ -31,7 +32,19 @@ def _message(number: int = 1) -> Message:
 
 @pytest.mark.parametrize(
     "emotion",
-    ["calm", "happy", "shy", "laugh", "sad", "annoyed", "curious", "yes", "no", "wtf"],
+    [
+        "aroused",
+        "calm",
+        "happy",
+        "shy",
+        "laugh",
+        "sad",
+        "annoyed",
+        "curious",
+        "yes",
+        "no",
+        "wtf",
+    ],
 )
 def test_gif_assets_are_animated(emotion: str) -> None:
     resource = files("protogen_delta").joinpath("assets", "face_gifs", emotion + ".gif")
@@ -160,3 +173,78 @@ def test_face_middleware_restores_context_after_failure() -> None:
         assert current_face_gifs.get() is None
 
     asyncio.run(scenario())
+
+
+def test_heat_limits_survive_restart_and_check_luck(tmp_path: Path) -> None:
+    from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
+
+    async def run() -> None:
+        repo = OutgoingMessagesRepository(tmp_path)
+        t = 1800000000
+        assert not await repo.reserve_heat(42, 75, 85, t, True)
+        assert await repo.reserve_heat(42, 90, 100, t, False)
+        repo = OutgoingMessagesRepository(tmp_path)
+        assert not await repo.reserve_heat(42, 100, 100, t + 1199, True)
+        assert not await repo.reserve_heat(42, 100, 100, t + 1200, False)
+        assert await repo.reserve_heat(42, 100, 100, t + 1200, True)
+        assert not await repo.reserve_heat(42, 99, 100, t + 8399, True)
+        assert await repo.reserve_heat(42, 98, 100, t + 8400, True)
+        assert await repo.reserve_heat(43, 90, 100, t + 8401, False)
+        assert not await repo.reserve_heat(42, 75, 85, t + 8500, True)
+        assert await repo.reserve_heat(42, 90, 100, t + 16000, False)
+        await repo.delete_user(42)
+        assert not await repo.reserve_heat(42, 90, 94, t + 18000, True)
+
+    asyncio.run(run())
+
+
+def test_peak_delivery_once_without_art_or_chat_leak(tmp_path: Path) -> None:
+    from test_response_engine import _create_engine
+
+    from protogen_delta.repositories.outgoing_messages import OutgoingMessagesRepository
+
+    async def run() -> None:
+        engine, _, model, _, mood, _ = _create_engine()
+        state = engine._user_states.get(42)
+        state.content_mode = "adult"
+        state.emotions.arousal = 0.91
+        bot = AsyncMock(spec=Bot)
+        bot.send_animation.return_value = Message(
+            message_id=98,
+            date=datetime.now(),
+            chat=Chat(id=42, type="private"),
+            animation=Animation(
+                file_id="peak", file_unique_id="heat", width=320, height=365, duration=4
+            ),
+        )
+        service = FaceGifService(bot, outgoing=OutgoingMessagesRepository(tmp_path))
+        number = 0
+
+        async def deliver(reply: str) -> None:
+            nonlocal number
+            number += 1
+            await service.maybe_send(_message(number), reply, 42)
+
+        mood.classify.return_value = "horny"
+        model.chat.return_value = "Ого."
+        await engine.respond(42, "Что ты думаешь про этот арт?", deliver=deliver)
+        assert (
+            "Интенсивность флирта" not in model.chat.await_args.kwargs["system_prompt"]
+        )
+        assert bot.send_animation.await_count == 0
+        await engine.respond(
+            42, "Мне так нравится с тобой флиртовать :3", deliver=deliver
+        )
+        assert bot.send_animation.await_count == 1
+        assert (
+            bot.send_animation.await_args.kwargs["animation"].filename == "aroused.gif"
+        )
+        await engine.respond(42, "Обними меня", deliver=deliver)
+        mood.classify.return_value = "neutral"
+        await engine.respond(42, "Как погода?", deliver=deliver)
+        assert bot.send_animation.await_count == 1
+        assert (
+            "Интенсивность флирта" not in model.chat.await_args.kwargs["system_prompt"]
+        )
+
+    asyncio.run(run())

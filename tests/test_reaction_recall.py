@@ -209,3 +209,29 @@ def test_delayed_reply_only_once_and_only_if_still_welcome(
             assert not model.draft_supplement.await_count
 
     asyncio.run(run())
+
+
+def test_previous_window_cannot_repeat_the_same_punchline(tmp_path: Path) -> None:
+    async def run() -> None:
+        pool = await seed(tmp_path)
+        await pool.record(7, 99, 1, "🤣", NOW)
+        assert await pool.consume(7, NOW + 3600, await pool.marks(7, NOW), 99)
+        catalog = ReplyRevisionsRepository(tmp_path)
+        then = NOW + WINDOW + 3600
+        await catalog.begin(
+            "101",
+            7,
+            7,
+            [{"id": 91, "text": "Кот опять сбежал"}],
+            original="Кот опять сбежал",
+            source_at=then,
+        )
+        await catalog.sent("101", 7, 101)
+        await catalog.finish("101", 7, 0, "ПУШИСТЫЙ   пират…", recallable=True)
+        pool = ReactionPool(catalog)
+        await pool.record(7, 101, 2, "🤣", then)
+        await pool.record(7, 98, 3, "🤔", then)
+        assert await pool.due(then + 3600) == [7]
+        assert [m.mid for m in await pool.marks(7, then + 3600)] == [98]
+
+    asyncio.run(run())

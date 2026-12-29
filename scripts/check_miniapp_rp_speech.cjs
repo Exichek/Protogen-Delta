@@ -28,6 +28,14 @@ async function main(){
     const checkbox=page.locator('#rp-allow-profanity');assert(!(await checkbox.isChecked()));checks++;
     await page.locator('#user-gender').selectOption('male');
     await page.locator('#rp-user-gender').selectOption('female');
+    await page.waitForFunction(()=>window.profile.user_gender==='male' && window.profile.roleplay_user_gender==='female');
+    await page.locator('#configuration').selectOption('female');
+    await page.waitForFunction(()=>window.profile.roleplay_configuration==='female');
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(x=>x.method==='PATCH').map(x=>Object.keys(x.body))),[['user_gender'],['roleplay_user_gender'],['roleplay_configuration']]);
+    await page.evaluate(async()=>render(await api()));
+    assert.equal(await page.locator('#user-gender').inputValue(),'male');
+    assert.equal(await page.locator('#rp-user-gender').inputValue(),'female');
+    await page.locator('#configuration').selectOption('male');checks++;
     await checkbox.check();await page.evaluate(()=>{window.failure=true;});await page.locator('#save').click();
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Сохранение не удалось'));
     assert(await checkbox.isChecked());assert.equal(await page.evaluate(()=>window.calls.at(-1).body.roleplay_allow_profanity),true);checks++;

@@ -164,3 +164,28 @@ def test_space_blocks_background_even_after_another_message(
         bot.send_message.assert_not_awaited()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("order", ["подколов и флирта", "флирта и подколов"])
+def test_joint_pause_beats_wrong_flirt_classification(order: str) -> None:
+    async def run() -> None:
+        engine, _, model, _, mood, *_ = _create_engine()
+        state = engine._user_states.get(42)
+        state.content_mode = "adult"
+        state.emotions.arousal = 0.85
+        mood.classify.return_value = "horny"
+        await engine.respond(
+            42, f"Ой, только без {order} дальше, ладно? Сегодня вымотался."
+        )
+        await engine.respond(42, "Мне так нравится с тобой флиртовать :3")
+        habits = state.relationship.habits
+        assert habits.affection_paused and habits.teasing_duration()
+        assert state.emotions.arousal == pytest.approx(0.85, abs=0.001)
+        prompt = model.chat.await_args.kwargs["system_prompt"]
+        assert "Интенсивность флирта" not in prompt
+        assert "без ласковых обращений" in prompt
+        await engine.respond(42, "Давай снова флиртовать")
+        assert not state.relationship.habits.affection_paused
+        assert state.relationship.habits.teasing_duration()
+
+    asyncio.run(run())

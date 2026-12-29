@@ -157,6 +157,9 @@ def advance(
             h.contact_space = contact.space
         if contact.affection is not None:
             h.affection_paused = contact.affection
+        rule = teasing_rule(text)
+        if rule and rule != "scene":
+            h.apply_teasing(rule, at or 0)
         h.pending = h.digest = ""
         return RelationshipChange(
             state, contact_context(h.contact_space, h.affection_paused)

@@ -48,6 +48,7 @@ class ConversationTurn:
     outgoing_id: int = 0
     outgoing_chat_id: int = 0
     outside_roleplay: bool = False
+    ordinary_dialogue: bool = field(default=False, compare=False, kw_only=True)
     source_key: str = ""
     user_at: float = 0
     reply_at: float = 0
@@ -293,7 +294,7 @@ class UserState:
         """Увеличить счётчик ответов этому пользователю."""
         self.reply_count += 1
 
-    def stop_roleplay(self) -> bool:
+    def stop_roleplay(self, *, keep_dialogue: bool = False) -> bool:
         """Закрыть текущий контекст, сохранив историю и постоянный профиль."""
         was_active = self.roleplay_active
         self.roleplay_active = False
@@ -302,7 +303,14 @@ class UserState:
         self.emotions.arousal = 0.0
         # Повторный stop тоже закрывает контекст: модель могла продолжить
         # старую сцену уже после отключения режима.
-        closed = [replace(turn, context_closed=True) for turn in self.history]
+        closed = [
+            (
+                turn
+                if was_active and keep_dialogue and turn.ordinary_dialogue
+                else replace(turn, context_closed=True)
+            )
+            for turn in self.history
+        ]
         self.history.clear()
         self.history.extend(closed)
         return was_active

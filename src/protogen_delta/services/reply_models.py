@@ -45,6 +45,7 @@ class PreparedReply:
     preference: tuple[str, str] | None = None
     preference_generation: int | None = None
     restrained: bool = False
+    face_heat: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,3 +196,4 @@ class _ReplyContext:
     history: HistorySelection
     github_active: bool = False
     release_offered: bool = False
+    face_heat: tuple[int, int] | None = None

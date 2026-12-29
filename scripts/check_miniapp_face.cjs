@@ -25,8 +25,8 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
   await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='happy');
   await face.click();
   const dialog=page.locator('#delta-face-dialog');assert(await dialog.isVisible());
-  assert.equal(await dialog.locator('[data-face-emotion]').count(),10);
-  for(const key of ['shy','laugh','sad','annoyed','curious','yes','no','wtf']){
+  assert.equal(await dialog.locator('[data-face-emotion]').count(),11);
+  for(const key of ['aroused','shy','laugh','sad','annoyed','curious','yes','no','wtf']){
    await dialog.locator(`[data-face-emotion="${key}"]`).click();
    assert.equal(await dialog.locator('svg').getAttribute('data-emotion'),key);
    assert.equal(await face.getAttribute('data-emotion'),'happy','Просмотр не меняет настроение');
@@ -55,6 +55,6 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='sad');
   assert.deepEqual(errors,[]);
-  console.log('Проверено: десять эмоций, раздельный просмотр, знак у уха, надписи, возврат к настроению, Escape, узкий экран.');
+  console.log('Проверено: одиннадцать эмоций, раздельный просмотр, знак у уха, надписи, возврат к настроению, Escape, узкий экран.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

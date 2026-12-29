@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from protogen_delta.core.face_gifs import face_gif_receipt
+from protogen_delta.core.face_gifs import face_gif_receipt, face_heat
 
 reaction_receipt: ContextVar[str | None] = ContextVar("reaction_receipt", default=None)
 
@@ -22,6 +22,7 @@ def reaction_receipt_scope() -> Iterator[None]:
     parts = delivered_parts.set(())
     token = reaction_receipt.set(None)
     gif_token = face_gif_receipt.set(None)
+    heat_token = face_heat.set(None)
     try:
         yield
     finally:
@@ -29,6 +30,7 @@ def reaction_receipt_scope() -> Iterator[None]:
         delivered_parts.reset(parts)
         reaction_receipt.reset(token)
         face_gif_receipt.reset(gif_token)
+        face_heat.reset(heat_token)
 
 
 def with_reaction_receipt(reply: str) -> str:

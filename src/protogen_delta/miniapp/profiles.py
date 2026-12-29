@@ -55,6 +55,17 @@ def _arousal_percent(state: UserState) -> int | None:
     return round(100 * state.emotions.arousal)
 
 
+def _show_flushed_face(state: UserState) -> bool:
+    return (
+        (_arousal_percent(state) or 0) >= 85
+        and state.mood == "horny"
+        and not state.relationship.habits.affection_paused
+        and not state.relationship.habits.contact_space
+        and not state.delta_reference_restricted
+        and not state.roleplay_character_restricted
+    )
+
+
 def _profile(
     state: UserState, user: MiniAppUser, *, appearance_upload_enabled: bool = False
 ) -> dict[str, Any]:
@@ -67,6 +78,7 @@ def _profile(
     return {
         "dominant_emotion": dominant if levels[dominant] else "спокойствие",
         "arousal": _arousal_percent(state),
+        "flushed_face": _show_flushed_face(state),
         "user": {
             "id": user.id,
             "first_name": user.first_name,
@@ -203,6 +215,7 @@ class ProfileRoutes:
                 for key, label in EMOTION_LABELS.items()
             }
             arousal = _arousal_percent(state)
+            flushed_face = _show_flushed_face(state)
             calm = calm_face(state, user.id, self._user_states.wall_clock())
             events = [
                 {"label": EVENT_LABELS[e.kind], "at": e.at}
@@ -216,6 +229,7 @@ class ProfileRoutes:
                 "calm_face": calm,
                 "relationship": relationship,
                 "arousal": arousal,
+                "flushed_face": flushed_face,
                 "events": events,
                 "entries": [
                     {"label": memory_label(k), "value": v}
@@ -350,7 +364,7 @@ class ProfileRoutes:
                 if roleplay_active:
                     state.roleplay_active = True
                 else:
-                    state.stop_roleplay()
+                    state.stop_roleplay(keep_dialogue=True)
             if configuration is not None:
                 state.roleplay_configuration = configuration
             if character is not None:

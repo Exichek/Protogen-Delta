@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+import random
 import re
 from collections import OrderedDict, deque
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import FSInputFile, Message
 
 from protogen_delta.core.conversation_tone import restrained_turn
-from protogen_delta.core.face_gifs import FACE_GIF_PREFIX, face_gif_receipt
+from protogen_delta.core.face_gifs import FACE_GIF_PREFIX, face_gif_receipt, face_heat
 from protogen_delta.core.reaction_receipt import restrained_delivery
 from protogen_delta.core.reply_capture import (
     current_reply_capture,
@@ -28,9 +29,20 @@ from protogen_delta.repositories.outgoing_messages import OutgoingMessagesReposi
 
 logger = logging.getLogger(__name__)
 FaceEmotion = Literal[
-    "calm", "happy", "shy", "laugh", "sad", "annoyed", "curious", "yes", "no", "wtf"
+    "aroused",
+    "calm",
+    "happy",
+    "shy",
+    "laugh",
+    "sad",
+    "annoyed",
+    "curious",
+    "yes",
+    "no",
+    "wtf",
 ]
 FACE_LABELS: dict[FaceEmotion, str] = {
+    "aroused": "возбуждение",
     "calm": "спокойствие",
     "happy": "радость",
     "shy": "смущение",
@@ -144,6 +156,20 @@ class FaceGifService:
         ):
             return False
         text = message.text or message.caption or ""
+        heat = face_heat.get()
+        if (
+            heat
+            and self._outgoing is not None
+            and not restrained_delivery.get()
+            and not restrained_turn(text)
+            and not _DECLINE.search(text)
+            and not message.photo
+            and not message.document
+            and await self._outgoing.reserve_heat(
+                user_id, *heat, time(), random.random() < 0.08
+            )
+        ):
+            return await self.send(message, "aroused")
         emotion = choose_face_emotion(text, reply)
         return await self.send(message, emotion) if emotion is not None else False
 
@@ -161,7 +187,9 @@ class FaceGifService:
             recent.seen.append(message.message_id)
             recent.replies += 1
             now = self._clock()
-            if now - recent.last_attempt < self._cooldown or recent.replies < 3:
+            if emotion != "aroused" and (
+                now - recent.last_attempt < self._cooldown or recent.replies < 3
+            ):
                 return False
             resource = files("protogen_delta").joinpath(
                 "assets", "face_gifs", emotion + ".gif"

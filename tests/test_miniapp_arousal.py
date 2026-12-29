@@ -43,6 +43,14 @@ def test_arousal_is_separate_and_gated(
             payload = await (await client.get("/api/memory", headers=headers)).json()
             assert profile["arousal"] == payload["arousal"] == expected
             assert profile["dominant_emotion"] == "интерес"
+            assert not profile["flushed_face"] and not payload["flushed_face"]
+            state.emotions.arousal = 1.0
+            state.mood = "horny"
+            updated = await (await client.get("/api/profile", headers=headers)).json()
+            assert updated["flushed_face"] == (expected is not None)
+            state.mood = "neutral"
+            plain = await (await client.get("/api/memory", headers=headers)).json()
+            assert not plain["flushed_face"]
             assert payload["levels"]["интерес"] == 35
             assert "возбуждение" not in payload["levels"]
             other = await (
