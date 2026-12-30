@@ -8,6 +8,17 @@ from protogen_delta.core.teasing import teasing_rule
 from protogen_delta.core.user_state import ConversationTurn, UserState
 from protogen_delta.services.turn_contract import unquoted_control_text
 
+_ADMISSION = (
+    r"(?:я )?(?:погорячил(?:ся|ась)|сорвал(?:ся|ась)|перегнул[а]?|"
+    r"был[а]? не ?прав[а]?|зря (?:нагрубил[а]?|наехал[а]?|резко ответил[а]?))"
+)
+_APOLOGY = re.compile(
+    r"(?:^|[.!]\s*)(?:дельта[,! ]+\s*)?(?:(?:извини|прости|извиняюсь)"
+    r"(?: меня)?(?:,? пожалуйста)?(?: за (?:грубость|резкость|тон|мои слова))?"
+    rf"(?:[,!.… ]+{_ADMISSION})?|{_ADMISSION}[,!.… ]+(?:прости|извини)|я погорячил(?:ся|ась))"
+    r"[.!… )]*(?::3|❤️?|🙏)?\s*$",
+    re.I,
+)
 _SOBER = re.compile(
     r"\b(?:не до шуток|без шуток|без смеха|не шути|не смешно|не весело|не смейся|"
     r"без подколов|не подкалывай|(?:давай|говори|ответь|я|теперь|сейчас) (?:по-)?серь[её]зно|"
@@ -18,6 +29,11 @@ _SOBER = re.compile(
 )
 
 
+def apology(text: str) -> bool:
+    """Прямое извинение за тон, без догадки по одному несогласию."""
+    return bool(_APOLOGY.search(text.strip()))
+
+
 def restrained_turn(
     text: str, history: Sequence[ConversationTurn] = (), user_id: int | None = None
 ) -> bool:
@@ -25,6 +41,7 @@ def restrained_turn(
     visible = unquoted_control_text(text)
     return bool(
         _SOBER.search(visible)
+        or apology(text)
         or teasing_rule(visible) not in {None, "allow"}
         or conversation_focus(visible, history, user_id) == "listen"
     )
