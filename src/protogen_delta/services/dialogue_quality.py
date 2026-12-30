@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from protogen_delta.core.conversation_focus import LISTEN_CUE, conversation_focus
+from protogen_delta.core.dialogue_repetition import last_question
 from protogen_delta.core.memory_search import recall_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.roleplay import casual_affection
@@ -114,13 +115,49 @@ _RECALL = re.compile(
     r"\b(?:обещал|обещание|договаривались|ты же говорил|что насч[её]т обещанного)\b",
     re.I,
 )
+_JOKE = re.compile(
+    r"\b(?:пошути|рассмеши|(?:ещ[её](?: одну)?|расскажи|давай) (?:шутку|анекдот))\b",
+    re.I,
+)
 _STANCE = re.compile(
-    r"\b(?:я (?:считаю|бы выбрал|предпочитаю)|по-моему|мой выбор|я против)\b", re.I
+    r"\b(?:я (?:(?:теперь|вс[её] же) )?(?:считаю|бы выбрал[а]?|предпочитаю|выбираю|против)|"
+    r"мне (?:теперь )?(?:ближе|нравится)|по-моему|мой выбор)\b",
+    re.I,
 )
 _POSITION = re.compile(
     r"\b(?:передумал|изменил мнение|как считаешь|ты же (?:был|считал)|вс[её] ещё считаешь|согласен|что бы ты выбрал)\b",
     re.I,
 )
+
+
+def _promise_topic(visible: str) -> str:
+    return re.sub(
+        r"\b(?:именно|там|тогда|вчера|сегодня|недавно|раньше|кстати|вообще|ведь|сам|"
+        r"какое|какой|какую|какие|что-нибудь|напомни|насч[её]т|сделать|ещ[её]|помнишь|"
+        r"передумал|прислать|показать|объяснить|рассказать|подготовить|дать|напомнить|вернуться|проверить)\b",
+        " ",
+        _RECALL.sub(" ", visible),
+        flags=re.I,
+    )
+
+
+def _promise_line(plain: str, terms: set[str]) -> str:
+    for hit in _PROMISE.finditer(plain):
+        start = hit.start()
+        excerpt = plain[start:].lstrip(" \n.!?")
+        line, ending, _ = re.split(r"([.!?\n])", excerpt + "\n", maxsplit=1)
+        line = line.strip()
+        if (
+            ending == "?"
+            or len(line) > 200
+            or (terms and not terms.intersection(recall_terms(line)))
+        ):
+            continue
+        if line and not re.search(
+            r"\b(?:если|может|наверное|возможно|допустим|представь|шутка)\b", line, re.I
+        ):
+            return line
+    return ""
 
 
 async def promise_evidence(
@@ -132,14 +169,7 @@ async def promise_evidence(
         r"\bя (?:тебе )?обещал[а]?\b", visible, re.I
     ):
         return ""
-    topic = re.sub(
-        r"\b(?:именно|там|тогда|вчера|сегодня|недавно|раньше|кстати|вообще|ведь|сам|"
-        r"какое|какой|какую|какие|что-нибудь|напомни|насч[её]т|сделать|ещ[её]|помнишь|"
-        r"прислать|показать|объяснить|рассказать|подготовить|дать|напомнить|вернуться|проверить)\b",
-        " ",
-        _RECALL.sub(" ", visible),
-        flags=re.I,
-    )
+    topic = _promise_topic(visible)
     terms = set(recall_terms(topic))
     rows = await repo.search_shared(
         frozenset({user_id}),
@@ -161,24 +191,11 @@ async def promise_evidence(
             re.I,
         ):
             continue
-        for hit in _PROMISE.finditer(plain):
-            start = hit.start()
-            excerpt = plain[start:].lstrip(" \n.!?")
-            line, ending, _ = re.split(r"([.!?\n])", excerpt + "\n", maxsplit=1)
-            line = line.strip()[:200]
-            if ending == "?" or (terms and not terms.intersection(recall_terms(line))):
-                continue
-            if re.search(
-                r"\b(?:если|может|наверное|возможно|допустим|представь|шутка)\b",
-                line,
-                re.I,
-            ):
-                continue
-            if line and line not in fragments:
-                if recall := current_recall.get():
-                    recall.add(owner, "архив", "Дельта", line, row.created_at)
-                fragments.append(line)
-                break
+        line = _promise_line(plain, terms)
+        if line and line not in fragments:
+            if recall := current_recall.get():
+                recall.add(owner, "архив", "Дельта", line, row.created_at)
+            fragments.append(line)
         if len(fragments) == 2:
             break
     if not fragments:
@@ -231,7 +248,11 @@ def conversation_pace(message: str, history: Sequence[ConversationTurn]) -> str:
         text,
         re.I,
     ):
-        if history and history[-1].assistant_message.rstrip().endswith("?"):
+        if (
+            history
+            and not history[-1].context_closed
+            and last_question(history[-1].assistant_message)[1]
+        ):
             return ""
         return (
             "Разговор может закончиться здесь. Если за репликой нет просьбы, хватит короткого "
@@ -283,16 +304,16 @@ def _prior_stance(message: str, recent: Sequence[str]) -> str:
     terms = set(recall_terms(topic)) - set(
         recall_terms("по-прежнему считаешь мнение насчёт сейчас раньше сам")
     )
-    if not terms:
-        return recent[0][:300] if recent and _STANCE.search(recent[0]) else ""
     best, score = "", 0
-    for answer in recent:
-        excerpt = answer[:300]
-        if not _STANCE.search(excerpt):
-            continue
-        overlap = len(terms.intersection(recall_terms(_STANCE.sub(" ", excerpt))))
-        if overlap > score:
-            best, score = excerpt, overlap
+    for answer in recent if terms else recent[:1]:
+        for excerpt in reversed(re.split(r"(?<=[.!?…])\s+|\n+", answer[:300])):
+            if not _STANCE.search(excerpt) or "?" in excerpt:
+                continue
+            if not terms:
+                return excerpt
+            overlap = len(terms.intersection(recall_terms(_STANCE.sub(" ", excerpt))))
+            if overlap > score:
+                best, score = excerpt, overlap
     return best
 
 
@@ -317,6 +338,7 @@ def dialogue_cues(
             "Не объявляй сарказм фактом и не приписывай человеку мотивы."
         )
     recent: list[str] = []
+    heard_joke = False
     for turn in reversed(history):
         if (
             turn.sender_id not in {None, user_id}
@@ -326,9 +348,31 @@ def dialogue_cues(
         ):
             break
         if not turn.proactive and not turn.outgoing_id:
+            if len(recent) < 4 and _JOKE.search(
+                unquoted_control_text(turn.user_message)
+            ):
+                heard_joke = True
             recent.append(unquoted_control_text(turn.assistant_message))
         if len(recent) >= 12:
             break
+    if (
+        heard_joke
+        and focus != "listen"
+        and (
+            _JOKE.search(visible)
+            or (
+                _JOKE.search(unquoted_control_text(history[-1].user_message))
+                and re.fullmatch(r"ещ[её](?: одну)?[\W_]*", visible, re.I)
+            )
+        )
+        and not re.search(
+            r"\b(?:повтори\w*|ту же|старую|напомни|снова ту)\b", visible, re.I
+        )
+    ):
+        cues.append(
+            "Предыдущую шутку уже слышали. Сохрани свою манеру, смени образ и развязку. "
+            "Не объясняй шутку."
+        )
     if re.search(
         r"\b(?:как (?:мы|ты) (?:тогда )?(?:назвали|назвал|решили|решил|придумали)|наша шутка|помнишь как мы)\b",
         visible,
@@ -339,12 +383,16 @@ def dialogue_cues(
             "Отделяй предложенный вариант от согласованного решения. Если подтверждения нет, "
             "попроси одну подсказку вместо придуманной истории."
         )
-    if _RECALL.search(visible):
+    if _RECALL.search(visible) and not re.search(
+        r"\bя (?:тебе )?обещал[а]?\b", visible, re.I
+    ):
         matches = []
+        terms = set(recall_terms(_promise_topic(visible)))
         for answer in recent:
-            if hit := _PROMISE.search(answer):
-                start = hit.start()
-                matches.append(answer[start:])
+            if (line := _promise_line(answer, terms)) and line not in matches:
+                matches.append(line)
+                if len(matches) == 2:
+                    break
         cues.append(
             "Сверь просьбу с данными о твоих прежних обещаниях. Это слова, не подтверждение выполнения "
             "или поставленного напоминания. Если предмет совпадает, сделай доступное сейчас. "
@@ -368,7 +416,7 @@ def dialogue_cues(
                 "скажи, какой довод повлиял. Не подстраивайся под собеседника автоматически. "
                 + json.dumps(prior, ensure_ascii=False)
             )
-    if len(recent) >= 2 and all(a.rstrip().endswith("?") for a in recent[:2]):
+    if len(recent) >= 2 and all(last_question(a)[1] for a in recent[:2]):
         cues.append(
             "Два ответа подряд окончились вопросом. Заверши мысль без расспросов, если уточнение не требуется."
         )

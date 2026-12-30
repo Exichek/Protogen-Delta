@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from protogen_delta.core.dialogue_repetition import last_question, repeated_question
 from protogen_delta.core.initiative_followup import (
     closes_followups,
     discussion_topic,
@@ -318,6 +319,22 @@ def repeats_initiative(text: str, history: Sequence[ConversationTurn]) -> bool:
         return " ".join(re.findall(r"\w+", value.casefold()))
 
     current = key(text)
+    if repeated_question(last_question(text)[1], history):
+        return True
+    for turn in reversed(history[-4:]):
+        if (
+            turn.context_closed
+            or turn.scene_before
+            or turn.outside_roleplay
+            or turn.technical_topic_closed
+        ):
+            break
+        if (
+            not turn.outgoing_id
+            and len(current) >= 20
+            and current == key(turn.assistant_message)
+        ):
+            return True
     previous = [
         turn
         for turn in history
