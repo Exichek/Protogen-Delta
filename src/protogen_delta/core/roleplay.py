@@ -139,25 +139,37 @@ def has_delta_appearance_reset(text: str) -> bool:
     return APPEARANCE_RESET_PATTERN.search(text) is not None
 
 
+_STOP_TAIL = r"(?:[.!… )\t\n\U0001F300-\U0001FAFF\u2600-\u27BF\ufe0f\u200d]|:[3)])*"
+_FINAL_STOP = re.compile(
+    r"(?:[,;.!…\n]|\b(?:ладно|вс[её]|окей|хорошо)\b)\s*(?:давай\s+)?стоп\s+(?:рп|rp)"
+    + _STOP_TAIL
+    + r"$",
+    re.I,
+)
+
+
 def split_roleplay_stop(text: str) -> str | None:
     """Вернуть оставшийся вопрос; None означает отсутствие команды остановки."""
     match = STOP_PATTERN.match(text)
     if match is None:
         # «Я тут :3, стоп рп». Не исполнять цитаты, примеры и косвенную речь.
         visible = unquoted_control_text(text)
+        if not _FINAL_STOP.search(visible):
+            return None
+        visible = re.sub(r"\bя\s+вс[её]\s+сказал[а]?\b", "", visible, flags=re.I)
         if re.search(
-            r"\b(?:если|пример|скажи|переведи|напиши|сказал[аи]?|цитирую)\b",
+            r"\b(?:если|например|пример|скажи|переведи|напиши|сказал[аи]?|цитирую)\b",
             visible,
             re.I,
         ):
             return None
-        if re.search(
-            r"[,;.!…\n]\s*(?:давай\s+)?стоп\s+(?:рп|rp)[.!… )]*$", visible, re.I
-        ):
-            return ""
-        return None
-    start = match.end()
-    remaining = text[start:].strip()
+        return ""
+    # Двоеточие смайлика могло войти в разделитель после команды.
+    end = match.end()
+    start = end - int(text[end - 1] == ":")
+    if re.fullmatch(_STOP_TAIL, text[start:]):
+        return ""
+    remaining = text[end:].strip()
     if re.match(r"(?:вчера|раньше|тогда|или|если|когда)\b", remaining, re.I):
         return None
     return remaining

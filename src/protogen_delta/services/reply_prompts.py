@@ -38,6 +38,7 @@ class ReplyPrompts:
         capability_overview: bool = False,
         turn_context: str = "",
         grounding_context: str = "",
+        allow_profanity: bool = False,
     ) -> str:
         """Вернуть прежний текст, собранный из именованных блоков."""
         return self._assemble_prompt(
@@ -61,6 +62,7 @@ class ReplyPrompts:
             capability_overview=capability_overview,
             turn_context=turn_context,
             grounding_context=grounding_context,
+            allow_profanity=allow_profanity,
         ).render()
 
     def _assemble_prompt(
@@ -85,6 +87,7 @@ class ReplyPrompts:
         capability_overview: bool = False,
         turn_context: str = "",
         grounding_context: str = "",
+        allow_profanity: bool = False,
     ) -> PromptAssembly:
         """Собрать системный промпт и динамический контекст сообщения."""
         prompt = self._prompt_composer.assemble(
@@ -204,7 +207,7 @@ class ReplyPrompts:
                     "направление конфликтуют, приоритет у свежего сообщения "
                     "пользователя и уже согласованной динамики."
                 )
-            if {"humiliation", "dirtytalk"} & set(fetishes):
+            if allow_profanity and {"humiliation", "dirtytalk"} & set(fetishes):
                 context_lines.append(
                     "Пользователь явно выбрал унижение или грязные разговоры. "
                     "Если текущая реплика просит начать или усилить эту динамику, "

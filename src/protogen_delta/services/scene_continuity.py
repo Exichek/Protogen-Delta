@@ -201,11 +201,18 @@ _FORMS = {
     word.replace("ё", "е"): pair.split() for pair in _PAIRS for word in pair.split()
 }
 _WORD = r"(?:" + "|".join(_FORMS).replace("е", "[её]") + r")\b"
+_CHAIN = (
+    r"(?:(?:[ \t]+и[ \t]+|,[ \t]+(?="
+    + _WORD
+    + r"(?:,|\s+и\b|[.!?…*]|$)))"
+    + _WORD
+    + r"){0,3}"
+)
 _AGREE = re.compile(
     r"(?P<who>\b(?:я|ты)\s+(?:(?:уже|ведь|же|ещ[её]|тоже|сейчас|тут|не|вс[её] ещё|просто|так)\s+){0,3}"
     r"|\b(?:двигаюсь|делаю|начинаю(?: двигаться)?|продолжаю(?: двигаться)?|справлюсь)[ \t]+"
     r"|(?<![\w*])\*(?!\*)[ \t]*(?:(?:медленно|тихо|слегка|осторожно)\s+)?)"
-    r"(?P<word>" + _WORD + r")(?P<rest>(?:[ \t]+и[ \t]+" + _WORD + r"){0,3})",
+    r"(?P<word>" + _WORD + r")(?P<rest>" + _CHAIN + r")",
     re.I,
 )
 
@@ -243,7 +250,7 @@ def align_self_reference(text: str, configuration: str, partner: str = "") -> st
         # «Я сама встала и повернулась» и «ты сам сел» — одна цепочка.
         if word.lower() in {"сам", "сама"} and not m["rest"]:
             extra = re.match(
-                r"[ \t]+" + _WORD + r"(?:[ \t]+и[ \t]+" + _WORD + r")?",
+                r"[ \t]+" + _WORD + _CHAIN,
                 text[finish:],
                 re.I,
             )

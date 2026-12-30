@@ -303,6 +303,8 @@ class UserState:
         self.relationship.habits.scene_no_teasing = False
         self.roleplay_fetishes = ()
         self.emotions.arousal = 0.0
+        if self.mood == "horny":
+            self.mood = "neutral"
         # Повторный stop тоже закрывает контекст: модель могла продолжить
         # старую сцену уже после отключения режима.
         closed = [

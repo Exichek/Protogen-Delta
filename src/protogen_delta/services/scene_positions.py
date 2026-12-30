@@ -51,10 +51,12 @@ _FACING = {
 _CONTACT = {
     "обнимает партнёра": r"(?:обнимаю|обнял[а]?|приобнимаю|приобнял[а]?)(?: тебя)?",
     "прижимается к партнёру": r"(?:прижимаюсь|прижал(?:ся|ась)) к тебе",
-    "держит партнёра за руку": r"(?:беру|взял[а]?|держу) (?:тебя за руку|твою (?:руку|ладонь))",
+    "держит партнёра за руку": r"(?:беру|взял[а]?|держу) (?:тебя за руку|твою (?:(?:левую|правую) )?(?:руку|ладонь))",
     "гладит партнёра": r"(?:глажу|поглаживаю) тебя",
 }
 _HAND = {
+    "держит правую руку партнёра": r"(?:беру|взял[а]?|держу) твою правую (?:руку|ладонь)",
+    "держит левую руку партнёра": r"(?:беру|взял[а]?|держу) твою левую (?:руку|ладонь)",
     "на плече партнёра": r"на тво[ею]м? плеч[ое]",
     "на спине партнёра": r"на тво[юе]й? спин[уе]",
     "на голове партнёра": r"на тво[юе]й? голов[уе]",
@@ -89,8 +91,17 @@ _STILL = re.compile(
     r"\b(?:не (?:двигаюсь|двигаешься|шевелюсь|шевелишься)|неподвижно|замер(?:ла)?|замираю|лежу и жду)\b"
 )
 _RESET = re.compile(
-    r"\b(?:новая сцена|начнем заново|(?:сцену|рп|rp) (?:с нуля|заново)|начинаем с нуля)\b"
+    r"^(?:давай )?(?:новая сцена|начнем заново|(?:сцену|рп|rp) (?:с нуля|заново)|начинаем с нуля)$"
 )
+_WALK = re.compile(
+    r"\b(?:отхожу|подхожу|перехожу|отошел|отошла|подошел|подошла|перешел|перешла)"
+    r"(?: к (окну|стене))?\b"
+)
+
+
+def starts_new_scene(text: str) -> bool:
+    """Распознать прямой перезапуск вне цитат, вопросов и предположений."""
+    return any(_RESET.fullmatch(part) for part in _clauses(text))
 
 
 def _match(options: dict[str, str], text: str) -> str:
@@ -169,7 +180,7 @@ class Scene:
         """Вернуть первое явное противоречие. Модель не управляет собеседником."""
         conflict = ""
         for part in _clauses(text):
-            if not assistant and _RESET.search(part) and not re.search(r"\bне\b", part):
+            if not assistant and _RESET.fullmatch(part):
                 for facts in self.actors.values():
                     facts.clear()
                 continue
@@ -292,14 +303,24 @@ class Scene:
                     facts["ориентация"] = facing
             if _RELEASE.search(part):
                 self._separate()
+            if body and (walk := _WALK.search(part)):
+                self._separate()
+                for field in ("место", "движение", "опора"):
+                    facts.pop(field, None)
+                if facts.get("поза") != "стоит":
+                    facts.pop("поза", None)
+                if walk[1]:
+                    facts["место"] = "у окна" if walk[1] == "окну" else "у стены"
             if not other and (contact := _match(_CONTACT, part)):
                 if not re.search(r"\b(?:кота|его|ее|себя|подушку|друга)\b", part):
                     facts["контакт"] = contact
             if other:
                 part = re.sub(r"\bмо(ю|ей|ем|е)\b", r"тво\1", part)
             hand = re.search(
+                r"\b(лев|прав)ой (?:рукой|ладонью|лапой)\b", part
+            ) or re.search(
                 r"\b(лев|прав)(?:ая|ую|ой)(?: рукой| руку| рука| ладонь| ладонью| лапой| лапу| лапа)?\b",
-                part,
+                re.sub(r"\bтвою (?:левую|правую) (?:руку|ладонь)\b", "", part),
             )
             if hand:
                 key = "левая рука" if hand[1] == "лев" else "правая рука"
@@ -309,7 +330,7 @@ class Scene:
                 ):
                     facts.pop(key, None)
                 elif value := _match(_HAND, part):
-                    if value.startswith("держит"):
+                    if value.startswith("держит") and "партнёра" not in value:
                         for owner in self.actors.values():
                             for side in ("левая рука", "правая рука"):
                                 if owner.get(side) == value:
