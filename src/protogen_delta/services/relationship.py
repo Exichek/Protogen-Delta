@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from protogen_delta.core.contact_preferences import contact_change, contact_context
+from protogen_delta.core.conversation_tone import apology
 from protogen_delta.core.habit_feedback import Feedback, Preference, Review
 from protogen_delta.core.original_habits import HabitIdea
 from protogen_delta.core.roleplay import casual_affection
@@ -22,11 +23,6 @@ CHARACTER_GUIDANCE = (
     "Уважай просьбу о пространстве, отвечай по делу и спокойно допускай разногласие."
 )
 
-_APOLOGY = re.compile(
-    r"(?:^|[.!]\s*)(?:дельта,\s*)?(?:извини|прости|извиняюсь|я погорячил(?:ся|ась))"
-    r"(?: меня)?(?: за (?:грубость|резкость))?[.!…]*\s*$",
-    re.I,
-)
 _SIGNALS = {
     "quiet": r"просто (?:выслушай|побудь со мной)|мне (?:грустно|страшно|плохо)|без советов|я переживаю",
     "night": r"спокойной ночи|сладких снов|я (?:пош[её]л|пошла) спать|доброй ночи",
@@ -54,16 +50,13 @@ _CUES = {
 class RelationshipChange:
     state: RelationshipState
     cue: str = ""
+    repaired: bool = False
 
 
 def teasing_preference(text: str) -> bool | None:
     """Сохранить прежнее представление настройки для вызывающего кода."""
     rule = teasing_rule(text)
     return None if rule is None else rule == "allow"
-
-
-def apology(text: str) -> bool:
-    return bool(_APOLOGY.search(text.strip()))
 
 
 def _situation(text: str, mood: str | None, progress: bool) -> str:
@@ -197,7 +190,9 @@ def advance(
             state.adjust(resentment=-0.03, trust=0.012)
             return RelationshipChange(
                 state,
-                "Прими извинение спокойно. Не продолжай ссору и не требуй повторять его.",
+                "Прими извинение спокойно. Не продолжай ссору и не требуй повторять его. "
+                "Можно по-прежнему не соглашаться по существу.",
+                repaired=True,
             )
         return RelationshipChange(state)
 

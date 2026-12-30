@@ -20,11 +20,24 @@ _HELP = re.compile(
     r"давай (?:план|советы)|теперь (?:нужны|хочу) советы)\b",
     re.I,
 )
-_SWITCH = re.compile(
-    r"\b(?:сменим тему|давай о другом|теперь про|а теперь|кстати|к слову|"
-    r"закрыли тему|вс[её] наладилось|теперь вс[её] хорошо)\b",
+_NEW_TOPIC = re.compile(
+    r"\b(?:сменим тему|давай (?:о другом|сменим тему|лучше о другом)|"
+    r"теперь (?:про|о|об)(?! (?:это\w*|н[её]м|ней|них|том же)\b)|закрыли тему|тема закрыта|поменяем тему|"
+    r"вс[её] наладилось|теперь вс[её] хорошо)\b",
     re.I,
 )
+_SWITCH = re.compile(r"\b(?:а теперь|кстати|к слову)\b", re.I)
+
+
+def topic_offset(visible: str) -> int:
+    """Вернуть начало новой темы после явной просьбы или ноль."""
+    offset = 0
+    for match in _NEW_TOPIC.finditer(visible):
+        if not re.search(r"\b(?:не|если|когда)\s+$", visible[: match.start()], re.I):
+            offset = match.end()
+    return offset
+
+
 _GENERIC = set(
     memory_terms(
         "просто выслушай послушай советов надо утешать сейчас сегодня опять снова очень больше совсем"
@@ -56,7 +69,7 @@ def conversation_focus(
         return "listen"
     if help_:
         return "task"
-    if _SWITCH.search(visible):
+    if topic_offset(visible) or _SWITCH.search(visible):
         return ""
     recent = []
     for turn in reversed(history[-4:]):
@@ -72,7 +85,8 @@ def conversation_focus(
         previous = unquoted_control_text(turn.user_message)
         prior_focus = conversation_focus(previous)
         if prior_focus == "task" or (
-            _SWITCH.search(previous) and prior_focus != "listen"
+            (topic_offset(previous) or _SWITCH.search(previous))
+            and prior_focus != "listen"
         ):
             break
         recent.append(previous)

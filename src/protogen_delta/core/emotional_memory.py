@@ -4,6 +4,8 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 
+TONE_SECONDS = 7200
+
 EMOTION_LABELS = {
     "joy": "радость",
     "curiosity": "интерес",
@@ -52,6 +54,16 @@ class EmotionalMemory:
     creator_contacts: int = 0
     events: list[EmotionalEvent] = field(default_factory=list)
     positive_updated_at: float = -1.0
+    # Сколько последних событий относятся к текущей теме. Старые причины
+    # доступны по запросу, даже если тема сменилась в ту же секунду.
+    tone_count: int = 8
+
+    def recent(self, at: float) -> list[EmotionalEvent]:
+        return [
+            event
+            for event in list(reversed(self.events))[: self.tone_count]
+            if 0 <= at - event.at <= TONE_SECONDS
+        ]
 
     def adjust(self, **changes: float) -> None:
         for name, delta in changes.items():
@@ -124,6 +136,7 @@ class EmotionalMemory:
             elif kind == "activity_tired":
                 self.adjust(tiredness=0.004, curiosity=-0.002)
             self.events.append(EmotionalEvent(kind, at, creator, source))
+            self.tone_count = min(8, self.tone_count + 1)
         self.events = self.events[-8:]
         self.adjust(tiredness=0.001)
         return permitted
@@ -160,8 +173,11 @@ class EmotionalMemory:
                 return fallback
             contacts = data.get("creator_contacts", 0)
             updated = data.get("positive_updated_at", -1)
+            tone_count = data.get("tone_count", 8)
             if (
                 type(contacts) is not int
+                or type(tone_count) is not int
+                or not 0 <= tone_count <= 8
                 or not 0 <= contacts <= 1000000000
                 or type(updated) not in {int, float}
                 or not math.isfinite(updated)
@@ -193,6 +209,7 @@ class EmotionalMemory:
                 **values,
                 creator_contacts=contacts,
                 positive_updated_at=updated,
+                tone_count=tone_count,
                 events=events,
             )
         except TypeError, ValueError, KeyError:

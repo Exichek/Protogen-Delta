@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.conversation_gate import ConversationGate
-from protogen_delta.core.emotional_memory import EmotionalMemory
+from protogen_delta.core.emotional_memory import TONE_SECONDS, EmotionalMemory
 from protogen_delta.core.relationship_habits import Habits
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
 
@@ -515,6 +515,14 @@ class UserStateStore:
                 )
 
                 self._decay_emotions(state)
+                # Просмотры профиля двигают время пересчёта шкал, но не время беседы.
+                if (
+                    not state.roleplay_active
+                    and state.history_updated_at > 0
+                    and state.emotions_updated_at - state.history_updated_at
+                    > TONE_SECONDS
+                ):
+                    state.mood = "neutral"
                 if (
                     state.history_updated_at > 0
                     and self._wall_clock() - state.history_updated_at

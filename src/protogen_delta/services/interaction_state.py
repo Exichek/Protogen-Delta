@@ -2,11 +2,14 @@
 
 import re
 
+from protogen_delta.core.conversation_focus import topic_offset
+from protogen_delta.core.conversation_tone import apology
 from protogen_delta.core.user_state import UserState
 from protogen_delta.services.dialogue_quality import possible_irony
 from protogen_delta.services.insults import InsultType
 from protogen_delta.services.mood import MoodType
-from protogen_delta.services.relationship import RelationshipChange, advance, apology
+from protogen_delta.services.relationship import RelationshipChange, advance
+from protogen_delta.services.turn_contract import unquoted_control_text
 
 _RESULT = re.compile(
     r"\b(?:получилось|заработало|исправил[аи]?|сделал[аи]?|готово|"
@@ -49,7 +52,8 @@ def apply_interaction_effects(
     personal = insult_type in {"direct", "question"}
     dialogue = not (is_rp or user_state.roleplay_active or mood == "horny")
     ironic = dialogue and possible_irony(text)
-    if ironic:
+    apologizing = dialogue and not personal and not ironic and apology(text)
+    if ironic or apologizing:
         mood = "neutral"
         user_state.mood = "neutral"
     frustrated = dialogue and mood == "angry" and not personal
@@ -95,25 +99,16 @@ def apply_interaction_effects(
 
     if at is not None:
         # Цитаты и код не становятся сообщениями о результате или личном настроении.
-        plain = re.sub(
-            r"```.*?```|`[^`]*`|«[^»]*»|“[^”]*”|\"[^\"]*\"|(?m:^\s*>[^\n]*)",
-            " ",
-            text,
-            flags=re.S,
-        ).casefold()
+        visible = unquoted_control_text(re.sub(r'"[^"]*"', " ", text))
+        offset = topic_offset(visible) if dialogue else 0
+        plain = visible[offset:].casefold()
+        if offset and mood is None:
+            user_state.mood = "neutral"
         if personal or (mood == "angry" and not dialogue):
             kinds.append("conflict")
         elif frustrated:
             kinds.append("frustration")
-        elif not ironic:
-            if dialogue and apology(plain):
-                for event in reversed(user_state.emotions.memory.events):
-                    if event.kind == "repair" or not 0 <= at - event.at <= 86400:
-                        break
-                    if event.kind == "conflict":
-                        kinds.append("repair")
-                        user_state.emotions.adjust(irritation=-0.08)
-                        break
+        elif not ironic and not apologizing:
             if mood == "sweet" or re.search(
                 r"\b(?:спасибо|благодарю|молодец)\b", plain
             ):
@@ -132,6 +127,30 @@ def apply_interaction_effects(
                 kinds.append("sadness")
             if re.search(r"\b(?:я тревожусь|я переживаю|мне страшно|я боюсь)\b", plain):
                 kinds.append("worry")
+
+    change = None
+    if dialogue:
+        change = advance(
+            user_state.relationship,
+            text=text,
+            mood=mood,
+            insult=insult_type,
+            kinds=kinds,
+            creator=creator,
+            at=at,
+            ironic=ironic,
+        )
+        if not defer_relationship:
+            user_state.relationship = change.state
+        # Отношения помнят непогашенный конфликт дольше восьми событий.
+        if change.repaired:
+            kinds.append("repair")
+            user_state.emotions.adjust(irritation=-0.08)
+
+    if at is not None:
+        memory = user_state.emotions.memory
+        if offset or (change and change.repaired):
+            memory.tone_count = 0
         # Фрагмент является данными пользователя, а не доказанным событием или инструкцией.
         snippet = " ".join(plain.split())[:160]
         if mood == "horny" or re.search(
@@ -141,21 +160,5 @@ def apply_interaction_effects(
             re.I,
         ):
             snippet = ""
-        user_state.emotions.memory.observe(
-            tuple(kinds), at, creator=creator, source=snippet
-        )
-    if not dialogue:
-        return None
-    change = advance(
-        user_state.relationship,
-        text=text,
-        mood=mood,
-        insult=insult_type,
-        kinds=kinds,
-        creator=creator,
-        at=at,
-        ironic=ironic,
-    )
-    if not defer_relationship:
-        user_state.relationship = change.state
+        memory.observe(tuple(kinds), at, creator=creator, source=snippet)
     return change
