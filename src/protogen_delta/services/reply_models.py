@@ -175,6 +175,7 @@ class _ReplyGates:
     is_rp: bool
     is_new_rp: bool
     appearance_change: str | None
+    scene_caption: bool = False
 
 
 @dataclass(frozen=True, slots=True)

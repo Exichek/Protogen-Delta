@@ -77,7 +77,8 @@ _FIELDS = {
 }
 _SKIP = re.compile(
     r"\b(?:если|бы|будто|словно|представь|допустим|возможно|наверное|помнишь|может|хочу|хочешь|"
-    r"раньше|вчера|думал[а]?|казалось|сказал[а]?|на (?:фото|картинке|арте)|"
+    r"раньше|вчера|думал[а]?|казалось|сказал[а]?|"
+    r"на (?:(?:этой|этом) )?(?:фото|фотке|фотографии|картинке|рисунке|арте|снимке|скрине|нем|ней)|"
     r"персонаж|он|она|они|мы|кто|почему|зачем|когда|кажется|предположим|наверно)\b"
 )
 _TURN = re.compile(
@@ -120,6 +121,11 @@ def _clauses(text: str) -> list[str]:
     visible = re.sub(
         r"(?<![\w*])\*([^*\n]+)\*(?![\w*]|\s*\?)",
         r"*\1*\n",
+        visible,
+    )
+    visible = re.sub(
+        r",\s+(?=(?:а )?как тебе (?:это |эта |этот )?(?:фото|картин|арт|рисун|снимок))",
+        "\n",
         visible,
     )
     parts = []
@@ -316,6 +322,29 @@ class Scene:
                     facts["контакт"] = contact
             if other:
                 part = re.sub(r"\bмо(ю|ей|ем|е)\b", r"тво\1", part)
+            # «Кладу тебе на спину руки» и «кладу руки на твою спину»
+            # задают один контакт. Единственное число без стороны её не задаёт.
+            if re.search(r"\b(?:кладу|положил[а]?|держу)\b", part):
+                part = re.sub(
+                    r"\bтебе ((?:(?:обе|левую|правую)? ?(?:руки|руку|ладони|ладонь|лапы|лапу) )?)"
+                    r"на (спину|голову|талию)\b",
+                    r"\1на твою \2",
+                    part,
+                )
+                if re.search(r"\b(?:руки|ладони|лапы)\b", part) and not re.search(
+                    r"\b(?:твои|его|ее|их|чужие)\b", part
+                ):
+                    target = _match(_HAND, part)
+                    if target.startswith("на ") and "партнёра" in target:
+                        facts["левая рука"] = facts["правая рука"] = target
+                        continue
+            if re.search(
+                r"\b(?:убираю|убрал[а]?|опускаю) (?:обе )?(?:руки|ладони|лапы)\b", part
+            ):
+                for side in ("левая рука", "правая рука"):
+                    if facts.get(side, "").startswith("на "):
+                        facts.pop(side)
+                continue
             hand = re.search(
                 r"\b(лев|прав)ой (?:рукой|ладонью|лапой)\b", part
             ) or re.search(
@@ -366,6 +395,16 @@ class Scene:
         ):
             return "Поправка собеседника не означает, что он смеётся."
         return Scene(self.save()).observe(reply, assistant=True)
+
+
+def describes_action(text: str) -> bool:
+    """Распознать ход без звёздочек, не меняя сохранённые позы."""
+    scene = Scene()
+    scene.observe(text)
+    return bool(scene.actors[USER]) or any(
+        re.match(r"^(?:я )?(?:протягиваю|показываю|передаю|даю|несу) тебе\b", part)
+        for part in _clauses(text)
+    )
 
 
 def prior_scene(history: Sequence[ConversationTurn], *, carry: bool = False) -> Scene:
