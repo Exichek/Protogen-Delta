@@ -109,6 +109,25 @@ def test_recovery_is_not_a_step_away() -> None:
     assert not scene.actors[USER]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Хвост качнулся и лёг рядом.",
+        "Хвост качнулся и замер.",
+        "Моя ладонь дрогнула и легла на ткань.",
+        "Голова наклонилась, затем легла на подушку.",
+    ],
+)
+def test_body_part_is_still_the_subject_after_conjunction(line: str) -> None:
+    scene = Scene()
+    scene.observe("Улёгся на живот и обнимаю тебя.", assistant=True)
+    original = scene.save()
+    assert not scene.observe(line, assistant=True)
+    assert scene.save() == original
+    scene.observe("Хвост качнулся, а я сел.", assistant=True)
+    assert scene.actors[DELTA]["поза"] == "сидит"
+
+
 def test_still_until_movement_resumes() -> None:
     scene = Scene()
     scene.observe("Пока сам не двигаюсь.")

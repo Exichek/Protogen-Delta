@@ -96,6 +96,10 @@ _TURN = re.compile(
     r"\b(?:поворачиваюсь|разворачиваюсь|переворачиваюсь|(?:по|раз|пере)вернул(?:ся|ась)|"
     r"отворачиваюсь|отвернул(?:ся|ась))\b"
 )
+_BODY_PART = re.compile(
+    r"^(?:(?:мой|моя|твой|твоя|левый|правая|левая|пушистый) )*"
+    r"(хвост|рука|лапа|ладонь|голова|нос|визор)\b"
+)
 _RELEASE = re.compile(
     r"\b(?:отпускаю|отпустил[а]?|разжимаю|разомкнул[а]?|отстраняюсь|отхожу|отош[её]л|отодвигаюсь)\b"
 )
@@ -158,6 +162,9 @@ def _clauses(text: str) -> list[str]:
                 break
             if explicit := re.search(r"\b(я|ты|дельта)\b", part):
                 subject = explicit[1]
+            elif limb := _BODY_PART.match(part):
+                # В «хвост дрогнул и лёг» подлежащее сохраняется и после союза.
+                subject = limb[1]
             elif subject and re.match(
                 r"^(?:сел[а]?|лег(?:ла)?|встал[а]?|замер(?:ла)?|(?:по|раз|пере)вернул(?:ся|ась)|"
                 r"обнял[а]?|усел(?:ся|ась)|неподвижно|спиной|лицом|боком)\b",
@@ -302,7 +309,7 @@ class Scene:
                 other = True
             actor = DELTA if assistant != other else USER
             facts = self.actors[actor]
-            still = bool(_STILL.search(part))
+            still = bool(_STILL.search(part) and not _BODY_PART.match(part))
             part = re.sub(
                 r"\bне (?:двигаюсь|двигаешься|шевелюсь|шевелишься)\b", "", part
             )
