@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -107,7 +108,7 @@ def test_history_is_bounded_and_metadata_does_not_duplicate_it(tmp_path: Path) -
 
 
 def test_migrate_existing_notebook_without_losing_text(tmp_path: Path) -> None:
-    with sqlite3.connect(tmp_path / "delta_notes.db") as db:
+    with closing(sqlite3.connect(tmp_path / "delta_notes.db")) as db, db:
         db.execute(
             "CREATE TABLE notes (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, "
             "title TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, "

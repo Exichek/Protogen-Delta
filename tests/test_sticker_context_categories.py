@@ -255,4 +255,9 @@ def test_protogen_glossary_is_scoped_and_reaches_visual_passes() -> None:
     ):
         prompt = load_prompt(name)
         assert "боковой дисплей визора" in prompt and "404" in prompt
-        assert "другие виды" in prompt
+        assert "другие виды" in prompt or (
+            name == "appearance_observation"
+            and "Уточнение для протогенов" in prompt
+            and "При неясном виде сохраняй «круглый боковой модуль» без догадок"
+            in prompt
+        )

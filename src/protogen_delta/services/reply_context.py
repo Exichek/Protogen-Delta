@@ -16,7 +16,7 @@ from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
 from protogen_delta.core.speech_style import speech_guidance
-from protogen_delta.core.user_state import ConversationTurn, UserStateStore
+from protogen_delta.core.user_state import ConversationTurn, UserState, UserStateStore
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.services.appearance_profile_context import (
     appearance_fetishes_context,
@@ -127,13 +127,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 user_id,
             )
         )
-        adult_allowed = (
-            user_state.content_mode == "adult"
-            and not user_state.age_restricted
-            and not user_state.delta_reference_restricted
-            and not user_state.roleplay_character_restricted
-            and not reference_is_child(user_state.roleplay_character)
-        )
+        adult_allowed = self._adult_allowed(user_state)
 
         effective_state = (
             replace(user_state, relationship=analysis.change.state)
@@ -540,7 +534,17 @@ class ReplyContextBuilder(ReplyPrompts):
             )
 
         fetish_context = self._append_scene_context(
-            request, gates, state_context, scene_context, adult_allowed
+            user_state,
+            state_context,
+            scene_context,
+            adult_allowed,
+            is_rp=gates.is_rp,
+            is_new_rp=gates.is_new_rp,
+            user_message=request.user_message,
+            controls="\n".join(request.controls),
+            has_images=bool(request.images),
+            use_personal_facts=request.use_personal_facts,
+            capability_overview=gates.capability_overview,
         )
         adult_allowed = (
             user_state.content_mode == "adult"
@@ -928,6 +932,7 @@ class ReplyContextBuilder(ReplyPrompts):
             trusted_input_context=trusted_input_context,
             content_mode="adult" if adult_allowed else "soft",
             scene_context=scene_context,
+            allow_profanity=user_state.roleplay_allow_profanity,
             adult_context=(
                 adult_allowed
                 and not technical_topic
@@ -1012,22 +1017,36 @@ class ReplyContextBuilder(ReplyPrompts):
             prompt, history, bool(github_context), release_offered, heat
         )
 
+    @staticmethod
+    def _adult_allowed(user_state: UserState) -> bool:
+        return (
+            user_state.content_mode == "adult"
+            and not user_state.age_restricted
+            and not user_state.delta_reference_restricted
+            and not user_state.roleplay_character_restricted
+            and not reference_is_child(user_state.roleplay_character)
+        )
+
     def _append_scene_context(
         self,
-        request: _ReplyInput,
-        gates: _ReplyGates,
+        user_state: UserState,
         state_context: list[str],
         scene_context: list[str],
         adult_allowed: bool,
+        *,
+        is_rp: bool,
+        user_message: str,
+        controls: str,
+        is_new_rp: bool = False,
+        has_images: bool = False,
+        use_personal_facts: bool = True,
+        capability_overview: bool = False,
+        history: tuple[ConversationTurn, ...] | None = None,
+        before: str = "",
     ) -> str:
-        user_state = request.user_state
-        images = request.images
-        use_personal_facts = request.use_personal_facts
-        is_rp = gates.is_rp
-        is_new_rp = gates.is_new_rp
         fetish_context = ""
 
-        if not is_rp and use_personal_facts and not gates.capability_overview:
+        if not is_rp and use_personal_facts and not capability_overview:
             if profile_context := appearance_profile_context(
                 user_state, conversation=True
             ):
@@ -1095,7 +1114,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 "используй максимум одну такую деталь или ни одной. Следи за "
                 "принадлежностью частей тела и согласованностью местоимений."
             )
-            if is_new_rp and continue_interaction(user_state, request.user_message):
+            if is_new_rp and continue_interaction(user_state, user_message):
                 scene_context.append(
                     "Сменился только формат ответа. Продолжи последнее взаимодействие с того же "
                     "момента, без анкеты и пересказа. Сохрани место, позиции и инициативу участников. "
@@ -1115,8 +1134,10 @@ class ReplyContextBuilder(ReplyPrompts):
             scene_context.append(
                 scene_continuity_context(
                     user_state,
-                    has_images=bool(images),
-                    message="\n".join(request.controls),
+                    has_images=has_images,
+                    message=controls,
+                    history=history,
+                    before=before,
                 )
             )
         else:

@@ -145,9 +145,12 @@ from protogen_delta.services.reply_supplements import ReplySupplements
 from protogen_delta.services.scene_continuity import (
     align_self_reference,
     continue_interaction,
-    scene_continuity_context,
 )
-from protogen_delta.services.scene_positions import prior_scene, replay_scene
+from protogen_delta.services.scene_positions import (
+    prior_scene,
+    replay_scene,
+    starts_new_scene,
+)
 from protogen_delta.services.source_access import (
     SOURCE_TOOLS,
     SourceAccess,
@@ -387,9 +390,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         target = next(
             (i for i, t in enumerate(history) if t.source_key == source_key), None
         )
-        if target is not None:
-            old = old or history[target].user_message
-            before = history[target].scene_before
+        edited = history[target] if target is not None else None
+        if edited is not None:
+            old = old or edited.user_message
+            before = edited.scene_before
             history = history[:target]
         origin = memory_origin()
         if origin is not None:
@@ -425,13 +429,36 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             await self._delta_notes.repository.forget_sources(user_id, (old,))
             await self._delta_notes.invalidate_similarity(user_id)
         revision = current_revision.get()
+        if edited is not None and edited.context_closed:
+            return "Поправку учёл. Эпизод уже завершён."
+        evicted = edited is None and revision is None and origin is not None
+        if evicted:
+            # Весь доступный диалог новее исправляемого сообщения.
+            history = ()
+        isolated = evicted or bool(
+            edited and (edited.ordinary_dialogue or edited.outside_roleplay)
+        )
         if revision is not None and revision.roleplay_before is not None:
             state.roleplay_active = revision.roleplay_before or self._is_rp(text)
-        if (
-            is_scene_stop(text, state.roleplay_stopword)
-            or split_roleplay_stop(text) is not None
+        remaining = split_roleplay_stop(text)
+        if not isolated and (
+            state.roleplay_active
+            and is_scene_stop(text, state.roleplay_stopword)
+            or remaining is not None
         ):
-            state.stop_roleplay()
+            state.stop_roleplay(keep_dialogue=True)
+            if revision is not None:
+                restrained_delivery.set(True)
+                face_heat.set(None)
+            if not remaining:
+                return "RP-режим завершён."
+            text = remaining
+            old = draft = ""
+            history = tuple(t for t in history if t.ordinary_dialogue)
+        if isolated:
+            state = replace(state, roleplay_active=False)
+            history = tuple(t for t in history if not t.scene_before)
+        visible_history = tuple(t for t in history if not t.context_closed)
         rule = teasing_rule(text)
         if rule and (rule != "scene" or state.roleplay_active):
             state.relationship.habits.apply_teasing(
@@ -440,7 +467,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         is_rp = state.roleplay_active
         context = [
             addressing_context(state),
-            precision_context(text, history, custom=bool(state.delta_appearance)),
+            precision_context(
+                text, visible_history, custom=bool(state.delta_appearance)
+            ),
         ]
         if duration := state.relationship.habits.teasing_duration():
             context.append(
@@ -448,34 +477,49 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             )
         if state.delta_appearance:
             context.append("Текущий облик Дельты: " + state.delta_appearance)
-        if state.roleplay_character:
-            context.append(
-                "Персонаж пользователя, данные: " + repr(state.roleplay_character)
-            )
-        if is_rp:
-            context.append(
-                scene_continuity_context(
-                    state,
-                    has_images=False,
-                    message=text,
-                    history=history,
-                    before=before,
-                )
-            )
+        scene_context: list[str] = []
+        adult_allowed = self._adult_allowed(state)
+        fetish_context = self._append_scene_context(
+            state,
+            context,
+            scene_context,
+            adult_allowed,
+            is_rp=is_rp,
+            user_message=text,
+            controls=text,
+            history=history,
+            before=before,
+        )
+        selection = self._prompt_composer.compact_history(
+            visible_history,
+            live_turns=self._config.history_live_turns,
+            history_chars=self._config.history_chars,
+        )
         prompt = self._build_prompt(
             user_message=text,
             has_images=False,
             is_rp=is_rp,
-            fetishes=[],
+            fetishes=list(state.roleplay_fetishes) if adult_allowed and is_rp else [],
             current_fetishes=[],
             role="unknown",
-            mood=state.mood,
+            mood="neutral" if is_rp or state.mood == "horny" else state.mood,
             insult_type="none",
             state_context=context,
             memory_context=[],
-            content_mode=state.content_mode,
-            adult_context=state.content_mode == "adult" and not state.age_restricted,
-            female_configuration=state.roleplay_configuration == "female",
+            scene_context=scene_context,
+            allow_profanity=state.roleplay_allow_profanity,
+            content_mode="adult" if adult_allowed else "soft",
+            adult_context=adult_allowed
+            and (
+                is_rp
+                and bool(state.roleplay_fetishes or fetish_context)
+                or not is_rp
+                and not isolated
+                and state.mood == "horny"
+                and not state.relationship.habits.contact_space
+                and not state.relationship.habits.affection_paused
+            ),
+            female_configuration=is_rp and state.roleplay_configuration == "female",
         )
         prompt += (
             "\nПользователь исправил ранее отправленное сообщение. Ответь на последнюю редакцию. "
@@ -491,7 +535,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             )
         )
         reply = await self._deepseek.chat(
-            system_prompt=prompt, user_message=text, history=history[-4:], tool_names=()
+            system_prompt=prompt,
+            user_message=text,
+            history=selection.recent,
+            tool_names=(),
         )
         if not reply.strip():
             raise ValueError("Пустой исправленный ответ")
@@ -873,7 +920,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         is_scene_stop(revision.message, user_state.roleplay_stopword)
                         or split_roleplay_stop(revision.message) is not None
                     ):
-                        user_state.stop_roleplay()
+                        if user_state.roleplay_active:
+                            user_state.stop_roleplay(keep_dialogue=True)
+                        user_state.emotions.arousal = 0.0
                     elif not self._is_rp(revision.message):
                         user_state.roleplay_active = scene_before
                     if user_state.age_restricted:
@@ -1336,7 +1385,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         ):
             user_state.stop_roleplay(keep_dialogue=True)
             return PreparedReply(
-                "Остановился. Сцена завершена; можем просто поговорить."
+                "Остановился. Сцена завершена; можем просто поговорить.",
+                restrained=True,
             )
 
         stopped = any(stop is not None for stop in stops)
@@ -1346,7 +1396,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if stopped:
             user_state.stop_roleplay(keep_dialogue=True)
             if any(stop == "" for stop in stops):
-                return PreparedReply("RP-режим завершён.")
+                return PreparedReply("RP-режим завершён.", restrained=True)
             if remaining is not None:
                 user_message = remaining
 
@@ -1462,6 +1512,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
 
         is_rp = user_state.roleplay_active and not technical_topic
+
+        if (
+            is_rp
+            and was_roleplay_active
+            and any(starts_new_scene(text) for text in controls)
+        ):
+            user_state.stop_roleplay(keep_dialogue=True)
+            user_state.roleplay_active = True
+            was_roleplay_active = False
 
         is_new_rp = is_rp and not was_roleplay_active and not stopped
 
@@ -1579,7 +1638,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 ),
             )
 
-        restrained = (
+        restrained = any(
+            split_roleplay_stop(text) is not None for text in request.controls
+        ) or (
             not is_rp
             and not user_state.roleplay_active
             and restrained_turn(

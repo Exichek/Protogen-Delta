@@ -358,7 +358,7 @@ class ProfileRoutes:
                 state.roleplay_stopword = stopword
             if content_mode is not None:
                 state.content_mode = cast(ContentMode, content_mode)
-                if content_mode == "soft":
+                if content_mode == "soft" and previous_mode != content_mode:
                     state.stop_roleplay()
             if roleplay_active is not None:
                 if roleplay_active:
