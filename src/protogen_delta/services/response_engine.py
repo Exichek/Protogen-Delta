@@ -147,6 +147,7 @@ from protogen_delta.services.scene_continuity import (
     continue_interaction,
     scene_continuity_context,
 )
+from protogen_delta.services.scene_positions import prior_scene, replay_scene
 from protogen_delta.services.source_access import (
     SOURCE_TOOLS,
     SourceAccess,
@@ -382,11 +383,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
     ) -> str:
         state = self._user_states.get(user_id)
         history = tuple(state.history)
+        before = ""
         target = next(
             (i for i, t in enumerate(history) if t.source_key == source_key), None
         )
         if target is not None:
             old = old or history[target].user_message
+            before = history[target].scene_before
             history = history[:target]
         origin = memory_origin()
         if origin is not None:
@@ -424,7 +427,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         revision = current_revision.get()
         if revision is not None and revision.roleplay_before is not None:
             state.roleplay_active = revision.roleplay_before or self._is_rp(text)
-        if is_scene_stop(text, state.roleplay_stopword):
+        if (
+            is_scene_stop(text, state.roleplay_stopword)
+            or split_roleplay_stop(text) is not None
+        ):
             state.stop_roleplay()
         rule = teasing_rule(text)
         if rule and (rule != "scene" or state.roleplay_active):
@@ -447,7 +453,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 "Персонаж пользователя, данные: " + repr(state.roleplay_character)
             )
         if is_rp:
-            context.append(scene_continuity_context(state, has_images=False))
+            context.append(
+                scene_continuity_context(
+                    state,
+                    has_images=False,
+                    message=text,
+                    history=history,
+                    before=before,
+                )
+            )
         prompt = self._build_prompt(
             user_message=text,
             has_images=False,
@@ -481,6 +495,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if not reply.strip():
             raise ValueError("Пустой исправленный ответ")
+        if is_rp:
+            reply = align_self_reference(
+                reply,
+                state.roleplay_configuration,
+                state.roleplay_user_gender or state.user_gender,
+            )
         latest = origin is None or origin.current is None or await origin.current()
         if latest and self._memory is not None and not is_rp:
             if self._memory.facts is not None:
@@ -503,6 +523,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 )
                 for t in state.history
             ]
+            for index, turn in enumerate(turns):
+                if turn.source_key == key:
+                    replay_scene(turns, index)
+                    break
             state.history.clear()
             state.history.extend(turns)
 
@@ -845,7 +869,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 if revision is not None and revision.changed:
                     reply = revision.reply or reply
                     user_state.emotions = effects_before
-                    if is_scene_stop(revision.message, user_state.roleplay_stopword):
+                    if (
+                        is_scene_stop(revision.message, user_state.roleplay_stopword)
+                        or split_roleplay_stop(revision.message) is not None
+                    ):
                         user_state.stop_roleplay()
                     elif not self._is_rp(revision.message):
                         user_state.roleplay_active = scene_before
@@ -948,6 +975,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                                 user_id if seen_outgoing_id and chat_id is None else 0
                             ),
                             outside_roleplay=prepared.outside_roleplay,
+                            scene_direct=all(
+                                source.allow_controls
+                                for source in _reply_sources(user_id, user_message)
+                            ),
                             user_at=timing.current_at if timing else 0,
                             reply_at=reply_at,
                             sender_id=(
@@ -1243,6 +1274,40 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             )
         if isinstance(result, PreparedReply):
             return result
+        if (
+            gates.is_rp
+            and not request.images
+            and request.attachment_text is None
+            and not request.model_message_override
+            and not request.outgoing
+            and len(request.sources) == 1
+            and request.sources[0].allow_controls
+        ):
+            scene = prior_scene(
+                tuple(user_state.history),
+                carry=continue_interaction(user_state, gates.user_message),
+            )
+            scene.observe(gates.user_message)
+            if conflict := scene.conflict(result, gates.user_message):
+                # Единственная повторная генерация без инструментов и отправки черновика.
+                corrected = ""
+                try:
+                    corrected = await self._deepseek.chat(
+                        system_prompt=context.prompt
+                        + "\nПроверь положение участников. "
+                        + conflict,
+                        user_message=gates.user_message,
+                        history=context.history.recent,
+                        tool_names=(),
+                    )
+                except DeepSeekError, LlmBudgetError:
+                    logger.warning("Повторная сверка позы недоступна")
+                if corrected.strip() and not scene.conflict(
+                    corrected, gates.user_message
+                ):
+                    result = corrected
+                else:
+                    result = "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
         if recall:
             result = recall.check(result)
         prepared = await self._postprocess_reply(request, gates, analysis, result)
@@ -1985,7 +2050,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         user_message = gates.user_message
         if gates.is_rp:
             reply = align_self_reference(
-                reply, request.user_state.roleplay_configuration
+                reply,
+                request.user_state.roleplay_configuration,
+                request.user_state.roleplay_user_gender
+                or request.user_state.user_gender,
             )
         if (
             not gates.is_rp
@@ -2082,12 +2150,21 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         outside_roleplay: bool = False,
         user_at: float = 0,
         reply_at: float = 0,
+        scene_direct: bool = True,
     ) -> None:
         """Сохранить завершённый ход в истории пользователя."""
+        before = ""
+        if user_state.roleplay_active:
+            before = prior_scene(
+                tuple(user_state.history),
+                carry=scene_direct and continue_interaction(user_state, user_message),
+            ).save()
         user_state.history.append(
             ConversationTurn(
                 user_message=user_message,
                 assistant_message=assistant_message,
+                scene_before=before,
+                scene_direct=scene_direct,
                 user_at=user_at,
                 reply_at=reply_at,
                 sender_id=sender_id,

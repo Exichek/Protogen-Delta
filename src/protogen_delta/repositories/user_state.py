@@ -381,6 +381,14 @@ class UserStateRepository:
                     "outgoing_chat_id": turn.outgoing_chat_id,
                     "outside_roleplay": turn.outside_roleplay,
                     "ordinary_dialogue": turn.ordinary_dialogue,
+                    **(
+                        {
+                            "scene_before": turn.scene_before,
+                            "scene_direct": turn.scene_direct,
+                        }
+                        if turn.scene_before
+                        else {}
+                    ),
                     "source_key": turn.source_key,
                     "user_at": turn.user_at,
                     "reply_at": turn.reply_at,
@@ -759,6 +767,14 @@ class UserStateRepository:
                 technical_topic_closed=item.get("technical_topic_closed") is True,
                 outside_roleplay=item.get("outside_roleplay") is True,
                 ordinary_dialogue=item.get("ordinary_dialogue") is True,
+                scene_before=(
+                    item["scene_before"]
+                    if isinstance(item.get("scene_before"), str)
+                    and len(item["scene_before"]) <= 2048
+                    and not item.get("context_closed")
+                    else ""
+                ),
+                scene_direct=item.get("scene_direct", True) is True,
                 source_key=str(item.get("source_key") or "")[:160],
                 user_at=(
                     float(item["user_at"])
