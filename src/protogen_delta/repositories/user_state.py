@@ -537,6 +537,11 @@ class UserStateRepository:
                     for history_table in ("user_states", "conversation_states"):
                         connection.execute(
                             f"UPDATE {history_table} SET history = '[]', "
+                            "arousal = CASE WHEN roleplay_active THEN 0 ELSE arousal END, "
+                            "habits = CASE WHEN roleplay_active AND json_valid(habits) "
+                            "THEN json_remove(habits, '$.scene_no_teasing') ELSE habits END, "
+                            "roleplay_fetishes = CASE WHEN roleplay_active THEN '[]' ELSE roleplay_fetishes END, "
+                            "roleplay_active = 0, "
                             "history_updated_at = 0 WHERE history_updated_at > 0 "
                             "AND history_updated_at <= ?",
                             (history_expires_before,),

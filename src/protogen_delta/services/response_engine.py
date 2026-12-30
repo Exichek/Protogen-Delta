@@ -147,6 +147,7 @@ from protogen_delta.services.scene_continuity import (
     continue_interaction,
 )
 from protogen_delta.services.scene_positions import (
+    Scene,
     prior_scene,
     replay_scene,
     starts_new_scene,
@@ -433,6 +434,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             return "Поправку учёл. Эпизод уже завершён."
         evicted = edited is None and revision is None and origin is not None
         if evicted:
+            # В журнале редакций срок хранения не зависит от окна диалога.
+            if origin is not None and origin.scene_turn:
+                return "Поправку учёл. Подробностей того эпизода у меня уже нет."
             # Весь доступный диалог новее исправляемого сообщения.
             history = ()
         isolated = evicted or bool(
@@ -440,6 +444,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if revision is not None and revision.roleplay_before is not None:
             state.roleplay_active = revision.roleplay_before or self._is_rp(text)
+            revision.scene_turn = state.roleplay_active
+            if not state.roleplay_active and self._is_rp(old):
+                old = draft = ""
         remaining = split_roleplay_stop(text)
         if not isolated and (
             state.roleplay_active
@@ -448,6 +455,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         ):
             state.stop_roleplay(keep_dialogue=True)
             if revision is not None:
+                revision.scene_turn = True
                 restrained_delivery.set(True)
                 face_heat.set(None)
             if not remaining:
@@ -458,6 +466,15 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if isolated:
             state = replace(state, roleplay_active=False)
             history = tuple(t for t in history if not t.scene_before)
+        restart = state.roleplay_active and starts_new_scene(text)
+        if restart:
+            # Снимок, черновик и действия относятся к отменённому эпизоду.
+            # Уже отправленные ходы пересобираем после успешной правки в Telegram.
+            if revision is not None:
+                state.restart_roleplay()
+            history = ()
+            before = Scene().save()
+            old = draft = ""
         visible_history = tuple(t for t in history if not t.context_closed)
         rule = teasing_rule(text)
         if rule and (rule != "scene" or state.roleplay_active):
@@ -485,6 +502,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             scene_context,
             adult_allowed,
             is_rp=is_rp,
+            is_new_rp=restart,
             user_message=text,
             controls=text,
             history=history,
@@ -499,7 +517,11 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             user_message=text,
             has_images=False,
             is_rp=is_rp,
-            fetishes=list(state.roleplay_fetishes) if adult_allowed and is_rp else [],
+            fetishes=(
+                list(state.roleplay_fetishes)
+                if adult_allowed and is_rp and not restart
+                else []
+            ),
             current_fetishes=[],
             role="unknown",
             mood="neutral" if is_rp or state.mood == "horny" else state.mood,
@@ -512,7 +534,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             adult_context=adult_allowed
             and (
                 is_rp
-                and bool(state.roleplay_fetishes or fetish_context)
+                and bool((state.roleplay_fetishes and not restart) or fetish_context)
                 or not is_rp
                 and not isolated
                 and state.mood == "horny"
@@ -543,6 +565,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if not reply.strip():
             raise ValueError("Пустой исправленный ответ")
         if is_rp:
+            scene = Scene(before) if before else prior_scene(history)
+            reply = await self._check_scene_reply(
+                scene, text, reply, prompt, selection.recent
+            )
             reply = align_self_reference(
                 reply,
                 state.roleplay_configuration,
@@ -572,6 +598,19 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             ]
             for index, turn in enumerate(turns):
                 if turn.source_key == key:
+                    if (
+                        state.roleplay_active
+                        and turn.scene_before
+                        and not turn.context_closed
+                        and not turn.outside_roleplay
+                        and turn.scene_direct
+                        and starts_new_scene(text)
+                    ):
+                        # Закрываем только прежний эпизод. Ходы после правки
+                        # останутся в новой сцене и получат новые снимки.
+                        state.restart_roleplay()
+                        turns[:index] = list(state.history)[:index]
+                        turns[index] = replace(turn, scene_before=Scene().save())
                     replay_scene(turns, index)
                     break
             state.history.clear()
@@ -887,6 +926,9 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if operation is not None and prepared.error:
                         operation.failed = True
                     if (source := current_revision.get()) is not None:
+                        source.scene_turn = (
+                            scene_before or user_state.roleplay_active
+                        ) and not prepared.outside_roleplay
                         source.recallable = bool(
                             prepared.user_message
                             and prepared.remember_history
@@ -922,6 +964,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     ):
                         if user_state.roleplay_active:
                             user_state.stop_roleplay(keep_dialogue=True)
+                        user_state.emotions.arousal = 0.0
+                    elif user_state.roleplay_active and starts_new_scene(
+                        revision.message
+                    ):
                         user_state.emotions.arousal = 0.0
                     elif not self._is_rp(revision.message):
                         user_state.roleplay_active = scene_before
@@ -1336,27 +1382,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 tuple(user_state.history),
                 carry=continue_interaction(user_state, gates.user_message),
             )
-            scene.observe(gates.user_message)
-            if conflict := scene.conflict(result, gates.user_message):
-                # Единственная повторная генерация без инструментов и отправки черновика.
-                corrected = ""
-                try:
-                    corrected = await self._deepseek.chat(
-                        system_prompt=context.prompt
-                        + "\nПроверь положение участников. "
-                        + conflict,
-                        user_message=gates.user_message,
-                        history=context.history.recent,
-                        tool_names=(),
-                    )
-                except DeepSeekError, LlmBudgetError:
-                    logger.warning("Повторная сверка позы недоступна")
-                if corrected.strip() and not scene.conflict(
-                    corrected, gates.user_message
-                ):
-                    result = corrected
-                else:
-                    result = "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
+            result = await self._check_scene_reply(
+                scene,
+                gates.user_message,
+                result,
+                context.prompt,
+                context.history.recent,
+            )
         if recall:
             result = recall.check(result)
         prepared = await self._postprocess_reply(request, gates, analysis, result)
@@ -1366,6 +1398,33 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             release_offered=context.release_offered and not prepared.error,
             face_heat=context.face_heat if not prepared.error else None,
         )
+
+    async def _check_scene_reply(
+        self,
+        scene: Scene,
+        message: str,
+        reply: str,
+        prompt: str,
+        history: tuple[ConversationTurn, ...],
+    ) -> str:
+        """Проверить и первый ответ, и правку по снимку на момент реплики."""
+        scene.observe(message)
+        conflict = scene.conflict(reply, message)
+        if not conflict:
+            return reply
+        # Один повтор без инструментов и доставки ошибочного черновика.
+        try:
+            corrected = await self._deepseek.chat(
+                system_prompt=prompt + "\nПроверь положение участников. " + conflict,
+                user_message=message,
+                history=history,
+                tool_names=(),
+            )
+            if corrected.strip() and not scene.conflict(corrected, message):
+                return corrected
+        except DeepSeekError, LlmBudgetError:
+            logger.warning("Повторная сверка позы недоступна")
+        return "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
 
     async def _apply_reply_gates(
         self, request: _ReplyInput
@@ -1518,8 +1577,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and was_roleplay_active
             and any(starts_new_scene(text) for text in controls)
         ):
-            user_state.stop_roleplay(keep_dialogue=True)
-            user_state.roleplay_active = True
+            user_state.restart_roleplay()
             was_roleplay_active = False
 
         is_new_rp = is_rp and not was_roleplay_active and not stopped

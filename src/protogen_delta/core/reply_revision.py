@@ -16,6 +16,7 @@ class ReplyRevision:
     recallable: bool = False
     erased: bool = False
     roleplay_before: bool | None = None
+    scene_turn: bool = False
     sent: list[int] = field(default_factory=list)
     record: Callable[[int], Awaitable[None]] | None = None
 

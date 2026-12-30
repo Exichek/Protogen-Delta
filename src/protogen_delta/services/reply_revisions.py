@@ -15,6 +15,7 @@ from protogen_delta.core.conversation_safety import declares_minor
 from protogen_delta.core.memory_origin import MemoryOrigin, origin_scope
 from protogen_delta.core.message_utils import split_message
 from protogen_delta.core.reply_revision import ReplyRevision
+from protogen_delta.core.roleplay import has_roleplay_intent, has_scene_action
 from protogen_delta.repositories.reply_revisions import ReplyRevisionsRepository
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,16 @@ class ReplyRevisions:
             latest = await self.repository.get(record["key"], record["owner"])
             return latest is not None and latest["version"] == record["version"]
 
+        previous = old or record["source_text"] or joined(record["source_inputs"])
+        if record["scene_turn"] is None and record["applied"] >= 0:
+            # В старых записях до миграции нет режима ответа. Однозначные
+            # признаки сцены сохраняем до замены исходного текста.
+            if (
+                has_scene_action(previous)
+                or has_roleplay_intent(previous)
+                or has_scene_action(draft)
+            ):
+                record["scene_turn"] = True
         origin = MemoryOrigin(
             record["key"],
             record["version"],
@@ -132,12 +143,13 @@ class ReplyRevisions:
             correcting=True,
             current=current,
             legacy=not record["linked"],
+            scene_turn=bool(record["scene_turn"]),
         )
         with origin_scope(origin):
             reply = await self.engine.revise_reply(
                 record["owner"],
                 text,
-                old or record["source_text"] or joined(record["source_inputs"]),
+                previous,
                 draft,
                 source_key=record["key"],
             )
@@ -170,6 +182,7 @@ class ReplyRevisions:
                     message=ctx.message,
                     inputs=record["inputs"],
                     recallable=ctx.recallable,
+                    scene_turn=ctx.scene_turn,
                 )
                 while True:
                     current = await self.repository.get(ctx.key, owner)
@@ -186,6 +199,7 @@ class ReplyRevisions:
                         reply,
                         message=ctx.message,
                         inputs=record["inputs"],
+                        scene_turn=ctx.scene_turn,
                     )
                 ctx.reply = reply
 
@@ -233,6 +247,7 @@ class ReplyRevisions:
                     reply,
                     message=text,
                     inputs=record["inputs"],
+                    scene_turn=record["scene_turn"],
                 )
                 await self.engine.replace_revision_history(owner, key, text, reply)
                 record = await self.repository.get(key, owner)
