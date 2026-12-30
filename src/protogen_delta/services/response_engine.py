@@ -149,6 +149,7 @@ from protogen_delta.services.scene_continuity import (
 )
 from protogen_delta.services.scene_positions import (
     Scene,
+    describes_action,
     prior_scene,
     replay_scene,
     starts_new_scene,
@@ -162,9 +163,15 @@ from protogen_delta.services.source_study import (
     source_study_requested,
     source_study_scope,
 )
-from protogen_delta.services.turn_contract import closes_technical_topic
+from protogen_delta.services.turn_contract import (
+    closes_technical_topic,
+    unquoted_control_text,
+)
 from protogen_delta.services.visual_model import VisualModel
-from protogen_delta.services.visual_reply_context import append_visual_reply_context
+from protogen_delta.services.visual_reply_context import (
+    append_visual_reply_context,
+    photo_intent,
+)
 from protogen_delta.services.web_followup import resolve_web_followup
 from protogen_delta.services.web_images import (
     ImageTurn,
@@ -1372,7 +1379,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             return result
         if (
             gates.is_rp
-            and not request.images
+            and (not request.images or gates.scene_caption)
             and request.attachment_text is None
             and not request.model_message_override
             and not request.outgoing
@@ -1389,6 +1396,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 result,
                 context.prompt,
                 context.history.recent,
+                images=request.images,
             )
         if recall:
             result = recall.check(result)
@@ -1407,6 +1415,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         reply: str,
         prompt: str,
         history: tuple[ConversationTurn, ...],
+        *,
+        images: Sequence[ImageInput] = (),
     ) -> str:
         """Проверить и первый ответ, и правку по снимку на момент реплики."""
         scene.observe(message)
@@ -1420,6 +1430,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 user_message=message,
                 history=history,
                 tool_names=(),
+                images=images,
             )
             if corrected.strip() and not scene.conflict(corrected, message):
                 return corrected
@@ -1530,17 +1541,42 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             user_state.history.clear()
             user_state.history.extend(closed)
 
+        direct_scene = bool(
+            user_state.roleplay_active
+            and len(request.sources) == 1
+            and len(controls) == 1
+            and not request.model_message_override
+            and not request.outgoing
+            and not request.pending_review
+            and attachment_text is None
+            and not appearance_change
+        )
+        # В уже начатой сцене подпись может одновременно содержать действие
+        # и вопрос о фото. Картинка сама по себе режим не включает.
+        after_detour = bool(
+            user_state.history and user_state.history[-1].outside_roleplay
+        )
+        scene_move = (
+            direct_scene
+            and (bool(images) or after_detour)
+            and (contains_rp_action or describes_action(controls[0]))
+        )
+        photo = (
+            photo_intent(
+                unquoted_control_text(controls[0]),
+                scene_move=scene_move or contains_rp_intent,
+            )
+            if images and direct_scene
+            else ""
+        )
         outside_reply = bool(
             request.pending_review
             or (request.outgoing and request.outgoing[-1].kind != "scene")
-            or (
-                not request.outgoing
-                and user_state.history
-                and user_state.history[-1].outside_roleplay
-            )
+            or (not request.outgoing and after_detour)
         ) and not (
             contains_rp_action
             or contains_rp_intent
+            or scene_move
             or images
             or attachment_text
             or any(
@@ -1552,13 +1588,19 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             re.search(
                 r"\b(?:обсудим|оцени|разбери|опиши|посмотри|как тебе|что (?:на|думаешь про))\b"
                 r".{0,55}\b(?:арт\w*|рисун\w*|картин\w*|фанарт\w*|иллюстраци\w*)\b",
-                text,
+                unquoted_control_text(text),
                 re.I,
             )
             for text in controls
         )
         technical_topic = (
-            (art_review and not contains_rp_action and not contains_rp_intent)
+            photo == "review"
+            or (
+                art_review
+                and photo != "scene"
+                and not contains_rp_action
+                and not contains_rp_intent
+            )
             or outside_reply
             or capability_overview
             or any(is_web_image_request(text) for text in controls)
@@ -1614,6 +1656,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             is_rp,
             is_new_rp,
             appearance_change,
+            scene_caption=is_rp and photo == "scene",
         )
 
     async def _classify_and_load_facts(
@@ -1714,7 +1757,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         )
         if mood == "horny" and (
             gates.technical_topic
-            or request.images
+            or (
+                request.images
+                and not (gates.scene_caption and self._adult_allowed(user_state))
+            )
             or request.attachment_text is not None
             or (
                 not is_rp

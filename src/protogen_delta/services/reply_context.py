@@ -141,7 +141,7 @@ class ReplyContextBuilder(ReplyPrompts):
             and not technical_topic
             and not focus
             and not analysis.restrained
-            and not images
+            and (not images or gates.scene_caption)
             and attachment_text is None
             and (is_rp or mood == "horny")
         ):
@@ -477,6 +477,14 @@ class ReplyContextBuilder(ReplyPrompts):
                 )
 
         scene_context: list[str] = list(intensity) if is_rp else []
+        if gates.scene_caption:
+            scene_context.append(
+                "Подпись к фото — текущий ход собеседника. Если в ней есть вопрос или просьба "
+                "оценить картинку, ответь по существу от своего лица и продолжи сцену в одной реплике. "
+                "Оцени, что на изображении связано с этим моментом. Вплети в отклик уместную "
+                "видимую деталь, например жест или предмет. При расхождении опирайся на слова "
+                "собеседника и установленную сцену. Не выдумывай связь ради упоминания фото."
+            )
 
         if (
             not is_rp
@@ -579,7 +587,12 @@ class ReplyContextBuilder(ReplyPrompts):
             )
 
         append_visual_reply_context(
-            state_context, user_message, images, is_rp, adult_allowed
+            state_context,
+            user_message,
+            images,
+            is_rp,
+            adult_allowed,
+            scene_caption=gates.scene_caption,
         )
         if attachment_text is not None:
             state_context.append(
