@@ -30,6 +30,19 @@ def test_ownership_changes_and_object_release() -> None:
     assert not s.conflict("Слышу твой смешок", "Я смеюсь, ты перепутал наши позы")
 
 
+def test_actions_and_questions_in_one_message() -> None:
+    scene = Scene()
+    scene.observe("*Ложусь на диван* Ты тут?")
+    assert scene.actors[USER] == {"поза": "лежит", "место": "на диване"}
+    scene.observe("*Сажусь на пятки* Хочешь чаю?", assistant=True)
+    scene.observe("*Повернулся к тебе спиной* Ну и как мы теперь расположились?")
+    assert scene.actors[USER]["ориентация"] == "спиной к партнёру"
+    assert scene.actors[DELTA]["опора"] == "на пятках"
+    assert scene.conflict("*Я стою у стены* Как ты?", "Я лежу")
+    scene.observe("Я не стою, я лежу, а ты сидишь на полу, помнишь?")
+    assert scene.actors[DELTA]["место"] == "на полу"
+
+
 def test_repeated_conflict_does_not_replace_state() -> None:
     async def run() -> None:
         engine, _, api, *_ = _create_engine()
@@ -77,6 +90,11 @@ def test_two_people_turn_and_contact() -> None:
     "text",
     [
         "А если я встану, ты сидишь?",
+        "А если *я встал*?",
+        "«*Я встал*» Ты тут?",
+        "Ты сказал *я лежу*?",
+        "Ты лежишь, верно?",
+        "*Ты сидишь*?",
         "Ты лежишь?",
         "Я не встаю",
         "«Я стою»",

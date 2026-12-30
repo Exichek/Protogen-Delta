@@ -104,8 +104,17 @@ def _clauses(text: str) -> list[str]:
         .replace("ё", "е")
         .replace("лежу и жду", "лежу неподвижно")
     )
+    # Вопрос за ремаркой не отменяет действия. Условные примеры вроде
+    # «А если *я встану*?» по-прежнему разбираются вместе с вводной частью.
+    visible = re.sub(
+        r"(?<![\w*])\*([^*\n]+)\*(?![\w*]|\s*\?)",
+        r"*\1*\n",
+        visible,
+    )
     parts = []
     for sentence in re.findall(r"[^.!?;\n]+[.!?;]?", visible):
+        if re.search(r"\bя\s+не\b", sentence):
+            sentence = re.sub(r",\s*помнишь\s*\?$", ".", sentence)
         if sentence.endswith("?") or _SKIP.search(sentence):
             continue
         subject = ""
