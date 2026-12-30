@@ -319,6 +319,11 @@ class UserState:
         self.history.extend(closed)
         return was_active
 
+    def restart_roleplay(self) -> None:
+        """Открыть новый эпизод с тем же профилем и чистым состоянием сцены."""
+        self.stop_roleplay(keep_dialogue=True)
+        self.roleplay_active = True
+
     def reset_context(self) -> None:
         """Сбросить контекст диалога пользователя к начальному состоянию."""
         self.mood = "neutral"
@@ -515,6 +520,8 @@ class UserStateStore:
                     and self._wall_clock() - state.history_updated_at
                     >= self._history_ttl_seconds
                 ):
+                    if state.roleplay_active:
+                        state.stop_roleplay()
                     state.history.clear()
                     state.history_updated_at = 0.0
                 original_history = tuple(state.history)

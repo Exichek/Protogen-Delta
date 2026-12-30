@@ -16,6 +16,7 @@ class MemoryOrigin:
     correcting: bool = False
     legacy: bool = False
     current: Callable[[], Awaitable[bool]] | None = None
+    scene_turn: bool = False
 
 
 _origin: ContextVar[MemoryOrigin | None] = ContextVar("memory_origin", default=None)

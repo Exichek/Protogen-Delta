@@ -33,6 +33,7 @@ class ReplyRevisionsRepository:
                 ("created_at", "REAL NOT NULL DEFAULT 0"),
                 ("linked", "INTEGER NOT NULL DEFAULT 0"),
                 ("recallable", "INTEGER NOT NULL DEFAULT 0"),
+                ("scene_turn", "INTEGER"),
             ):
                 if name not in columns:
                     db.execute(
@@ -173,17 +174,20 @@ class ReplyRevisionsRepository:
         message: str | None = None,
         inputs: list[dict] | None = None,
         recallable: bool = False,
+        scene_turn: bool | None = None,
     ) -> None:
         def write() -> None:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.execute(
                     "UPDATE reply_revisions SET applied=?,output=?,linked=1,recallable=?,"
+                    "scene_turn=coalesce(?,scene_turn),"
                     "source_text=coalesce(?,source_text),"
                     "source_inputs=coalesce(?,source_inputs) WHERE key=? AND owner=?",
                     (
                         version,
                         reply[:16000],
                         int(recallable and version == 0),
+                        scene_turn,
                         message,
                         (
                             json.dumps(inputs, ensure_ascii=False)
