@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from protogen_delta.core.memory_revisions import Revision, recall_topic, source_time
+from protogen_delta.core.memory_revisions import (
+    Revision,
+    detail_lines,
+    recall_topic,
+    revision_note,
+    source_time,
+)
 from protogen_delta.core.memory_search import memory_terms, recall_terms
+from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.services.turn_contract import unquoted_control_text
 
 _DOUBT = re.compile(
@@ -56,10 +63,20 @@ _WORDS = re.compile(
 
 def _matching_lines(record: Source, subject: set[str]) -> list[str]:
     if record.status == "исправлено":
+        if subject and not subject.intersection(memory_terms(record.original)):
+            return []
+        if record.text.isdecimal():
+            # «Не 3, а 4» наследует единицу только у единственного измерения.
+            measurements = _DURATION.findall(record.original)
+            if (
+                len(measurements) == 1
+                and len(re.findall(r"\b\d+\b", record.original)) == 1
+            ):
+                return [record.text + " " + measurements[0][1]]
         return [record.text]
     return [
         line
-        for line in re.split(r"(?<=[.!?])\s+|\n+|,\s+(?:а|зато|но)\s+", record.text)
+        for line in detail_lines(record.text)
         if not subject or subject.intersection(memory_terms(line))
     ]
 
@@ -182,6 +199,15 @@ class RecallEvidence:
         elif revision and revision.closed:
             status = "отменено"
         elif revision and revision.value:
+            if revision.anchor and revision.anchor in detail_lines(text):
+                for line in detail_lines(text):
+                    if line != revision.anchor:
+                        self.add(owner, channel, author, line, at)
+                text = revision.anchor
+                if len(self.sources) >= 40 or (
+                    terms and not terms.intersection(memory_terms(text))
+                ):
+                    return
             value = revision.value
             status = "исправлено"
         self.sources.append(
@@ -201,16 +227,52 @@ class RecallEvidence:
         for item in self.sources:
             key = item.author, item.original.casefold()
             prior = best.get(key)
-            if prior and (
-                prior.status in {"исправлено", "отменено"}
-                or (
-                    item.status not in {"исправлено", "отменено"}
-                    and prior.at >= item.at
-                )
-            ):
+            if prior and _priority(prior) >= _priority(item):
                 continue
             best[key] = item
         return sorted(best.values(), key=lambda i: i.at, reverse=True)
+
+    def add_recent(self, history: Sequence[ConversationTurn]) -> None:
+        """Привязать короткое уточнение без названия темы к предыдущему ходу."""
+        recent: list[ConversationTurn] = []
+        for turn in reversed(history[-4:]):
+            if (
+                turn.proactive
+                or turn.context_closed
+                or turn.scene_before
+                or not turn.scene_direct
+                or turn.outside_roleplay
+                or turn.technical_topic_closed
+                or turn.sender_id not in {None, self.owner}
+            ):
+                break
+            recent.append(turn)
+        recent.reverse()
+        topic = recall_topic(self.question)
+        for index, turn in enumerate(recent, 1):
+            change = Revision()
+            following = recent[index:]
+            revision_note(
+                topic,
+                turn.user_message,
+                ((t.user_message, t.user_at) for t in following),
+                result=change,
+            )
+            self.add(
+                self.owner,
+                "недавний ход",
+                "собеседник",
+                turn.user_message,
+                turn.user_at,
+                change,
+            )
+            self.add(
+                self.owner,
+                "недавний ход",
+                "Дельта",
+                turn.assistant_message,
+                turn.reply_at,
+            )
 
     def context(self) -> str:
         records = self.relevant()
@@ -240,17 +302,6 @@ class RecallEvidence:
         """Проверить узкие точные утверждения в ответе на вопрос о личном прошлом."""
         records = [s for s in self.relevant() if s.status in {"слова", "исправлено"}]
         subject = set(self.subject)
-        direct = [s for s in records if s.author == "собеседник"]
-        corrected = [s for s in direct if s.status == "исправлено"]
-        if corrected:
-            direct = [s for s in direct if s.at >= corrected[0].at]
-        user = [line for s in direct for line in _matching_lines(s, subject)]
-        assistant = [
-            line
-            for s in records
-            if s.author == "Дельта"
-            for line in _matching_lines(s, subject)
-        ]
         parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
         kept = []
         missing = ""
@@ -258,6 +309,21 @@ class RecallEvidence:
             if _UNCERTAIN.search(part):
                 kept.append(part)
                 continue
+            # Уточнение про отпуск не отменяет длительность похода. Проверяем
+            # каждое утверждение только по названному в нём предмету.
+            topic = subject.intersection(memory_terms(part)) or subject
+            direct = []
+            assistant = []
+            for record in records:
+                lines = _matching_lines(record, topic)
+                if record.author == "собеседник" and lines:
+                    direct.append((record, lines))
+                elif record.author == "Дельта":
+                    assistant.extend(lines)
+            cutoff = max(
+                (s.at for s, _ in direct if s.status == "исправлено"), default=0
+            )
+            user = [line for s, lines in direct if s.at >= cutoff for line in lines]
             texts = user
             quotes = re.findall(r'[«“"]([^»”"\n]{3,160})[»”"]', part)
             if quotes and re.search(
@@ -265,11 +331,16 @@ class RecallEvidence:
                 part,
                 re.I,
             ):
-                texts = (
-                    assistant
-                    if re.search(r"\bя (?:тогда )?(?:писал|сказал|говорил)", part, re.I)
-                    else user
-                )
+                if re.search(r"\bя (?:тогда )?(?:писал|сказал|говорил)", part, re.I):
+                    texts = assistant
+                else:
+                    # Единица, унаследованная при короткой поправке, не часть цитаты.
+                    texts = [
+                        line
+                        for s, lines in direct
+                        if s.at >= cutoff
+                        for line in ([s.text] if s.status == "исправлено" else lines)
+                    ]
                 if any(
                     not any(q.casefold() in source.casefold() for source in texts)
                     for q in quotes
@@ -294,6 +365,10 @@ class RecallEvidence:
         if not missing:
             return reply
         return " ".join([*kept, missing]).strip()
+
+
+def _priority(item: Source) -> tuple[bool, float, bool]:
+    return item.status in {"исправлено", "отменено"}, item.at, item.status == "отменено"
 
 
 current_recall: ContextVar[RecallEvidence | None] = ContextVar(

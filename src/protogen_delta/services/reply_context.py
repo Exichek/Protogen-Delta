@@ -884,15 +884,7 @@ class ReplyContextBuilder(ReplyPrompts):
 
         recall = current_recall.get()
         if recall:
-            for turn in tuple(user_state.history)[-4:]:
-                if (
-                    turn.proactive
-                    or turn.context_closed
-                    or turn.sender_id not in {None, user_id}
-                ):
-                    continue
-                recall.add(user_id, "недавний ход", "собеседник", turn.user_message, 0)
-                recall.add(user_id, "недавний ход", "Дельта", turn.assistant_message, 0)
+            recall.add_recent(tuple(user_state.history))
 
         prompt = self._build_prompt(
             user_message=user_message,

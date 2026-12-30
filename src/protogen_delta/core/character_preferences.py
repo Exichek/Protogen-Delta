@@ -42,6 +42,17 @@ def preference_enabled(state: "UserState") -> bool:
 
 
 def preference_request(message: str) -> bool:
+    if re.search(
+        r"\b(?:я (?:люблю|предпочитаю|выбрал[а]?)|мне (?:нравится|нравятся|ближе))\b",
+        message,
+        re.I,
+    ) and not re.search(
+        r"\b(?:ты (?:сам )?(?:любишь|предпочитаешь|выбрал)|"
+        r"тебе (?:самому )?(?:нравится|нравятся|ближе)|а (?:ты|тебе))\b",
+        message,
+        re.I,
+    ):
+        return False
     return bool(
         _ASK.search(message)
         and re.search(
@@ -73,6 +84,12 @@ def preference_choice(message: str, answer: str) -> tuple[str, str] | None:
     ):
         return None
     if not _CHOICE.fullmatch(answer.strip()):
+        return None
+    choice = re.split(
+        r",? (?:потому что|поскольку|за) ", answer, maxsplit=1, flags=re.I
+    )[0]
+    named = preference_domain(choice)
+    if named and named != domain:
         return None
     return domain, answer.strip()
 

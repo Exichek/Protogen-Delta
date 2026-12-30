@@ -9,7 +9,9 @@ from protogen_delta.services.turn_contract import unquoted_control_text
 
 _LISTEN = re.compile(
     r"\b(?:просто (?:выслушай|послушай)|без советов|не давай (?:мне )?советов|"
-    r"не надо (?:меня )?утешать)\b",
+    r"не надо (?:меня )?утешать|(?:не надо|не нужно|не хочу) (?:мне )?советов|"
+    r"просто хочу выговориться|не (?:объясняй|говори|подсказывай|рассказывай),? "
+    r"(?:мне,? )?что (?:мне )?делать)\b",
     re.I,
 )
 _HELP = re.compile(
@@ -42,6 +44,8 @@ def conversation_focus(
     listen = list(_LISTEN.finditer(visible))
     help_ = []
     for match in _HELP.finditer(visible):
+        if any(cue.start() <= match.start() < cue.end() for cue in listen):
+            continue
         prefix = re.split(r"[.!?\n]", visible[: match.start()])[-1]
         if re.search(r"\b(?:потом|позже|затем)\b", prefix, re.I) and not re.search(
             r"\b(?:сейчас|теперь)\b", prefix, re.I

@@ -327,7 +327,7 @@ def build_state_context(
             context.append(
                 "Интерес в накопленном фоне слабый: меньше азартных заявлений и лишних расспросов."
             )
-        elif memory.curiosity >= 0.60:
+        elif memory.curiosity >= 0.60 and not restrained:
             context.append(
                 "Интерес в накопленном фоне выраженный: можно предложить конкретную идею по теме."
             )

@@ -17,7 +17,7 @@ _GENERIC = re.compile(
 )
 _CORRECTION = re.compile(
     r"^(?:(?:нет|точнее|поправка|передумал[а]?)[,!: ]+)?"
-    r"не (?P<old>[\w -]{2,48}?),?\s+а\s+(?P<new>[\w -]{2,64})[.!]?$",
+    r"не (?P<old>\d|[\w -]{2,48}?),?\s+а\s+(?P<new>\d|[\w -]{2,64})[.!]?$",
     re.I,
 )
 _CLOSED = re.compile(
@@ -66,6 +66,16 @@ def retains_revision(text: str) -> bool:
     )
 
 
+def _detail_terms(text: str) -> set[str]:
+    # Полнотекстовый поиск отбрасывает односимвольные слова, включая цифры.
+    # При сравнении поправок «3 часа» и «4 часа» различие обязательно.
+    return set(memory_terms(text)) | set(re.findall(r"\b\d\b", text))
+
+
+def detail_lines(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+|\n+|,\s+(?:а|зато|но)\s+", text)
+
+
 def revision_priority(text: str, prior: str) -> bool:
     """Сохранить связанное уточнение вместе с исходной репликой в прежнем лимите."""
     match = _CORRECTION.fullmatch(text)
@@ -74,8 +84,8 @@ def revision_priority(text: str, prior: str) -> bool:
     if "?" in prior or prior != unquoted_control_text(prior):
         return False
     last = _CORRECTION.fullmatch(prior)
-    terms = set(memory_terms(match["old"]))
-    return bool(terms and terms.issubset(memory_terms(last["new"] if last else prior)))
+    terms = _detail_terms(match["old"])
+    return bool(terms and terms <= _detail_terms(last["new"] if last else prior))
 
 
 @dataclass(slots=True)
@@ -83,6 +93,7 @@ class Revision:
     value: str = ""
     at: float = 0
     closed: bool = False
+    anchor: str = ""
 
 
 def revision_note(
@@ -102,7 +113,7 @@ def revision_note(
     ):
         return ""
     terms = set(recall_terms(topic))
-    current = set(memory_terms(source))
+    current = _detail_terms(source)
     if not current.intersection(terms):
         return ""
     notes = []
@@ -125,10 +136,20 @@ def revision_note(
         match = _CORRECTION.fullmatch(text)
         if not user or not match or len(changes) >= 6:
             break
-        old = set(memory_terms(match["old"]))
+        old = _detail_terms(match["old"])
         if not old or not old.issubset(current):
             break
-        current = set(memory_terms(match["new"]))
+        if not changes:
+            lines = detail_lines(source)
+            if len(lines) > 1:
+                matches = [line for line in lines if old <= _detail_terms(line)]
+                if len(matches) != 1 or not terms.intersection(
+                    _detail_terms(matches[0])
+                ):
+                    break
+                if result is not None:
+                    result.anchor = matches[0]
+        current = _detail_terms(match["new"])
         if result is not None:
             result.value = match["new"]
             result.at = at

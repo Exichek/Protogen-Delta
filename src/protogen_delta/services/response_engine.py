@@ -26,6 +26,7 @@ from protogen_delta.core.conversation_safety import (
 from protogen_delta.core.conversation_threads import clarified_plan
 from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.delta_notes import notes_scope
+from protogen_delta.core.dialogue_repetition import without_repeated_question
 from protogen_delta.core.face_gifs import face_heat, own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
 from protogen_delta.core.habit_feedback import Feedback, Review
@@ -2181,6 +2182,10 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             and not gates.technical_topic
         ):
             reply = clean_repeated_paragraphs(reply)
+            if request.ordinary(gates, analysis) and not analysis.reasoning:
+                reply = without_repeated_question(
+                    reply, user_message, tuple(request.user_state.history), user_id
+                )
         insult_type, mood = analysis.insult_type, analysis.mood
         fact_update = analysis.fact_update
         if (
