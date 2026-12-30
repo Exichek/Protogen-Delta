@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -210,6 +211,19 @@ def test_photo_does_not_start_scene_or_bypass_soft_mode_or_stop() -> None:
         assert not s.roleplay_active and model.chat.await_count == 2
 
     asyncio.run(run())
+
+
+def test_caption_and_scene_survive_a_small_dynamic_budget() -> None:
+    e, _, model, *_ = _create_engine()
+    e._config = replace(e._config, dynamic_state_chars=100)
+    state = e._user_states.get(42)
+    state.roleplay_active = True
+    state.delta_appearance = "Светлая шерсть. " * 90
+    asyncio.run(e.respond(42, CAPTION + " Как тебе фото?", images=(PHOTO,)))
+    prompt = model.chat.await_args.kwargs["system_prompt"]
+    assert "ответь на вопрос в подписи" in prompt
+    assert "продолжи сцену в одной реплике" in prompt
+    assert state.delta_appearance in prompt
 
 
 def test_forwarded_caption_is_not_a_move() -> None:
