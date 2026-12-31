@@ -1,4 +1,4 @@
-"""Положение двух участников. В снимок попадают только значения из словаря."""
+"""Положение двух участников, их обзор, дистанция и переносимые предметы."""
 
 import json
 import re
@@ -6,12 +6,18 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from protogen_delta.core.user_state import ConversationTurn
+from protogen_delta.services import scene_space as space
 from protogen_delta.services.scene_objects import DELTA as DELTA
-from protogen_delta.services.scene_objects import GRIP, HANDS, ITEMS, OWNER, ROOMS
+from protogen_delta.services.scene_objects import GRIP, HANDS, OWNER, ROOMS
 from protogen_delta.services.scene_objects import USER as USER
-from protogen_delta.services.scene_objects import item_action
+from protogen_delta.services.scene_objects import (
+    grip_conflict,
+    grip_for,
+    is_grip,
+    item_action,
+)
 from protogen_delta.services.scene_objects import match_location as _match
-from protogen_delta.services.scene_objects import restore
+from protogen_delta.services.scene_objects import object_word, restore
 from protogen_delta.services.scene_review import draft_conflict
 from protogen_delta.services.turn_contract import unquoted_control_text
 
@@ -72,6 +78,7 @@ _HAND = {
     "на талии партнёра": r"на тво[юе]й? тали[ию]",
 }
 _FIELDS = {
+    "взгляд": set(space.GAZE),
     "поза": set(_POSES),
     "опора": set(_SUPPORT),
     "опора рук": {
@@ -103,7 +110,8 @@ _JOINT = re.compile(
     r"^(?:мы (?:с тобой )?)?(?:(?:оба|вместе|теперь) )?"
     r"(лежим|сидим|стоим|легли|сели|встали|повернулись|перевернулись)"
     r"((?: на (?:левом боку|правом боку|боку?|спин[еу]|животе?|диване?|кроват[ьи]|полу?|столе?))*)"
-    r"(?: с тобой| вместе| вдвоем)?(?: (" + "|".join(ROOMS.values()) + r"))?$"
+    r"(?: с тобой| вместе| вдвоем)?(?: (" + "|".join(ROOMS.values()) + r"))?"
+    r"(?: (рядом|вплотную|спиной друг к другу|спина к спине|лицом друг к другу|лицом к лицу))?$"
 )
 _SKIP = re.compile(
     r"\b(?:если|бы|будто|словно|представь|допустим|возможно|наверное|помнишь|может|хочу|хочешь|"
@@ -129,7 +137,8 @@ _RESET = re.compile(
     r"^(?:давай )?(?:новая сцена|начнем заново|(?:сцену|рп|rp) (?:с нуля|заново)|начинаем с нуля)$"
 )
 _WALK = re.compile(
-    r"\b(?:отхожу|подхожу|перехожу|отошел|отошла|подошел|подошла|перешел|перешла)"
+    r"\b(?:отхожу|подхожу|отходишь|подходишь|отступаю|отступаешь|перехожу|"
+    r"отошел|отошла|подошел|подошла|перешел|перешла)"
     r"(?: к (окну|стене|столу))?\b"
 )
 _RECOVERY = re.compile(
@@ -205,6 +214,7 @@ class Scene:
     def __init__(self, saved: str = "") -> None:
         self.actors: dict[str, dict[str, str]] = {USER: {}, DELTA: {}}
         self.items: dict[str, str] = {}
+        self.distance = ""
         if not saved:
             return
         try:
@@ -214,6 +224,8 @@ class Scene:
         if not isinstance(data, dict):
             return
         self.items = restore(data.get("предметы"))
+        if data.get("дистанция") in (space.FAR, space.NEAR):
+            self.distance = data["дистанция"]
         for actor, facts in self.actors.items():
             raw = data.get(actor)
             if isinstance(raw, dict):
@@ -228,8 +240,14 @@ class Scene:
                         "матрас и подушка",
                     ):
                         self.items.setdefault(name, "на столе")
+                grips = {**GRIP, **{k: grip_for(k) for k in self.items}}
                 for side in HANDS:
-                    for name, grip in GRIP.items():
+                    for name, grip in grips.items():
+                        if (
+                            raw.get(side) == grip
+                            and self.items.get(name) == OWNER[actor]
+                        ):
+                            facts[side] = grip
                         if (
                             facts.get(side) == grip
                             and self.items.setdefault(name, OWNER[actor])
@@ -238,7 +256,9 @@ class Scene:
                             facts.pop(side)
 
     def save(self) -> str:
-        data = dict(self.actors)
+        data: dict[str, object] = dict(self.actors)
+        if self.distance:
+            data["дистанция"] = self.distance
         if self.items:
             data["предметы"] = self.items
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -251,9 +271,17 @@ class Scene:
                 if "партнёра" in facts.get(hand, ""):
                     facts.pop(hand)
 
+    def _relocate(self) -> None:
+        self._separate()
+        self.distance = ""
+        for facts in self.actors.values():
+            facts.pop("ориентация", None)
+            if facts.get("взгляд") != "глаза закрыты":
+                facts.pop("взгляд", None)
+
     def _joint(self, match: re.Match[str], assistant: bool) -> str:
         """Общую позу задаёт собеседник. Одинаковая опора не задаёт направление взгляда."""
-        verb, detail, location = match.groups()
+        verb, detail, location, relation = match.groups()
         room = _match(ROOMS, location) if location else ""
         pose = {
             "лежим": "лежит",
@@ -282,7 +310,7 @@ class Scene:
             if room and facts.get("комната") != room:
                 if assistant:
                     return "Не меняй общую комнату без перехода."
-                self._separate()
+                self._relocate()
                 facts.pop("место", None)
                 facts["комната"] = room
                 facts.pop("опора рук", None)
@@ -310,6 +338,29 @@ class Scene:
                 facts["место"] = place
             elif pose == "стоит":
                 facts.pop("место", None)
+        if relation:
+            if (
+                assistant
+                and self.distance == space.FAR
+                and relation in ("рядом", "вплотную", "лицом к лицу", "спина к спине")
+            ):
+                return "Не сближай персонажей без движения."
+            if relation in ("рядом", "вплотную", "лицом к лицу", "спина к спине"):
+                self.distance = space.NEAR
+            if relation.startswith(("спин", "лицом")):
+                facing = (
+                    "спиной к партнёру"
+                    if relation.startswith("спин")
+                    else "лицом к партнёру"
+                )
+                for facts in self.actors.values():
+                    if facts.get("ориентация") != facing:
+                        if assistant:
+                            return "Не разворачивай собеседника за него."
+                        self._separate()
+                        facts["ориентация"] = facing
+                        if facts.get("взгляд") != "глаза закрыты":
+                            facts.pop("взгляд", None)
         return ""
 
     def _room(self, part: str, assistant: bool) -> str | None:
@@ -353,7 +404,7 @@ class Scene:
         if move or any(
             self.actors[p].get("комната") not in (None, room) for p in affected
         ):
-            self._separate()
+            self._relocate()
         for person in affected:
             facts = self.actors[person]
             if move or facts.get("комната") not in (None, room):
@@ -368,6 +419,7 @@ class Scene:
                     facts.pop(key, None)
             facts["комната"] = room
         if leading:
+            self.distance = space.NEAR
             self.actors[actor]["ведёт"] = (
                 "партнёра за руку" if "за руку" in part else "партнёра за собой"
             )
@@ -407,6 +459,7 @@ class Scene:
                 continue
             if not assistant and _RESET.fullmatch(part):
                 self.items.clear()
+                self.distance = ""
                 for facts in self.actors.values():
                     facts.clear()
                 continue
@@ -417,7 +470,8 @@ class Scene:
             )
             if not subject and re.search(
                 r"\b(?:лежишь|сидишь|стоишь|двигаешься|шевелишься|встаешь|садишься|ложишься|"
-                r"держишь|несешь|поворачиваешься|задаешь темп|подхватываешь темп)\b",
+                r"держишь|несешь|поворачиваешься|задаешь темп|подхватываешь темп|"
+                r"подходишь|отходишь|отступаешь|смотришь|глядишь|отводишь взгляд|закрываешь глаза|открываешь глаза)\b",
                 part,
             ):
                 other = True
@@ -475,10 +529,15 @@ class Scene:
                 if not denied and (
                     pose
                     and pose != facts.get("поза")
-                    or (changed or moving or turned)
+                    or (changed or moving)
                     and facts.get("движение") == "неподвижно"
                     or (direction := _match(_FACING, part))
                     and direction != facts.get("ориентация")
+                    or turned
+                    or space.approaching(part)
+                    or (space.has_distance(part) and self.distance != space.FAR)
+                    or (gaze := _match(space.GAZE, part))
+                    and gaze != facts.get("взгляд")
                 ):
                     conflict = (
                         conflict or "Не меняй позу и движения собеседника за него."
@@ -493,6 +552,51 @@ class Scene:
                     facts.pop("поза", None)
                     facts.pop("опора", None)
                 continue
+            partner = self.actors[USER if actor == DELTA else DELTA]
+            apart = bool(
+                facts.get("комната")
+                and partner.get("комната") not in (None, facts["комната"])
+            )
+            if space.has_distance(part):
+                self._separate()
+                self.distance = space.FAR
+            elif space.approaching(part):
+                if assistant and apart:
+                    return "Сначала перейди в комнату собеседника."
+                if (
+                    assistant
+                    and facts.get("поза") in ("лежит", "сидит", "на коленях")
+                    and _WALK.search(part)
+                ):
+                    return "Прежде чем подойти пешком, встань."
+                self._separate()
+                facts.pop("ориентация", None)
+                if facts.get("взгляд") != "глаза закрыты":
+                    facts.pop("взгляд", None)
+                self.distance = space.NEAR
+                if partner.get("комната"):
+                    facts["комната"] = partner["комната"]
+            if space.behind(part):
+                if assistant and (apart or self.distance == space.FAR):
+                    return "Сначала окажись рядом с собеседником."
+                if (
+                    assistant
+                    and not space.approaching(part)
+                    and partner.get("ориентация") == "лицом к партнёру"
+                ):
+                    return "Ты перед собеседником. Не оказывайся за спиной без перемещения."
+                if partner.get("ориентация") != "спиной к партнёру":
+                    self._separate()
+                    partner["ориентация"] = "спиной к партнёру"
+                    if partner.get("взгляд") != "глаза закрыты":
+                        partner.pop("взгляд", None)
+            if assistant and (busy := grip_conflict(part, facts)):
+                return busy
+            if space.contact(part) or "партнёра" in _match(_HAND, part):
+                if assistant and (apart or self.distance == space.FAR):
+                    return "До собеседника не дотянуться. Учти расстояние и сначала подойди."
+                if self.distance == space.FAR:
+                    self.distance = space.NEAR
             if re.search(r"\bодной (?:рукой|лапой|ладонью)\b", part) and re.search(
                 r"\b(?:ухватываюсь|беру|тянусь|поднимаю|убираю|хватаю|касаюсь|держу)\b",
                 part,
@@ -505,18 +609,6 @@ class Scene:
                 issue := item_action(part, actor, self.actors, self.items, assistant)
             ) is not None:
                 conflict = conflict or issue
-                continue
-            partner = self.actors[USER if actor == DELTA else DELTA]
-            if (
-                assistant
-                and facts.get("комната")
-                and partner.get("комната") not in (None, facts["комната"])
-                and (_match(_CONTACT, part) or "партнёра" in _match(_HAND, part))
-            ):
-                conflict = (
-                    conflict
-                    or "Вы в разных помещениях. Не добавляй контакт на расстоянии."
-                )
                 continue
             if re.search(
                 r"\b(?:веду тебя за руку|тяну тебя за собой|веду тебя за собой)\b", part
@@ -551,7 +643,7 @@ class Scene:
                 )
             )
             if relocated and (destination := _match(_PLACE, part)):
-                self._separate()
+                self._relocate()
                 for field in ("поза", "опора", "опора рук", "движение", "ориентация"):
                     facts.pop(field, None)
                 facts["место"] = destination
@@ -601,6 +693,8 @@ class Scene:
             if turned:
                 self._separate()
                 facts.pop("ориентация", None)
+                if facts.get("взгляд") != "глаза закрыты":
+                    facts.pop("взгляд", None)
                 facts.pop("опора рук", None)
                 if "на бок" in part or "на спину" in part or "на живот" in part:
                     facts.pop("опора", None)
@@ -634,7 +728,7 @@ class Scene:
             ):
                 side = "левая рука" if support_match[1] == "лев" else "правая рука"
                 if support_match[2].startswith("ладон"):
-                    if assistant and facts.get(side) in GRIP.values():
+                    if assistant and is_grip(facts.get(side)):
                         conflict = conflict or "Нельзя опереться занятой ладонью."
                         continue
                     facts.pop(side, None)
@@ -647,7 +741,7 @@ class Scene:
             ):
                 facts["опора рук"] = "на локтях"
             elif re.search(r"\b(?:упираюсь ладонями|опираюсь на ладони)\b", part):
-                if assistant and any(facts.get(h) in GRIP.values() for h in HANDS):
+                if assistant and any(is_grip(facts.get(h)) for h in HANDS):
                     conflict = conflict or "Одна из ладоней занята."
                     continue
                 facts["опора рук"] = "на ладонях"
@@ -659,8 +753,18 @@ class Scene:
                 facing = _match(_FACING, part)
                 if facing and not re.search(r"спиной ко? (?!мне|тебе|партнеру)", part):
                     if facts.get("ориентация") != facing:
+                        if (
+                            assistant
+                            and not (changed or turned)
+                            and facts.get("ориентация")
+                        ):
+                            return "Сначала повернись. Не меняй направление тела без движения."
+                        if facts.get("взгляд") != "глаза закрыты":
+                            facts.pop("взгляд", None)
                         self._separate()
                     facts["ориентация"] = facing
+            if issue := space.sight(part, facts, partner, assistant, apart):
+                return issue
             if facts.get("поза") in ("лежит", "сидит", "на коленях") or re.search(
                 r"\bот (?:шока|испуга|стресса|сна|наркоза|пережитого)\b", part
             ):
@@ -672,6 +776,11 @@ class Scene:
                 self._separate()
             if body and (walk := _WALK.search(part)):
                 self._separate()
+                if not space.approaching(part) and not space.has_distance(part):
+                    far = self.distance == space.FAR
+                    self._relocate()
+                    if far:
+                        self.distance = space.FAR
                 for field in ("место", "движение", "опора", "опора рук"):
                     facts.pop(field, None)
                 if facts.get("поза") != "стоит":
@@ -701,9 +810,7 @@ class Scene:
                 ):
                     target = _match(_HAND, part)
                     if target.startswith("на ") and "партнёра" in target:
-                        if assistant and any(
-                            facts.get(h) in GRIP.values() for h in HANDS
-                        ):
+                        if assistant and any(is_grip(facts.get(h)) for h in HANDS):
                             conflict = (
                                 conflict
                                 or "Обе руки не свободны. Учти, что ты держишь."
@@ -741,7 +848,7 @@ class Scene:
                 ):
                     facts.pop(key, None)
                 elif value := _match(_HAND, part):
-                    if assistant and facts.get(key) in GRIP.values():
+                    if assistant and is_grip(facts.get(key)):
                         conflict = conflict or "Сначала освободи занятую руку."
                     else:
                         facts[key] = value
@@ -785,7 +892,7 @@ class Scene:
                         r"\b(?:возьми|забери|бери|протягиваю тебе|вручаю тебе)\b", part
                     )
                     and not re.search(r"\bне\b", part)
-                    and re.search(rf"\b{ITEMS[item]}\b", part)
+                    and re.search(rf"\b{object_word(item)}\b", part)
                     for part in _clauses(message)
                 )
                 if not allowed:
