@@ -1,4 +1,4 @@
-"""Переносимые предметы и комнаты. Снимок содержит только значения из словарей."""
+"""Переносимые предметы и комнаты. Новую вещь вводит только собеседник."""
 
 import re
 
@@ -64,6 +64,82 @@ _VALID = (
     | {f"{p}, {r}" for p in SURFACES for r in ROOMS}
 )
 
+# У дополнительных вещей сохраняем одну словоформу без фрагментов реплики.
+# Префикс отделяет проверенные имена от неизвестных ключей старых снимков.
+_PREFIX = "вещь: "
+_LIMIT = 5
+_WORD = re.compile(r"[а-я]{3,20}")
+_NOT_PROP = set(
+    "его ему меня тебе тебя себя нас нам вас вам ими им мне мой моя мою мои твою свою "
+    "рука руку руки ладонь ладони лапа лапу лапы запястье плечо лицо голова голову хвост уши ухо нога ногу ноги "
+    "спина шея талия грудь тело локоть колено подбородок шерсть мех дельта персонаж кот пес человек "
+    "пальцы палец спину шею талию бок подбородок нос визор взгляд дыхание паузу слово "
+    "курс темп ритм дистанцию равновесие пример инициативу контроль время внимание "
+    "место рядом выше ниже ближе крепче дальше снова обратно еще одно одну оба все "
+    "ничего так тут это эту тот там давай сцену роль".split()
+)
+_EXTRA_ACTION = re.compile(
+    r"^(?:я )?(?:(?:левой|правой|одной) (?:(?:рукой|лапой|ладонью) )?)?"
+    r"(?:беру|взял[а]?|держу|достаю|перекладываю|подбираю|поднимаю|передаю|отдаю|"
+    r"ставлю|кладу|оставляю|убираю|роняю|отпускаю|несу|забираю) "
+    r"(?:тебе |дельте )?(?:(?:левой|правой|одной) (?:рукой|лапой|ладонью) )?"
+    r"([а-я]{3,20})(?: (?:левой|правой) (?:рукой|лапой|ладонью))?(?: тебе)?$"
+)
+
+
+def _valid_name(name: str) -> bool:
+    return bool(
+        _WORD.fullmatch(name) and name not in _NOT_PROP and not _ITEM.fullmatch(name)
+    )
+
+
+def object_word(item: str) -> str:
+    return ITEMS.get(item, item.removeprefix(_PREFIX))
+
+
+def grip_for(item: str) -> str:
+    return GRIP.get(item, "держит " + item)
+
+
+def is_grip(value: str | None) -> bool:
+    return value in GRIP.values() or bool(
+        value and value.startswith("держит " + _PREFIX)
+    )
+
+
+def _extra_item(part: str, items: dict[str, str], assistant: bool) -> str:
+    names = [name for name in items if name.startswith(_PREFIX)]
+    for name in names:
+        if re.search(rf"\b{object_word(name)}\b", part):
+            return name
+    if (
+        assistant
+        or len(names) >= _LIMIT
+        or not (
+            _PICK.search(part)
+            or _PASS.search(part)
+            or _PLACE.search(part)
+            or _HOLD.search(part)
+            or _DROP.search(part)
+            or _STATIC.search(part)
+        )
+    ):
+        return ""
+    # Снимаем только известные обстоятельства места, без произвольного хвоста.
+    for locations in (ROOMS, SURFACES):
+        if loc := match_location(locations, part):
+            part = re.sub(rf" (?:{locations[loc]})$|^(?:{locations[loc]}) ", "", part)
+            if locations is SURFACES:
+                static = re.fullmatch(
+                    r"(?:лежит|стоит) ([а-я]{3,20})|([а-я]{3,20}) (?:лежит|стоит)", part
+                )
+                if static and _valid_name(word := static[1] or static[2]):
+                    return _PREFIX + word
+    if match := _EXTRA_ACTION.fullmatch(part):
+        if _valid_name(match[1]):
+            return _PREFIX + match[1]
+    return ""
+
 
 def match_location(options: dict[str, str], part: str) -> str:
     return next((k for k, v in options.items() if re.search(rf"\b(?:{v})\b", part)), "")
@@ -72,11 +148,17 @@ def match_location(options: dict[str, str], part: str) -> str:
 def restore(raw: object) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
-    return {
-        k: v
-        for k, v in raw.items()
-        if k in ITEMS and isinstance(v, str) and v in _VALID
-    }
+    result: dict[str, str] = {}
+    extra = 0
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, str) or v not in _VALID:
+            continue
+        if k in ITEMS:
+            result[k] = v
+        elif extra < _LIMIT and k.startswith(_PREFIX) and _valid_name(object_word(k)):
+            result[k] = v
+            extra += 1
+    return result
 
 
 def hand_side(part: str) -> str:
@@ -91,6 +173,25 @@ def hand_side(part: str) -> str:
     if not found:
         found = re.search(r"\b(лев|прав)ой (?=держу|беру|поднимаю|несу|забираю)", part)
     return ("левая рука" if found[1] == "лев" else "правая рука") if found else ""
+
+
+def grip_conflict(part: str, facts: dict[str, str], grip: str = "") -> str:
+    """Без указанной стороны достаточно одной свободной руки."""
+    if not grip and not re.search(
+        r"\b(?:беру|хватаю|держу|сжимаю) (?:тебя за руку|твою (?:левую |правую )?(?:руку|ладонь)|"
+        r"тебя (?:обеими|двумя) руками)\b",
+        part,
+    ):
+        return ""
+    occupied = {h for h in HANDS if is_grip(facts.get(h)) and facts[h] != grip}
+    if len(occupied) == 2:
+        return "Обе руки заняты. Сначала освободи руку."
+    if occupied and (
+        hand_side(part) in occupied
+        or re.search(r"\b(?:обеими|двумя) (?:руками|лапами)\b", part)
+    ):
+        return "Эта рука занята. Сначала освободи её или используй свободную."
+    return ""
 
 
 def item_action(
@@ -111,7 +212,7 @@ def item_action(
     found = _ITEM.search(part)
     if found:
         item = next(k for k, v in ITEMS.items() if found[0] in (k, v))
-    else:
+    elif not (item := _extra_item(part, items, assistant)):
         # После «передаю книгу» можно принять «беру её», но не угадывать
         # предмет при нескольких подходящих вариантах у одного участника.
         pronoun = re.search(r"\b(?:беру|держу|кладу|перекладываю) (ее|его)\b", part)
@@ -120,7 +221,7 @@ def item_action(
         options = [
             k
             for k, v in items.items()
-            if v == OWNER[actor] and k.endswith("а") == (pronoun[1] == "ее")
+            if v == OWNER[actor] and k.endswith(("а", "у", "ю")) == (pronoun[1] == "ее")
         ]
         if len(options) != 1:
             return None
@@ -131,7 +232,7 @@ def item_action(
     pocket = re.search(r"\bв (?:свой )?кармане?\b", part)
     room = match_location(ROOMS, part) or facts.get("комната", "")
     old = items.get(item, "")
-    grip = GRIP[item]
+    grip = grip_for(item)
     side = hand_side(part)
     other_room = bool(room and ", " in old and old.split(", ")[1] != room)
     if _PASS.search(part):
@@ -199,13 +300,8 @@ def item_action(
             return "Предмет в одной руке. Не добавляй вторую без движения."
         if not side and old == location:
             return ""
-        if (
-            side
-            and facts.get(side) in GRIP.values()
-            and facts[side] != grip
-            and assistant
-        ):
-            return "Эта рука занята. Сначала освободи её или используй свободную."
+        if assistant and (issue := grip_conflict(part, facts, grip)):
+            return issue
         if (
             assistant
             and not _PICK.search(part)
