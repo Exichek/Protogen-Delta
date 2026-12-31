@@ -70,6 +70,26 @@ _MOTIFS = {
 }
 
 
+def _repeated_edges(texts: list[str]) -> list[str]:
+    # Сравниваем только внутри одного канала: речь и ремарка могут начинаться по-разному.
+    result = []
+    for action in (True, False):
+        samples = []
+        for text in texts:
+            parts = re.findall(r"(?<!\*)\*([^*\n]+)\*(?!\*)", text)
+            body = " ".join(parts) if action else re.sub(r"\*[^*\n]+\*", " ", text)
+            words = re.findall(r"[а-яa-z]+", body.replace("ё", "е"))
+            if len(words) >= 3:
+                samples.append(words)
+        if len(samples) < 2:
+            continue
+        for sl, label in ((slice(0, 2), "начало"), (slice(-3, None), "окончание")):
+            edges = [tuple(s[sl]) for s in samples]
+            if len(set(edges)) < len(edges):
+                result.append(label + (" ремарки" if action else " реплики"))
+    return result
+
+
 def variation_hint(recent: Sequence[ConversationTurn]) -> str:
     """Считать разные ответы, а не число упоминаний в одной реплике."""
     texts = [
@@ -80,6 +100,7 @@ def variation_hint(recent: Sequence[ConversationTurn]) -> str:
         for label, pattern in _MOTIFS.items()
         if sum(bool(re.search(pattern, text)) for text in texts) >= 2
     ]
+    repeated.extend(_repeated_edges(texts))
     if not repeated:
         return ""
     return (
