@@ -148,6 +148,7 @@ from protogen_delta.services.reply_models import (
     _ReplyGates,
     _ReplyInput,
 )
+from protogen_delta.services.reply_proofreading import proofread
 from protogen_delta.services.reply_supplements import ReplySupplements
 from protogen_delta.services.scene_continuity import (
     align_self_reference,
@@ -594,6 +595,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 state.roleplay_configuration,
                 state.roleplay_user_gender or state.user_gender,
             )
+        reply = proofread(reply, base_appearance=not state.delta_appearance)
         latest = origin is None or origin.current is None or await origin.current()
         if latest and self._memory is not None and not is_rp:
             if self._memory.facts is not None:
@@ -1465,6 +1467,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 images=request.images,
                 base_appearance=not bool(user_state.delta_appearance),
             )
+        if not (
+            gates.technical_topic
+            or request.attachment_text
+            or request.model_message_override
+        ):
+            result = proofread(result, base_appearance=not user_state.delta_appearance)
         if recall:
             result = recall.check(result)
         prepared = await self._postprocess_reply(request, gates, analysis, result)
@@ -1487,6 +1495,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         images: Sequence[ImageInput] = (),
     ) -> str:
         """Проверить и первый ответ, и правку по снимку на момент реплики."""
+        reply = proofread(reply, base_appearance=base_appearance)
         scene.observe(message)
         conflict = scene.conflict(reply, message, base_appearance=base_appearance)
         if not conflict:
@@ -1500,38 +1509,70 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 tool_names=(),
                 images=images,
             )
+            corrected = proofread(corrected, base_appearance=base_appearance)
             if corrected.strip() and not scene.conflict(
                 corrected, message, base_appearance=base_appearance
             ):
-                return corrected
+                # Если ошибка в одной ремарке, не принимать заодно новую речь модели.
+                action = r"(?<!\*)\*[^*\n]+\*(?!\*)"
+                if re.fullmatch(action, reply.strip()):
+                    return corrected
+                bad = [
+                    m
+                    for m in re.finditer(action, reply)
+                    if scene.conflict(m[0], message, base_appearance=base_appearance)
+                ]
+                replacements = [m[0] for m in re.finditer(action, corrected)]
+                if len(bad) == len(replacements) == 1:
+                    start, end = bad[0].span()
+                    merged = reply[:start] + replacements[0] + reply[end:]
+                    if not scene.conflict(
+                        merged, message, base_appearance=base_appearance
+                    ):
+                        return merged
+                if not bad and not re.search(action, reply):
+                    # В неразмеченном тексте сохраняем все самостоятельные предложения.
+                    sentences = r"[^.!?\n]+[.!?]*"
+                    invalid = [
+                        m
+                        for m in re.finditer(sentences, reply)
+                        if scene.conflict(
+                            m[0], message, base_appearance=base_appearance
+                        )
+                    ]
+                    if len(invalid) == 1:
+                        start, end = invalid[0].span()
+                        if not (reply[:start] + reply[end:]).strip():
+                            return corrected
+                        fragment = invalid[0].group()
+                        start += len(fragment) - len(fragment.lstrip())
+                        patch = re.match(sentences, corrected.strip())
+                        if patch and not patch[0].count("*") % 2:
+                            merged = reply[:start] + patch[0] + reply[end:]
+                            if not scene.conflict(
+                                merged, message, base_appearance=base_appearance
+                            ):
+                                return merged
         except DeepSeekError, LlmBudgetError:
             logger.warning("Повторная сверка сцены недоступна")
-        if conflict == FACE_CONFLICT:
-            # Убираем лишь отдельную ошибочную ремарку, не дописывая реплику за модель.
-            speech = re.sub(
-                r"(?<!\*)\*[^*\n]+\*(?!\*)",
-                lambda m: (
-                    ""
-                    if scene.conflict(m[0], message, base_appearance=base_appearance)
-                    == FACE_CONFLICT
-                    else m[0]
-                ),
-                reply,
-            ).strip()
-            if speech and not scene.conflict(
-                speech, message, base_appearance=base_appearance
-            ):
-                return speech
-            return "Погоди, дай мне секунду."
-        # После двух неудачных ремарок оставляем собственную речь модели,
-        # только если она сама по себе согласуется с текущей сценой.
-        speech = re.sub(r"(?<!\*)\*[^*\n]+\*(?!\*)", "", reply).strip()
+        # Удаляем только конфликтные ремарки, не трогаем независимые жесты и речь.
+        speech = re.sub(
+            r"(?<!\*)\*[^*\n]+\*(?!\*)",
+            lambda m: (
+                ""
+                if scene.conflict(m[0], message, base_appearance=base_appearance)
+                else m[0]
+            ),
+            reply,
+        ).strip()
         if (
             speech
             and speech != reply
             and not scene.conflict(speech, message, base_appearance=base_appearance)
         ):
             return speech
+        if conflict == FACE_CONFLICT:
+            return "Погоди, дай мне секунду."
         question = "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
         if any(t.assistant_message == question for t in history[-3:]):
             return "Понял, не буду додумывать за тебя. Дай мне секунду."

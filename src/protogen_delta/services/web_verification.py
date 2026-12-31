@@ -10,10 +10,7 @@ from typing import Any
 from protogen_delta.core.tool_markup import contains_unquoted_tool_markup
 from protogen_delta.services.page_quality import page_is_placeholder
 
-UNVERIFIED_WEB_REPLY = (
-    "Не удалось достаточно надёжно подтвердить ответ по прочитанным источникам. "
-    "Не буду выдавать предположение за проверенный факт."
-)
+UNVERIFIED_WEB_REPLY = "Я не смог это проверить. Не хочу гадать."
 
 
 def _normalized(text: str) -> str:

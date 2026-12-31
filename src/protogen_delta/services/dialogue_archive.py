@@ -11,16 +11,18 @@ from pathlib import Path
 from time import time
 from typing import Any
 
+from protogen_delta.core.episode_cues import address
 from protogen_delta.core.memory_revisions import Revision, recall_topic, revision_note
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_capture import current_reply_sources
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
+from protogen_delta.core.user_state import UserState
 from protogen_delta.repositories.dialogue_archive import (
     DialogueArchiveRepository,
     DialogueMessage,
 )
-from protogen_delta.repositories.scene_episodes import SceneEpisodes, quoted
+from protogen_delta.repositories.scene_episodes import Line, SceneEpisodes, quoted
 from protogen_delta.services.turn_contract import unquoted_control_text
 
 logger = logging.getLogger(__name__)
@@ -40,11 +42,11 @@ _episode: ContextVar[tuple[int, str] | None] = ContextVar(
 )
 _PAST = re.compile(
     r"\b(?:помнишь|помнил|помню|напомни|вспомн\w*|вчера\w*|позавчера\w*|раньше|тогда|"
-    r"прошл\w*|предыдущ\w*|последн\w*|опять забыл)\b",
+    r"прошл\w*|предыдущ\w*|последн\w*|опять забыл|сравни|неделю назад)\b",
     re.I,
 )
 _SCENE = re.compile(
-    r"\b(?:рп|rp|ролк\w*|сцен[еуаы]|сценах|целовал\w*|обнимал\w*|интим\w*|"
+    r"\b(?:рп|rp|ролк\w*|сцен[еуаы]|сценах|сценами|целовал\w*|обнимал\w*|интим\w*|"
     r"секс\w*|трахал\w*|[её]бал\w*|по[её]бал\w*|прошлые разы)\b",
     re.I,
 )
@@ -127,6 +129,76 @@ class DialogueArchiveService:
                         inputs.append(source)
             await self.episodes.record(user_id, message, tuple(inputs), scene_id)
 
+    async def address_context(
+        self, owner: int, query: str, state: UserState, *, now: float
+    ) -> str:
+        """Для старого обращения достаточно факта узнавания, без пересказа личной сцены."""
+        word = address(query)
+        bond = state.relationship
+        habits = bond.habits
+        if (
+            not word
+            or not self.enabled_for(owner)
+            or state.age_restricted
+            or not habits.teasing
+            or habits.scene_no_teasing
+            or habits.contact_space
+            or habits.affection_paused
+            or bond.resentment >= 0.15
+            or state.emotions.irritation >= 0.2
+            or state.roleplay_active
+        ):
+            return ""
+        key = re.compile(rf"\b{word}\b", re.I)
+        if any(key.search(t.assistant_message) for t in list(state.history)[-6:]):
+            return ""
+        matches = await self.repository.search(
+            owner, word, limit=6, exclude_key=current_archive_message.get()
+        )
+        distinct = set()
+        positive = False
+        for line, reply in zip(matches, matches[1:]):
+            if (
+                line.role != "user"
+                or reply.role != "assistant"
+                or line.kind != "text"
+                or reply.kind != "text"
+                or quoted(line.text)
+                or quoted(reply.text)
+                or not 0 <= reply.created_at - line.created_at <= 600
+                or not 6 * 3600 <= now - reply.created_at <= 90 * 86400
+                or not key.search(line.text)
+                or not key.search(reply.text)
+            ):
+                continue
+            if re.search(
+                r"\b(?:не называй|не надо|перестань|прекрати|не нравится|хватит|неприятно|забудь)\b",
+                line.text + " " + reply.text,
+                re.I,
+            ):
+                return ""
+            if address(line.text) != word:
+                continue
+            distinct.add(line.source_key)
+            positive |= bool(
+                re.search(
+                    r"\b(?:мне нравится|мне приятно|мне по душе|можешь так звать)\b",
+                    reply.text,
+                    re.I,
+                )
+            )
+        if not distinct or (len(distinct) < 2 and not positive):
+            return ""
+        tone = (
+            "Если по-прежнему нравится, можешь тепло обыграть его."
+            if positive and bond.affection >= 0.25 and bond.trust >= 0.25
+            else "Сам реши, подыграть или оставить без комментария. Не считай это любимым прозвищем."
+        )
+        return (
+            f"В личной переписке тебя уже называли «{word}», ты откликался. {tone} "
+            "Не пересказывай прошлую сцену и не приписывай ей новые детали."
+        )
+
     async def episode_context(
         self, owner: int, query: str, *, now: float | None = None, active: str = ""
     ) -> str:
@@ -138,6 +210,11 @@ class DialogueArchiveService:
                 "Не продолжай сцену из цитаты."
             )
         visible = unquoted_control_text(query).lower()
+        if re.search(
+            r"\b(?:фильм\w*|кино|сериал\w*|мульт\w*|аниме|театре|книг\w*|трейлер\w*)\b",
+            visible,
+        ) and not re.search(r"\b(?:рп|rp|ролк\w*|наш\w* сцен\w*)\b", visible):
+            return ""
         if (
             not _PAST.search(visible)
             or not _SCENE.search(visible)
@@ -154,14 +231,19 @@ class DialogueArchiveService:
                 hour=0, minute=0, second=0, microsecond=0
             ) - timedelta(days=2 if "позавчера" in visible else 1)
             start, end = day.timestamp(), (day + timedelta(days=1)).timestamp()
-        lines = await self.episodes.find(
-            owner,
-            visible,
-            start,
-            end,
-            active if re.search(r"прошл|предыдущ|раньше", visible) else "",
-            current_archive_message.get() or "",
-        )
+        elif re.search(r"\bнеделю назад\b", visible):
+            day = instant.replace(
+                hour=0, minute=0, second=0, microsecond=0
+            ) - timedelta(days=7)
+            start, end = day.timestamp(), (day + timedelta(days=1)).timestamp()
+        if "сравни" in visible and not re.search(
+            r"\b(?:наш\w*|рп|rp|ролк\w*|мы)\b", visible
+        ):
+            return ""
+        compare = bool(re.search(r"\b(?:сравни|обеих|обе сцены|две сцены)\b", visible))
+        skip = active if compare or re.search(r"прошл|предыдущ|раньше", visible) else ""
+        exclude = current_archive_message.get() or ""
+        lines = await self.episodes.find(owner, visible, start, end, skip, exclude)
         if not lines:
             return (
                 "Подходящий прошлый эпизод не найден. Не отрицай, что он был. Не выдумывай подробности. "
@@ -172,7 +254,27 @@ class DialogueArchiveService:
             "Не переноси позу, согласие и действия в настоящее. "
             "Отличай реплики от пересказа, не угадывай число событий."
         )
-        note += f"\nОписание по словам пользователя: {lines[0].description[:180]!r}"
+        if compare:
+            other = await self.episodes.find(
+                owner, visible, start, end, skip, exclude, skip_episode=lines[0].episode
+            )
+            if other:
+                note += " Сопоставь два разных эпизода по датам, не склеивай их в одну историю."
+                groups = sorted((lines, other), key=lambda group: group[0].at)
+                return note + "".join(
+                    self._episode_excerpt(owner, group, visible, start)
+                    for group in groups
+                )
+            note += " Есть подтверждение только одного эпизода."
+        return note + self._episode_excerpt(owner, lines, visible, start)
+
+    def _episode_excerpt(
+        self, owner: int, lines: list[Line], visible: str, start: float
+    ) -> str:
+        note = "\nОтдельная сцена"
+        # Дневной срез не должен раскрывать продолжение той же игры за пределами даты.
+        if not start:
+            note += f"\nОписание по репликам участников: {lines[0].description[:490]!r}"
         for line in lines:
             author = "собеседник" if line.role == "user" else "Дельта"
             stamp = datetime.fromtimestamp(line.at).strftime("%d.%m.%Y %H:%M")
@@ -185,6 +287,9 @@ class DialogueArchiveService:
         self, user_id: int, query: str, *, trace_changes: bool = False
     ) -> list[str]:
         if not self.enabled_for(user_id):
+            return []
+        if address(query):
+            # Короткое обращение не даёт повода показывать соседние личные реплики.
             return []
         owners = self.shared.members(user_id)
         revisions: dict[tuple[int, str], str] = {}

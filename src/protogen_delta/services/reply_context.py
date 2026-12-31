@@ -451,6 +451,20 @@ class ReplyContextBuilder(ReplyPrompts):
                             user_message,
                             active=user_state.active_scene_id,
                         )
+                        if (
+                            ordinary
+                            and not episode
+                            and not analysis.restrained
+                            and not SERIOUS_TONE.search(user_message)
+                        ):
+                            episode = (
+                                await self._memory.dialogue_archive.address_context(
+                                    user_id,
+                                    user_message,
+                                    effective_state,
+                                    now=self._user_states.wall_clock(),
+                                )
+                            )
                         if episode:
                             # При урезании бюджета сохраняется конец списка.
                             memory_context.append(episode)

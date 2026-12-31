@@ -48,6 +48,7 @@ from protogen_delta.services.source_study import (
     current_source_study,
 )
 from protogen_delta.services.tools import ToolExecutor, get_current_time
+from protogen_delta.services.turn_contract import unquoted_control_text
 from protogen_delta.services.web_images import (
     remember_web_image_sources,
     web_image_delivery_complete,
@@ -156,7 +157,7 @@ def _forced_web_tool(user_message: str, available: set[str]) -> str | None:
     if "fetch_web_page" in available and _URL_RE.search(user_message):
         return "fetch_web_page"
     if "web_search" in available and (
-        _WEB_REQUEST_RE.search(user_message)
+        _WEB_REQUEST_RE.search(unquoted_control_text(user_message))
         or (
             "web_search" in PromptComposer.select_tools(user_message)
             and not re.search(
