@@ -80,7 +80,7 @@ def test_persistent_scopes_preserve_private_data_without_copying_it(
                 assert group.roleplay_configuration == "male"
                 assert group.roleplay_fetishes == ()
                 assert group.emotions.warmth == group.relationship.trust == 0
-                assert group.content_mode == ("adult" if user == 1 else "unselected")
+                assert group.content_mode == "adult"
                 group.roleplay_character = description
                 group.roleplay_active = True
                 group.delta_appearance = description
@@ -104,7 +104,7 @@ def test_persistent_scopes_preserve_private_data_without_copying_it(
                 assert group.roleplay_fetishes == (description,)
                 assert group.emotions.warmth == 0.2
                 assert group.relationship.trust == 0.3
-                assert group.content_mode == ("adult" if user == 1 else "unselected")
+                assert group.content_mode == "adult"
         async with restored.use(1) as private:
             assert private.roleplay_active
             assert private.roleplay_character == "PRIVATE_CHARACTER"
@@ -248,7 +248,7 @@ def test_full_reset_waits_for_group_delivery_and_deletes_unloaded_scopes(
         async with _store(tmp_path).use_conversation(1, -20) as fresh:
             assert not fresh.roleplay_active
             assert fresh.delta_appearance == ""
-            assert fresh.content_mode == "unselected"
+            assert fresh.content_mode == "adult"
 
     asyncio.run(scenario())
 

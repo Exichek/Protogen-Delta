@@ -749,7 +749,7 @@ def test_scene_details_survive_restart_and_reset(tmp_path: Path) -> None:
             assert cleared.roleplay_preferences == ""
             assert cleared.roleplay_boundaries == ""
             assert cleared.delta_appearance == ""
-            assert cleared.content_mode == "unselected"
+            assert cleared.content_mode == "adult"
             assert cleared.relationship.trust == 0.0
 
     asyncio.run(run())

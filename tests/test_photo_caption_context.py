@@ -26,6 +26,28 @@ PHOTO = ImageInput(JPEG_DATA, "image/jpeg", "фотографию")
 CAPTION = "Конечно да, кладу тебе на спину руки, прижимаюсь к тебе."
 
 
+def test_stopped_scene_stays_closed_on_photo_caption() -> None:
+    async def run() -> None:
+        engine, _, model, *_ = _create_engine()
+        state = engine._user_states.get(42)
+        state.roleplay_active = True
+        await engine.respond(42, "Стоп рп))")
+        model.chat.side_effect = [
+            "*Сажусь рядом.* Смотри! *Обнимаю тебя.*",
+            "Ха, прямо мы с тобой в походе!",
+        ]
+        result = await engine.respond(
+            42, "Это мы с тобой на привале :3", images=(PHOTO,)
+        )
+        assert "походе" in result and not state.roleplay_active
+        assert model.chat.await_count == 2
+        assert model.chat.await_args.kwargs["images"] == (PHOTO,)
+        assert model.chat.await_args.kwargs["tool_names"] == ()
+        assert "Сажусь" not in state.history[-1].assistant_message
+
+    asyncio.run(run())
+
+
 def test_telegram_photo_and_caption_are_one_scene_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -206,7 +228,7 @@ def test_photo_does_not_start_scene_or_bypass_soft_mode_or_stop() -> None:
         s.content_mode = "soft"
         await e.respond(42, CAPTION, images=(PHOTO,))
         assert s.emotions.arousal == 0
-        assert "выбрал мягкий режим" in model.chat.await_args.kwargs["system_prompt"]
+        assert "действует мягкий режим" in model.chat.await_args.kwargs["system_prompt"]
         await e.respond(42, "Всё, стоп рп", images=(PHOTO,))
         assert not s.roleplay_active and model.chat.await_count == 2
 

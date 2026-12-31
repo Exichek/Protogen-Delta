@@ -56,6 +56,7 @@ from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.core.roleplay import (
     has_roleplay_intent,
     has_scene_action,
+    roleplay_actions,
     scene_character,
     scene_configuration,
     split_roleplay_stop,
@@ -66,6 +67,7 @@ from protogen_delta.core.state import BotState
 from protogen_delta.core.teasing import teasing_rule
 from protogen_delta.core.telegram_feedback import TelegramFeedback
 from protogen_delta.core.user_state import (
+    ContentMode,
     ConversationTurn,
     StateKey,
     UserState,
@@ -538,7 +540,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             state_context=context,
             memory_context=[],
             scene_context=scene_context,
-            allow_profanity=state.roleplay_allow_profanity,
+            allow_profanity=True,
             content_mode="adult" if adult_allowed else "soft",
             adult_context=adult_allowed
             and (
@@ -1182,12 +1184,13 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         user_id: int,
         *,
         cleanup: Callable[[], Awaitable[None]] | None = None,
-    ) -> None:
-        """Полностью забыть состояние конкретного пользователя."""
+    ) -> ContentMode:
+        """Сбросить состояние и вернуть фактический доступ для меню."""
         if self.supplements is not None:
             self.supplements.cancel(user_id)
         await self._user_states.reset_user(user_id, cleanup=cleanup)
         self._recent_visuals.forget(user_id)
+        return self._user_states.get(user_id).content_mode
 
     async def disable_roleplay(
         self,
@@ -1383,6 +1386,34 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             )
         if isinstance(result, PreparedReply):
             return result
+        if (
+            request.images
+            and not user_state.roleplay_active
+            and not gates.is_rp
+            and not request.model_message_override
+            and not request.outgoing
+            and not request.attachment_text
+            and len(roleplay_actions(result)) >= 2
+            and any(describes_action(a) for a in roleplay_actions(result))
+        ):
+            # Подпись к фото после остановки не должна превращаться в отыгрыш.
+            try:
+                plain = await self._deepseek.chat(
+                    system_prompt=context.prompt
+                    + "\nОтветь на подпись и фото как в обычной переписке, без отыгрыша действий.",
+                    user_message=gates.user_message,
+                    history=context.history.recent,
+                    tool_names=(),
+                    images=request.images,
+                )
+            except DeepSeekError, LlmBudgetError:
+                plain = ""
+            if not plain.strip() or has_scene_action(plain):
+                return PreparedReply(
+                    "Не получилось ответить на фото без отыгрыша. Сцена выключена.",
+                    error=True,
+                )
+            result = plain
         if (
             gates.is_rp
             and (not request.images or gates.scene_caption)

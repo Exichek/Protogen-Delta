@@ -188,9 +188,9 @@ def test_saved_filter_is_enforced_even_if_provider_ignores_it(
         client = _Client(
             [_post(1), _post(2, "mp4"), _post(3), replace(_post(4), rating="e")]
         )
-        router = handler.create_e621_router(
-            cast(E621Client, client), history, UserStateStore()
-        )
+        states = UserStateStore()
+        states.get(7).age_restricted = True
+        router = handler.create_e621_router(cast(E621Client, client), history, states)
         message, raw = _message()
         await _call_message(router, 0, message)
         assert await history.seen_ids(7) == ids

@@ -88,7 +88,8 @@ def append_visual_reply_context(
         if not is_rp:
             state_context.append(
                 "Сейчас RP не активен: при реакции на изображение не добавляй "
-                "сценические действия в звёздочках."
+                "сценические действия в звёздочках. Даже подпись «это мы» описывает "
+                "картинку и не возобновляет прошлую сцену."
             )
         if any("стикер" in image.label for image in images):
             state_context.append(

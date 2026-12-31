@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 def commands_for_mode(mode: ContentMode = "unselected") -> list[BotCommand]:
-    """Показать общую коллекцию только подтвердившим совершеннолетие."""
+    """Показать общую коллекцию только при доступе к 18+."""
     commands = [
         BotCommand(command="start", description="🚀 Познакомиться с Дельтой"),
         BotCommand(command="funcs", description="📋 Все функции и команды"),
@@ -34,7 +34,7 @@ def commands_for_mode(mode: ContentMode = "unselected") -> list[BotCommand]:
         BotCommand(command="menu", description="⚙️ Панель возможностей"),
         BotCommand(command="e6", description="🔎 Поиск артов e621 по тегам"),
         BotCommand(command="rp", description="🎭 Управление RP — /rp off"),
-        BotCommand(command="adult", description="🔞 Выбрать возрастной режим"),
+        BotCommand(command="adult", description="🔞 Проверить доступ к 18+"),
         BotCommand(command="id", description="🪪 Узнать Telegram ID"),
         BotCommand(
             command="download", description="📥 Скачать публичное видео или GIF"

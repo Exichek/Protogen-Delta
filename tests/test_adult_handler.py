@@ -10,7 +10,6 @@ from aiogram.types import CallbackQuery, Message
 from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.handlers.adult import (
     ADULT_ENABLED_TEXT,
-    AGE_PROMPT_TEXT,
     FOREIGN_CALLBACK_TEXT,
     SOFT_ENABLED_TEXT,
     create_adult_router,
@@ -56,8 +55,8 @@ async def _call_callback_handler(router: Router, callback: CallbackQuery) -> Non
     await router.callback_query.handlers[0].callback(callback)
 
 
-def test_adult_command_shows_current_mode_and_keyboard() -> None:
-    """Команда должна объяснить режим и показать обе кнопки выбора."""
+def test_adult_command_shows_status_without_keyboard() -> None:
+    """Статус не должен повторно запрашивать возраст."""
     states = UserStateStore()
     router = create_adult_router(states)
     message, answer = _create_message()
@@ -66,16 +65,8 @@ def test_adult_command_shows_current_mode_and_keyboard() -> None:
 
     call = answer.await_args
     assert call is not None
-    assert call.args == (f"Текущий режим: ещё не выбран.\n\n{AGE_PROMPT_TEXT}",)
-    buttons = call.kwargs["reply_markup"].inline_keyboard[0]
-    assert [button.text for button in buttons] == [
-        "🔞 Мне есть 18",
-        "🍓 Мне нет 18",
-    ]
-    assert [button.callback_data for button in buttons] == [
-        f"adult:adult:{TEST_USER_ID}",
-        f"adult:soft:{TEST_USER_ID}",
-    ]
+    assert call.args == (ADULT_ENABLED_TEXT,)
+    assert "reply_markup" not in call.kwargs
 
 
 def test_adult_command_ignores_message_without_user() -> None:
@@ -126,7 +117,7 @@ def test_adult_callback_rejects_other_user() -> None:
 
     asyncio.run(_call_callback_handler(router, callback))
 
-    assert states.get(TEST_USER_ID).content_mode == "unselected"
+    assert states.get(TEST_USER_ID).content_mode == "adult"
     edit_text.assert_not_awaited()
     answer.assert_awaited_once_with(FOREIGN_CALLBACK_TEXT, show_alert=True)
 
@@ -139,6 +130,6 @@ def test_adult_callback_ignores_malformed_data() -> None:
 
     asyncio.run(_call_callback_handler(router, callback))
 
-    assert states.get(TEST_USER_ID).content_mode == "unselected"
+    assert states.get(TEST_USER_ID).content_mode == "adult"
     edit_text.assert_not_awaited()
     answer.assert_awaited_once_with()

@@ -19,13 +19,13 @@ async function main(){
           if(window.deferred)await new Promise(resolve=>window.resolveSave=resolve);
           Object.assign(window.profile,body);
         }
-        if(options.method==='DELETE')window.profile.roleplay_allow_profanity=false;
+        if(options.method==='DELETE')window.profile.roleplay_active=false;
         return {ok:true,json:async()=>structuredClone(window.profile)};
       };
     </script>`;
     await page.setContent(html.replace(/<script src="https:\/\/telegram.org[^>]+><\/script>/,setup));
     await page.waitForFunction(()=>document.querySelector('#hello').textContent.includes('42'));
-    const checkbox=page.locator('#rp-allow-profanity');assert(!(await checkbox.isChecked()));checks++;
+    assert.equal(await page.locator('#rp-allow-profanity,#content-mode').count(),0);checks++;
     await page.locator('#user-gender').selectOption('male');
     await page.locator('#rp-user-gender').selectOption('female');
     await page.waitForFunction(()=>window.profile.user_gender==='male' && window.profile.roleplay_user_gender==='female');
@@ -36,23 +36,27 @@ async function main(){
     assert.equal(await page.locator('#user-gender').inputValue(),'male');
     assert.equal(await page.locator('#rp-user-gender').inputValue(),'female');
     await page.locator('#configuration').selectOption('male');checks++;
-    await checkbox.check();await page.evaluate(()=>{window.failure=true;});await page.locator('#save').click();
+    await page.locator('#preferences').fill('черновик');await page.evaluate(()=>{window.failure=true;});await page.locator('#save').click();
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Сохранение не удалось'));
-    assert(await checkbox.isChecked());assert.equal(await page.evaluate(()=>window.calls.at(-1).body.roleplay_allow_profanity),true);checks++;
+    assert.equal(await page.locator('#preferences').inputValue(),'черновик');assert(!await page.evaluate(()=>window.calls.some(x=>x.body && ('roleplay_allow_profanity' in x.body || 'content_mode' in x.body))));checks++;
     await page.evaluate(()=>{window.failure=false;window.deferred=true;});await page.locator('#save').click();
-    await page.waitForFunction(()=>Boolean(window.resolveSave));assert(await checkbox.isDisabled());checks++;
+    await page.waitForFunction(()=>Boolean(window.resolveSave));assert(await page.locator('#clear-rp').isDisabled());assert(await page.locator('#preferences').isDisabled());checks++;
     await page.evaluate(()=>{window.deferred=false;window.resolveSave();});await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено.');
-    assert(await checkbox.isChecked());assert(await checkbox.isEnabled());checks++;
+    assert(await page.locator('#clear-rp').isEnabled());checks++;
     assert.equal(await page.locator('#user-gender').inputValue(),'male');
     assert.equal(await page.locator('#rp-user-gender').inputValue(),'female');
     assert.equal(await page.evaluate(()=>window.profile.user_gender),'male');
     assert.equal(await page.evaluate(()=>window.profile.roleplay_user_gender),'female');checks++;
-    await page.evaluate(async()=>{document.querySelector('#rp-allow-profanity').checked=false;render(await api());});assert(await checkbox.isChecked());checks++;
-    await checkbox.uncheck();await page.locator('#save').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено.');
-    assert(!(await checkbox.isChecked()));assert.equal(await page.evaluate(()=>window.calls.at(-1).body.roleplay_allow_profanity),false);checks++;
-    await checkbox.check();await page.locator('#save').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено.');
+    await page.locator('#preferences').fill('новый черновик');
+    await page.evaluate(()=>{window.profile.roleplay_active=true;document.dispatchEvent(new Event('visibilitychange'));});
+    await page.waitForFunction(()=>document.querySelector('#rp-state').textContent==='Активна');
+    assert.equal(await page.locator('#preferences').inputValue(),'новый черновик');checks++;
+    await page.evaluate(()=>{window.profile.roleplay_active=false;});
+    await page.locator('#tab-rp').click();
+    await page.waitForFunction(()=>document.querySelector('#rp-state').textContent==='Выключена');
+    assert.equal(await page.locator('#preferences').inputValue(),'новый черновик');checks++;
     await page.locator('#clear-rp').click();await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('очищен'));
-    assert(!(await checkbox.isChecked()));checks++;
+    assert.equal(await page.locator("#rp-state").innerText(),"Выключена");checks++;
     for(const width of [320,430,720,1280]){await page.setViewportSize({width,height:800});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));checks++;}
     assert.equal(errors.length,0,errors.join('\n'));console.log(JSON.stringify({checks,page_errors:0,external_requests:0,real_model_calls:0}));
   }finally{await browser.close();}

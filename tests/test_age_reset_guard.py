@@ -10,12 +10,35 @@ from test_adult_handler import _create_callback
 from test_response_engine import _create_engine
 
 from protogen_delta.core.user_state import (
+    ContentMode,
     EmotionalState,
     RelationshipState,
     UserStateStore,
 )
 from protogen_delta.handlers.adult import AGE_RESTRICTED_TEXT, create_adult_router
 from protogen_delta.repositories.user_state import UserStateRepository
+
+
+@pytest.mark.parametrize("old_mode", ["unselected", "soft", "adult"])
+def test_default_for_unrestricted_profiles_survives_restart_and_reset(
+    tmp_path: Path, old_mode: ContentMode
+) -> None:
+    async def run() -> None:
+        store = UserStateStore(persistence=UserStateRepository(tmp_path))
+        async with store.use(42) as state:
+            assert state.content_mode == "adult"
+            state.content_mode = old_mode
+            state.roleplay_preferences = "Тихие прогулки"
+        restored = UserStateStore(persistence=UserStateRepository(tmp_path))
+        async with restored.use(42) as state:
+            assert state.content_mode == "adult"
+            assert state.roleplay_preferences == "Тихие прогулки"
+            assert not state.roleplay_active
+        await restored.reset_user(42)
+        async with restored.use_conversation(42, -7) as group:
+            assert group.content_mode == "adult" and not group.roleplay_active
+
+    asyncio.run(run())
 
 
 def test_minor_statement_reset_and_adult_button_do_not_call_model(

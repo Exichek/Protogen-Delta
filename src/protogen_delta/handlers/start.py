@@ -9,8 +9,7 @@ from aiogram.types import Message
 
 from protogen_delta.core.chat_scope import chat_scope_options
 from protogen_delta.core.message_utils import split_message
-from protogen_delta.core.user_state import ContentMode, UserStateStore
-from protogen_delta.handlers.adult import send_age_prompt
+from protogen_delta.core.user_state import UserStateStore
 from protogen_delta.repositories.users import UsersRepository
 from protogen_delta.services.deepseek import (
     DeepSeekError,
@@ -137,15 +136,14 @@ def create_start_router(
 
         pending.add(user.id)
         try:
-            async with states.use(user.id) as state:
-                await greet(message, user.id, state.content_mode)
+            async with states.use(user.id):
+                await greet(message, user.id)
         finally:
             pending.remove(user.id)
 
     async def greet(
         message: Message,
         user_id: int,
-        content_mode: ContentMode,
     ) -> None:
         """Отправить приветствие под общей блокировкой состояния."""
         if user_id not in users_repository.get_all():
@@ -188,8 +186,5 @@ def create_start_router(
                 )
             except Exception:
                 logger.exception("Не удалось обработать приветственный стикер")
-
-        if content_mode == "unselected":
-            await send_age_prompt(message, user_id)
 
     return router

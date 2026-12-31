@@ -24,6 +24,8 @@ from protogen_delta.services.scene_positions import Scene
     "line",
     [
         "Всё, стоп рп :3",
+        "Стоп рп))",
+        "стоп рп😂",
         "Я всё сказал, стоп рп",
         "Ладно стоп rp",
         "Давай завтра, стоп рп 😊",
@@ -115,8 +117,8 @@ def test_revision_keeps_scene_rules(allowed: bool) -> None:
                 and state.roleplay_preferences in prompt
             )
             assert state.roleplay_stopword in prompt
-            assert ("Стиль речи в RP: без мата" in prompt) != allowed
-            assert ("Используй уместный мат" in prompt) == allowed
+            assert "Стиль речи в RP: мат разрешён" in prompt
+            assert "Используй уместный мат" in prompt
 
     asyncio.run(run())
 
@@ -173,7 +175,7 @@ def test_same_soft_mode_keeps_active_scene() -> None:
                 headers={"X-Telegram-Init-Data": _signed_init_data()},
                 json={"content_mode": "soft", "roleplay_allow_profanity": True},
             )
-            assert response.status == 200 and state.roleplay_allow_profanity
+            assert response.status == 200 and not state.roleplay_allow_profanity
             assert state.roleplay_active and not state.history[-1].context_closed
 
     asyncio.run(run())

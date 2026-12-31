@@ -277,7 +277,7 @@ def test_regular_text_supplies_actual_capabilities(tmp_path: Path) -> None:
     asyncio.run(router.message.handlers[0].callback(cast(Message, message)))
     call = engine.respond_and_deliver.await_args
     assert call is not None
-    assert "доступны 2" in call.kwargs["trusted_input_context"]
+    assert "доступны 3" in call.kwargs["trusted_input_context"]
     assert "Не отрицай" in call.kwargs["trusted_input_context"]
 
 
@@ -305,7 +305,7 @@ def test_first_greeting_selects_hello_and_respects_cooldown(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("repeat", [False, True])
 @pytest.mark.parametrize("failure", [False, True])
-def test_start_sends_sticker_after_greeting_and_keeps_age_prompt(
+def test_start_sends_sticker_after_greeting_without_age_prompt(
     tmp_path: Path, repeat: bool, failure: bool
 ) -> None:
     users = UsersRepository(tmp_path)
@@ -336,4 +336,4 @@ def test_start_sends_sticker_after_greeting_and_keeps_age_prompt(
         users, cast(DeepSeekService, model), "prompt", sticker_service=service
     )
     asyncio.run(router.message.handlers[0].callback(cast(Message, message)))
-    assert events == ["text", "sticker", "text"]
+    assert events == ["text", "sticker"]

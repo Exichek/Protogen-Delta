@@ -108,6 +108,7 @@ def test_guard_checks_actual_pack_and_does_not_send_stickers(
         states,
         chance=0 if availability == "disabled" else 1,
     )
+    states.get(TEST_USER_ID).content_mode = "soft"
     corrected = service.correct_reply(TEST_USER_ID, SCREENSHOT_REPLY)
     assert (corrected != SCREENSHOT_REPLY) == (availability == "safe")
     bot.send_sticker.assert_not_awaited()
