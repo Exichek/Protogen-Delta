@@ -49,6 +49,7 @@ class ConversationTurn:
     outgoing_chat_id: int = 0
     outside_roleplay: bool = False
     ordinary_dialogue: bool = field(default=False, compare=False, kw_only=True)
+    scene_id: str = field(default="", kw_only=True, compare=False)
     scene_before: str = field(default="", kw_only=True, compare=False)
     scene_direct: bool = field(default=True, kw_only=True, compare=False)
     source_key: str = ""
@@ -296,6 +297,16 @@ class UserState:
         """Увеличить счётчик ответов этому пользователю."""
         self.reply_count += 1
 
+    @property
+    def active_scene_id(self) -> str:
+        if self.roleplay_active:
+            for turn in reversed(self.history):
+                if turn.context_closed:
+                    break
+                if turn.scene_before and turn.scene_id:
+                    return turn.scene_id
+        return ""
+
     def stop_roleplay(self, *, keep_dialogue: bool = False) -> bool:
         """Закрыть текущий контекст, сохранив историю и постоянный профиль."""
         was_active = self.roleplay_active
@@ -311,7 +322,7 @@ class UserState:
             (
                 turn
                 if was_active and keep_dialogue and turn.ordinary_dialogue
-                else replace(turn, context_closed=True, scene_before="")
+                else replace(turn, context_closed=True, scene_before="", scene_id="")
             )
             for turn in self.history
         ]

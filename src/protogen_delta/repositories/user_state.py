@@ -384,6 +384,7 @@ class UserStateRepository:
                     **(
                         {
                             "scene_before": turn.scene_before,
+                            "scene_id": turn.scene_id,
                             "scene_direct": turn.scene_direct,
                         }
                         if turn.scene_before
@@ -772,6 +773,11 @@ class UserStateRepository:
                 technical_topic_closed=item.get("technical_topic_closed") is True,
                 outside_roleplay=item.get("outside_roleplay") is True,
                 ordinary_dialogue=item.get("ordinary_dialogue") is True,
+                scene_id=(
+                    str(item.get("scene_id") or "")[:32]
+                    if not item.get("context_closed")
+                    else ""
+                ),
                 scene_before=(
                     item["scene_before"]
                     if isinstance(item.get("scene_before"), str)

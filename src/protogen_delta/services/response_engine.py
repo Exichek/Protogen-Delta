@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any
+from uuid import uuid4
 
 from protogen_delta.core.character_preferences import (
     preference_choice,
@@ -106,7 +107,10 @@ from protogen_delta.services.deepseek import (
 )
 from protogen_delta.services.delivery_ledger import current_delivery
 from protogen_delta.services.delta_notes import DELTA_NOTE_TOOLS, DeltaNotesService
-from protogen_delta.services.dialogue_archive import dialogue_owner
+from protogen_delta.services.dialogue_archive import (
+    dialogue_owner,
+    episode_delivery,
+)
 from protogen_delta.services.dialogue_quality import (
     clean_repeated_paragraphs,
     possible_irony,
@@ -933,6 +937,14 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     if self._reply_transform is not None
                     else prepared.text
                 )
+                scene_id = ""
+                if (
+                    user_state.roleplay_active
+                    and chat_id is None
+                    and use_personal_facts
+                    and not user_state.age_restricted
+                ):
+                    scene_id = user_state.active_scene_id or uuid4().hex
                 if deliver is not None:
                     operation = current_delivery.get()
                     if operation is not None:
@@ -965,7 +977,23 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         )
                     restrained_delivery.set(prepared.restrained)
                     face_heat.set(prepared.face_heat)
-                    with error_reply(prepared.error), outgoing_kind("dialogue"):
+                    with (
+                        error_reply(prepared.error),
+                        outgoing_kind("dialogue"),
+                        episode_delivery(
+                            user_id,
+                            (
+                                scene_id
+                                if prepared.remember_history
+                                and prepared.user_message
+                                and not prepared.outside_roleplay
+                                and not attachment_text
+                                and not prepared.error
+                                and not prepared.forgotten
+                                else ""
+                            ),
+                        ),
+                    ):
                         await deliver(reply)
                     if operation is not None and prepared.user_message is not None:
                         operation.completed = True
@@ -1086,6 +1114,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                                 user_id if seen_outgoing_id and chat_id is None else 0
                             ),
                             outside_roleplay=prepared.outside_roleplay,
+                            scene_id=scene_id,
                             scene_direct=all(
                                 source.allow_controls
                                 for source in _reply_sources(user_id, user_message)
@@ -1494,7 +1523,19 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             ):
                 return speech
             return "Погоди, дай мне секунду."
-        return "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
+        # После двух неудачных ремарок оставляем собственную речь модели,
+        # только если она сама по себе согласуется с текущей сценой.
+        speech = re.sub(r"(?<!\*)\*[^*\n]+\*(?!\*)", "", reply).strip()
+        if (
+            speech
+            and speech != reply
+            and not scene.conflict(speech, message, base_appearance=base_appearance)
+        ):
+            return speech
+        question = "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
+        if any(t.assistant_message == question for t in history[-3:]):
+            return "Понял, не буду додумывать за тебя. Дай мне секунду."
+        return question
 
     async def _apply_reply_gates(
         self, request: _ReplyInput
@@ -2379,6 +2420,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         user_at: float = 0,
         reply_at: float = 0,
         scene_direct: bool = True,
+        scene_id: str = "",
     ) -> None:
         """Сохранить завершённый ход в истории пользователя."""
         before = ""
@@ -2392,6 +2434,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 user_message=user_message,
                 assistant_message=assistant_message,
                 scene_before=before,
+                scene_id=scene_id,
                 scene_direct=scene_direct,
                 user_at=user_at,
                 reply_at=reply_at,
