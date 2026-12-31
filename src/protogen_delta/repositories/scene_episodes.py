@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from protogen_delta.core.episode_cues import describe, episode_terms
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.repositories.dialogue_archive import DialogueMessage
 
@@ -22,6 +23,7 @@ class Line:
     at: float
     description: str
     origin: str
+    episode: str = ""
 
 
 def quoted(text: str) -> bool:
@@ -99,18 +101,7 @@ class SceneEpisodes:
         dated = [
             datetime.fromtimestamp(row[2]).strftime("%d.%m.%Y %H:%M") for row in rows
         ]
-        own = [
-            " ".join(text.split())[:130]
-            for role, text, _, origin in rows
-            if role == "user"
-            and origin in ("диалог", "правка")
-            and not re.fullmatch(r"(?i)(?:хочу|давай|начнем) (?:рп|rp)[!. ]*", text)
-        ]
-        description = (
-            " → ".join(dict.fromkeys([own[0], own[len(own) // 2], own[-1]]))
-            if own
-            else "Начало игры"
-        )
+        description = describe(rows)
         db.execute(
             "INSERT OR REPLACE INTO episode_index VALUES(?,?,?)",
             (owner, scene, description),
@@ -123,7 +114,7 @@ class SceneEpisodes:
             tmp = Path(out.name)
             try:
                 out.write(
-                    f"RP · {dated[0]} — {dated[-1]}\nОписание по репликам собеседника\n{description}\n"
+                    f"RP · {dated[0]} — {dated[-1]}\nОписание по репликам участников\n{description}\n"
                 )
                 for stamp, (role, text, _, origin) in zip(dated, rows, strict=True):
                     author = "Собеседник" if role == "user" else "Дельта"
@@ -249,28 +240,25 @@ class SceneEpisodes:
         end: float,
         scene_id: str,
         exclude: str,
+        skip_episode: str = "",
     ) -> list[Line]:
         """Выбрать одно событие, затем соседние реплики того же эпизода."""
-        general = set(
-            memory_terms(
-                "помнишь напомни вспомни мы наша нашу вчера вчерашняя позавчера "
-                "прошлая предыдущая последняя раньше тогда про раз сцена сцены рп rp было было ли как что где"
-            )
-        )
-        terms = set(memory_terms(query, limit=16)) - general
+        terms, alternatives = episode_terms(query)
 
         def read() -> list[Line]:
             with closing(self._connect()) as db:
                 conditions = """user_id=? AND created_at>=? AND created_at<? AND turn_key<>?
-                    AND origin NOT IN ('устарело','цитата','ответ на цитату') AND episode<>?"""
-                args = (owner, start, end, exclude, scene_id)
+                    AND origin NOT IN ('устарело','цитата','ответ на цитату') AND episode<>? AND episode<>?"""
+                args = (owner, start, end, exclude, scene_id, skip_episode)
                 target = None
                 select = (
                     "SELECT id,episode,created_at FROM episode_messages WHERE "
                     + conditions
                 )
-                if terms:
-                    match = " OR ".join('"' + term + '"' for term in sorted(terms))
+                for group in (terms, alternatives):
+                    if not group or target:
+                        continue
+                    match = " OR ".join('"' + term + '"' for term in sorted(group))
                     target = db.execute(
                         "SELECT m.id,m.episode,m.created_at FROM episode_messages m "
                         "JOIN episode_fts ON episode_fts.rowid=m.id WHERE "
@@ -278,9 +266,7 @@ class SceneEpisodes:
                         + " AND episode_fts MATCH ? ORDER BY rank,created_at DESC,m.id DESC LIMIT 1",
                         (*args, match),
                     ).fetchone()
-                if not target and not (
-                    terms and re.search(r"\b(?:про|с|со)\s+\w+", query)
-                ):
+                if not target and not terms:
                     target = db.execute(
                         select + " ORDER BY created_at DESC,id DESC LIMIT 1", args
                     ).fetchone()
@@ -311,6 +297,7 @@ class SceneEpisodes:
                         row[3],
                         summary[0] if summary else "",
                         row[4],
+                        episode,
                     )
                     for row in [*reversed(before), *after]
                 ]

@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Sequence
 
-from protogen_delta.core.memory_search import memory_terms
+from protogen_delta.core.memory_search import memory_terms, related_terms
 from protogen_delta.core.speech_style import SERIOUS_TONE
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.services.turn_contract import unquoted_control_text
@@ -276,8 +276,18 @@ def shared_context(text: str, values: dict[str, str]) -> str:
         )
     ):
         terms = {t for t in memory_terms(visible) if len(t) >= 4}
+        related = set(related_terms(tuple(sorted(terms))))
+
+        # Вторая зацепка может быть синонимом, одна точная всё равно обязательна.
+        def affinity(value: str) -> int:
+            saved = set(memory_terms(value))
+            exact = terms & saved
+            return len(exact) + int(
+                bool(exact and (related & saved) - exact and len(terms) >= 2)
+            )
+
         candidates = [
-            (len(terms.intersection(memory_terms(value))), value)
+            (affinity(value), value)
             for key, value in values.items()
             if key.startswith("moment:") or key == "joke"
         ]

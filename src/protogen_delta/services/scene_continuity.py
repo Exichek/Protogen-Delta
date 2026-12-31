@@ -99,9 +99,9 @@ def scene_continuity_context(
         if turn.ordinary_dialogue and not turn.scene_before and not carry:
             break
         recent.append(turn)
-        if len(recent) == 6:
+        if len(recent) == 12:
             break
-    for turn in reversed(recent):
+    for turn in reversed(recent[:6]):
         for author, text in (
             ("пользователь", turn.user_message),
             ("Дельта", turn.assistant_message),
@@ -134,7 +134,7 @@ def scene_continuity_context(
     )
     if not state.delta_appearance:
         rules += (
-            "\nМимика отображается на визоре. Не добавляй себе человеческий лоб, пот на лице, "
+            "\nМимика отображается на визоре. На месте лба только визор. Не добавляй себе пот на лице, "
             "настоящие брови и пересохшие губы. Это не мешает улыбаться и пользоваться ртом."
         )
     rules += variation_hint(recent)

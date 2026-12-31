@@ -65,6 +65,40 @@ _WEB_PATTERN = re.compile(
     r"сводк\w*|инф(?:а|у|ы|е|ой|ою)|информац\w*|сведени\w*|обновлен\w*)\b",
     re.IGNORECASE | re.DOTALL,
 )
+# Снимаем только бытовой оборот. Новая просьба в той же реплике остаётся видимой.
+_PERSONAL_NEWS = re.compile(
+    r"\b(?:(?:(?:у меня|у нас|есть|держи|лови|слушай|вот|прин[её]с|принесла|расскажу|сообщу|хочешь)"
+    r"(?: (?:для тебя|тебе|есть|одна|одну|ещ[её]|тут|такая|такую)){0,4} )?"
+    r"(?:хорош|плох|отличн|приятн|крут|радостн|офигенн|шикарн|ахуенн|охуенн|классн|личн)"
+    r"(?:ая|ую|ые|ие) новост(?:ь|и)|"
+    r"(?:у меня|у нас|для тебя|держи|расскажу|хочешь|слушай|есть) (?:есть )?новость|"
+    r"(?:как тебе|вот это|это же|вот так|что за|как вам) новость|"
+    r"(?:какие (?:у тебя|у нас)|твои|мои|наши) новости|новости (?:у тебя|у меня|от меня))\b",
+    re.I,
+)
+_EXTERNAL = re.compile(
+    r"\b(?:найди|поищи|проверь|загугли|расскажи|покажи|прочти|дай|посмотри|подбери|узнай|пришли)"
+    r"[^.!?;\n]{0,60}\bновост\w*|\bновост\w* (?:в мире|за сегодня)\b",
+    re.I,
+)
+_LOCAL_UPDATE = re.compile(
+    r"\b(?:тебя (?:обновил[аи]?|обновлял[аи]?)|(?:обновил[аи]?|обновлял[аи]?) тебя|"
+    r"твоя прошивка|тво[её] обновление|ты (?:помнишь|злопамятный)|"
+    r"(?:я )?(?:тебе (?:уже )?(?:поставил|установил|добавил)|назвал это образно)|"
+    r"в переносном смысле|я образно|это (?:была )?(?:метафора|шутка))\b",
+    re.I,
+)
+
+
+def web_intent(message: str) -> bool:
+    visible = unquoted_control_text(message)
+    return bool(
+        _EXTERNAL.search(visible)
+        or _WEB_PATTERN.search(_PERSONAL_NEWS.sub(" ", visible))
+        or re.search(r"\bчто за новость (?:о|об|про|из|по)\b", visible, re.I)
+    )
+
+
 _VERIFY_FACT_PATTERN = re.compile(
     r"\b(?:правда\s*(?:ли)?\s*[,?:]?\s*что|насколько\s+(?:(?:это|он|она|оно)\s+)?доказан\w*|"
     r"(?:умеет|поддерживает|может)\s+ли|(?:умеет|поддерживает|способен)\b.{0,80}\?)|"
@@ -98,7 +132,7 @@ def recall_request(message: str) -> bool:
         personal_recall(message)
         and not (
             _URL_PATTERN.search(message)
-            or _WEB_PATTERN.search(message)
+            or web_intent(message)
             or own_measurements(message)
             or _OWN_VISOR.search(message)
             or _BODY_PATTERN.search(message)
@@ -116,7 +150,7 @@ def local_companion_question(message: str) -> bool:
     visible = unquoted_control_text(message)
     if (
         _URL_PATTERN.search(message)
-        or _WEB_PATTERN.search(visible)
+        or web_intent(visible)
         or re.search(
             r"\b(?:найди|поищи|сверь с источниками|проверь по источникам)\b",
             visible,
@@ -137,6 +171,7 @@ def local_companion_question(message: str) -> bool:
         return False
     return (
         personal_recall(visible)
+        or bool(_PERSONAL_NEWS.search(visible) or _LOCAL_UPDATE.search(visible))
         or casual_affection(visible)
         or bool(
             re.search(
@@ -559,7 +594,7 @@ class PromptComposer:
         if _URL_PATTERN.search(user_message):
             selected.add("fetch_web_page")
         if (
-            _WEB_PATTERN.search(user_message)
+            web_intent(user_message)
             or (
                 _WEATHER_PATTERN.search(user_message)
                 and re.search(r"\b(?:поищи|найди)\b", user_message, re.I)
@@ -581,6 +616,8 @@ class PromptComposer:
         if (
             not selected
             and history
+            and not history[-1].context_closed
+            and not local_companion_question(user_message)
             and len(user_message) <= 140
             and not re.search(
                 r"\b(?:объясни|расскажи|покажи|давай)\b", user_message, re.I
@@ -602,6 +639,8 @@ class PromptComposer:
             # Уточнение города/региона не содержит слова «погода», но всё ещё
             # должно иметь инструмент. Старые ответы не задают новые полномочия.
             for turn in reversed(history[-2:]):
+                if turn.context_closed:
+                    break
                 selected.update(PromptComposer.select_tools(turn.user_message))
                 if selected:
                     break

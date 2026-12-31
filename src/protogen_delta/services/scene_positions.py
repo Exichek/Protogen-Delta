@@ -880,6 +880,34 @@ class Scene:
             )
         ):
             return "Поправка собеседника не означает, что он смеётся."
+        # Не приписывать реквизиту точное место задним числом.
+        for part in _clauses(reply):
+            if not re.search(
+                r"\b(?:беру|достаю|хватаю|поднимаю|стягиваю|снимаю)\b", part
+            ) or re.search(r"\bне\b", part):
+                continue
+            for item in ("полотенце", "салфетка", "бутылка", "стакан"):
+                word = object_word(item)
+                if not re.search(rf"\b{word}\b", part):
+                    continue
+                place = self.items.get(item, "")
+                if not place and not re.search(
+                    rf"\b(?:{item}|{word})\b", visible, re.I
+                ):
+                    return "Не добавляй предмет из ниоткуда. Обойдись без него или спроси, где он."
+                source = re.search(
+                    r"\b(?:со? (стола|тумбочки|полки|кровати|подоконника))\b", part
+                )
+                if source and place:
+                    surface = {
+                        "стола": "столе",
+                        "тумбочки": "тумбочке",
+                        "полки": "полке",
+                        "кровати": "кровати",
+                        "подоконника": "подоконнике",
+                    }[source[1]]
+                    if place.split(",")[0] != "на " + surface:
+                        return "Предмет лежит в другом месте. Не перемещай его задним числом."
         draft = Scene(self.save())
         if issue := draft.observe(reply, assistant=True):
             return issue
