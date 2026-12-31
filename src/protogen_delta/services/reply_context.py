@@ -838,6 +838,22 @@ class ReplyContextBuilder(ReplyPrompts):
             else ""
         )
 
+        journal_status = ""
+        if (
+            archive_enabled
+            and remember_history
+            and self._memory
+            and self._memory.dialogue_archive
+            and not (
+                fact_update.forgotten
+                or fact_update.removed_sources
+                or fact_update.removed_values
+            )
+            and request.controls
+        ):
+            journal_status = await self._memory.dialogue_archive.journal_status(
+                user_id, "\n".join(request.controls), playing=is_rp
+            )
         trusted_input_context = (
             "\n\n".join(
                 part
@@ -848,6 +864,7 @@ class ReplyContextBuilder(ReplyPrompts):
                         else ""
                     ),
                     trusted_input_context,
+                    journal_status,
                     VISUAL_PRECISION if images else "",
                     appearance_event,
                     character_context,

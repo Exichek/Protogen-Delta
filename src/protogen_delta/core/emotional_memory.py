@@ -110,11 +110,15 @@ class EmotionalMemory:
             if kind in {"support", "play", "progress"} and not permitted:
                 continue
             if kind == "support":
-                self.adjust(joy=0.045, confidence=0.015, anxiety=-0.02, sadness=-0.01)
+                self.adjust(joy=0.045, confidence=0.02, anxiety=-0.02, sadness=-0.01)
             elif kind == "play":
                 self.adjust(joy=0.035, curiosity=0.02, anxiety=-0.01, sadness=-0.01)
+                # Шутка занимает то же окно, что поддержка и результат.
+                # Не начисляем за неё второй бонус в одной реплике.
+                if "support" not in kinds and "progress" not in kinds:
+                    self.adjust(confidence=0.005)
             elif kind == "progress":
-                self.adjust(joy=0.03, confidence=0.04, curiosity=0.015, sadness=-0.01)
+                self.adjust(joy=0.03, confidence=0.05, curiosity=0.015, sadness=-0.01)
             elif kind == "question":
                 self.adjust(curiosity=0.015)
             elif kind == "frustration":
