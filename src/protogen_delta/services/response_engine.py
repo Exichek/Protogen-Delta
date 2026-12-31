@@ -154,6 +154,7 @@ from protogen_delta.services.scene_positions import (
     replay_scene,
     starts_new_scene,
 )
+from protogen_delta.services.scene_review import FACE_CONFLICT
 from protogen_delta.services.source_access import (
     SOURCE_TOOLS,
     SourceAccess,
@@ -575,7 +576,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         if is_rp:
             scene = Scene(before) if before else prior_scene(history)
             reply = await self._check_scene_reply(
-                scene, text, reply, prompt, selection.recent
+                scene,
+                text,
+                reply,
+                prompt,
+                selection.recent,
+                base_appearance=not bool(state.delta_appearance),
             )
             reply = align_self_reference(
                 reply,
@@ -1397,6 +1403,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 context.prompt,
                 context.history.recent,
                 images=request.images,
+                base_appearance=not bool(user_state.delta_appearance),
             )
         if recall:
             result = recall.check(result)
@@ -1416,26 +1423,46 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         prompt: str,
         history: tuple[ConversationTurn, ...],
         *,
+        base_appearance: bool = True,
         images: Sequence[ImageInput] = (),
     ) -> str:
         """Проверить и первый ответ, и правку по снимку на момент реплики."""
         scene.observe(message)
-        conflict = scene.conflict(reply, message)
+        conflict = scene.conflict(reply, message, base_appearance=base_appearance)
         if not conflict:
             return reply
         # Один повтор без инструментов и доставки ошибочного черновика.
         try:
             corrected = await self._deepseek.chat(
-                system_prompt=prompt + "\nПроверь положение участников. " + conflict,
+                system_prompt=prompt + "\nПроверь сцену. " + conflict,
                 user_message=message,
                 history=history,
                 tool_names=(),
                 images=images,
             )
-            if corrected.strip() and not scene.conflict(corrected, message):
+            if corrected.strip() and not scene.conflict(
+                corrected, message, base_appearance=base_appearance
+            ):
                 return corrected
         except DeepSeekError, LlmBudgetError:
-            logger.warning("Повторная сверка позы недоступна")
+            logger.warning("Повторная сверка сцены недоступна")
+        if conflict == FACE_CONFLICT:
+            # Убираем лишь отдельную ошибочную ремарку, не дописывая реплику за модель.
+            speech = re.sub(
+                r"(?<!\*)\*[^*\n]+\*(?!\*)",
+                lambda m: (
+                    ""
+                    if scene.conflict(m[0], message, base_appearance=base_appearance)
+                    == FACE_CONFLICT
+                    else m[0]
+                ),
+                reply,
+            ).strip()
+            if speech and not scene.conflict(
+                speech, message, base_appearance=base_appearance
+            ):
+                return speech
+            return "Погоди, дай мне секунду."
         return "Погоди, я немного путаюсь. Напомни, как мы сейчас расположились?"
 
     async def _apply_reply_gates(
