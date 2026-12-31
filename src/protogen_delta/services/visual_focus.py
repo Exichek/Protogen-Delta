@@ -1,6 +1,5 @@
 """До двух ограниченных фрагментов выбранного персонажа для второго прохода."""
 
-import math
 from collections.abc import Sequence
 from io import BytesIO
 
@@ -12,8 +11,10 @@ from protogen_delta.services.deepseek import ImageInput
 def visual_focus(images: Sequence[ImageInput], boxes: object) -> tuple[ImageInput, ...]:
     if not isinstance(boxes, list):
         return ()
-    crops = []
-    for item in boxes[:2]:
+    crops: list[ImageInput] = []
+    for item in boxes[:8]:
+        if len(crops) == 2:
+            break
         if not isinstance(item, dict):
             continue
         index = item.get("image_index")
@@ -22,10 +23,7 @@ def visual_focus(images: Sequence[ImageInput], boxes: object) -> tuple[ImageInpu
             continue
         if not isinstance(box, list) or len(box) != 4:
             continue
-        if any(
-            type(x) not in (int, float) or not math.isfinite(x) or not 0 <= x <= 1
-            for x in box
-        ):
+        if any(type(x) not in (int, float) or not 0 <= x <= 1 for x in box):
             continue
         x0, y0, x1, y1 = box
         if x1 <= x0 or y1 <= y0 or (x1 - x0) * (y1 - y0) > 0.75:
@@ -47,10 +45,13 @@ def visual_focus(images: Sequence[ImageInput], boxes: object) -> tuple[ImageInpu
                 )
                 if right - left < 24 or bottom - top < 24:
                     continue
-                crop = oriented.crop((left, top, right, bottom)).convert("RGB")
-                crop.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+                tile = oriented.crop((left, top, right, bottom))
+                tile.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+                rgba = tile.convert("RGBA")
+                crop = Image.new("RGB", tile.size, "white")
+                crop.paste(rgba, mask=rgba)
                 out = BytesIO()
-                crop.save(out, "JPEG", quality=92)
+                crop.save(out, "JPEG", quality=94, subsampling=0)
                 crops.append(
                     ImageInput(
                         out.getvalue(),

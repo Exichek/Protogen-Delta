@@ -394,7 +394,7 @@ def test_invalid_layout_stops_before_verification(bad_layout: object) -> None:
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("value", ["", "x" * 121, None, []])
+@pytest.mark.parametrize("value", ["", "x" * 201, None, []])
 def test_layout_regions_are_bounded_text(value: object) -> None:
     async def scenario() -> None:
         model = _model()
@@ -414,13 +414,16 @@ def test_pose_layout_reaches_verifier_but_is_not_saved_as_appearance() -> None:
     async def scenario() -> None:
         model = _model()
         raw = json.loads(observation("head_wedge", "fur"))
-        raw["layout"].update(orientation="Голова внизу", head="Слева у пола")
+        raw["layout"].update(
+            orientation="Голова внизу", head="Слева у пола", tail_base="а" * 125
+        )
         model.analyze_visual_features.return_value = json.dumps(raw)
         result = await AppearanceAnalyzer(model).analyze(
             (ImageInput(b"synthetic", "image/png"),), "Облик", "Neutral"
         )
         payload = json.loads(model.chat.await_args.kwargs["user_message"])
         assert payload["preliminary"]["layout"]["head"] == "Слева у пола"
+        assert payload["preliminary"]["layout"]["tail_base"] == "а" * 125
         assert "Голова внизу" not in result.description
         assert "layout" not in result.species.encode()
 
@@ -821,3 +824,17 @@ def test_miniapp_rejects_bad_options_before_model(options: object) -> None:
         model.chat.assert_not_awaited()
 
     asyncio.run(scenario())
+
+
+def test_combined_layout_limit() -> None:
+    model = _model()
+    raw = json.loads(observation("head_wedge", "fur"))
+    raw["layout"] = dict.fromkeys(raw["layout"], "а" * 121)
+    model.analyze_visual_features.return_value = json.dumps(raw)
+    with pytest.raises(ValueError, match="Invalid reference layout"):
+        asyncio.run(
+            AppearanceAnalyzer(model).analyze(
+                (ImageInput(b"synthetic", "image/png"),), "Облик", "Neutral"
+            )
+        )
+    model.chat.assert_not_awaited()

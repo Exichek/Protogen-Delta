@@ -179,10 +179,13 @@ class AppearanceAnalyzer:
                 not isinstance(layout, dict)
                 or set(layout)
                 != {"orientation", "head", "torso", "pelvis", "tail_base"}
+                # Рекомендуем 120 знаков на область. Небольшое превышение
+                # допустимо за счёт соседних полей в прежнем общем бюджете.
                 or any(
-                    not isinstance(value, str) or not 1 <= len(value.strip()) <= 120
+                    not isinstance(value, str) or not value.strip() or len(value) > 200
                     for value in layout.values()
                 )
+                or sum(len(value) for value in layout.values()) > 600
             ):
                 raise ValueError("Invalid reference layout")
             observations = observed.get("observations")
@@ -220,6 +223,14 @@ class AppearanceAnalyzer:
                 )
             prompt = extraction + "\n\n" + load_prompt("appearance_identification")
             prompt += "\n\n" + load_prompt("appearance_verification")
+            prompt += (
+                "\nПроверь описание по каждой исходной картинке отдельно. Различай цвета соседних "
+                "областей, особенно на морде, руках и кистях. Не распространяй видимый признак на скрытую сторону. "
+                "Тонкие линии проследи до места крепления. Не угадывай материал или назначение по силуэту. "
+                "Перед возвратом JSON перенеси временные действия, позу, мимику и жесты в reference_state. "
+                "В description оставь только признаки внешности и видимые аксессуары. "
+                "Сохрани неопределённость, если ракурс не даёт различить характерную черту."
+            )
             payload = {
                 "caption": user_message,
                 "author_species": hint,
