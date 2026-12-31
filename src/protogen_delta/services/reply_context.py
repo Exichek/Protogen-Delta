@@ -13,6 +13,7 @@ from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import casual_affection
+from protogen_delta.core.semantic_match import declines_recall
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
 from protogen_delta.core.speech_style import speech_guidance
@@ -200,6 +201,22 @@ class ReplyContextBuilder(ReplyPrompts):
                 user_id, unquoted_control_text("\n".join(request.controls))
             ):
                 state_context.append(activity_context)
+        previous_utterance = ""
+        recent_replies: list[str] = []
+        if ordinary:
+            for turn in reversed(list(user_state.history)[-3:]):
+                if (
+                    turn.context_closed
+                    or turn.scene_id
+                    or not turn.ordinary_dialogue
+                    or turn.proactive
+                    or turn.sender_id not in {None, user_id}
+                ):
+                    break
+                if not recent_replies:
+                    previous_utterance = turn.user_message[:400]
+                recent_replies.append(turn.assistant_message[:400])
+        notes_context = ""
         if (
             self._delta_notes is not None
             and use_personal_facts
@@ -208,7 +225,7 @@ class ReplyContextBuilder(ReplyPrompts):
         ):
             query = unquoted_control_text("\n".join(request.controls))
             if notes_context := await self._delta_notes.context(
-                user_id, query, ordinary=ordinary
+                user_id, query, ordinary=ordinary and not analysis.restrained
             ):
                 state_context.append(notes_context)
         if (
@@ -422,7 +439,12 @@ class ReplyContextBuilder(ReplyPrompts):
 
         memory_context: list[str] = []
 
-        if self._memory is not None and use_personal_facts and not capability_overview:
+        if (
+            self._memory is not None
+            and use_personal_facts
+            and not capability_overview
+            and not declines_recall(user_message)
+        ):
             try:
                 trace_changes = ordinary and not any(
                     turn.context_closed for turn in user_state.history
@@ -433,6 +455,10 @@ class ReplyContextBuilder(ReplyPrompts):
                     char_limit=self._config.memory_chars,
                     ordinary=ordinary,
                     trace_changes=trace_changes,
+                    previous=previous_utterance,
+                    recent_replies=tuple(recent_replies),
+                    allow_semantic=not notes_context and not analysis.restrained,
+                    allow_recent=not (is_rp or user_state.roleplay_active),
                 )
                 if (
                     self._memory.dialogue_archive is not None

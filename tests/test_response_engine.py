@@ -513,6 +513,10 @@ def test_response_engine_recognizes_creator_and_uses_long_term_memory() -> None:
         char_limit=2000,
         ordinary=True,
         trace_changes=True,
+        previous="",
+        recent_replies=(),
+        allow_semantic=True,
+        allow_recent=True,
     )
     memory.note_message.assert_awaited_once_with(
         TEST_USER_ID,
@@ -542,6 +546,10 @@ def test_response_engine_keeps_replying_when_memory_storage_fails() -> None:
         char_limit=2000,
         ordinary=True,
         trace_changes=True,
+        previous="",
+        recent_replies=(),
+        allow_semantic=True,
+        allow_recent=True,
     )
     memory.note_message.assert_awaited_once()
 

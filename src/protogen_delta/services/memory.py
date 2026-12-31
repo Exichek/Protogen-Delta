@@ -27,9 +27,9 @@ from protogen_delta.core.memory_revisions import (
     revision_note,
     source_time,
 )
-from protogen_delta.core.memory_search import memory_terms, recall_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_revision import current_revision
+from protogen_delta.core.semantic_match import anchors, declines_recall, same_subject
 from protogen_delta.core.shared_memories import decision
 from protogen_delta.core.speech_style import SPEECH_KEY, familiar_words, speech_sample
 from protogen_delta.core.user_state import UserStateStore
@@ -39,7 +39,7 @@ from protogen_delta.repositories.delta_notes import DeltaNotesRepository
 from protogen_delta.repositories.initiative_followups import (
     InitiativeFollowupsRepository,
 )
-from protogen_delta.repositories.memories import MemoriesRepository, MemoryKind
+from protogen_delta.repositories.memories import MemoriesRepository, Memory, MemoryKind
 from protogen_delta.repositories.user_facts import FactsUpdate
 from protogen_delta.services.dialogue_archive import DialogueArchiveService
 from protogen_delta.services.favorites import FavoritesService
@@ -336,6 +336,30 @@ class MemoryService:
             return await self.followups.observe(user_id, batch, now, target=target)
         return ""
 
+    async def _associate(
+        self, user_id: int, query: str, previous: str, replies: tuple[str, ...]
+    ) -> Memory | None:
+        if self.semantic is None:
+            return None
+        candidates = [
+            item
+            for item in await self._repository.ordinary(user_id)
+            if len(item.text) >= 12
+            and "?" not in item.text
+            and not declines_recall(item.text)
+        ]
+        index = await self.semantic.best(
+            user_id, query, [item.text for item in candidates], previous=previous
+        )
+        if index is None:
+            return None
+        found = candidates[index]
+        details = anchors(found.text)
+        if any(len(details & anchors(reply)) >= 2 for reply in replies):
+            return None
+        # Пока кодировались реплики, владелец мог изменить или удалить источник.
+        return found if found in await self._repository.ordinary(user_id) else None
+
     async def context(
         self,
         user_id: int,
@@ -345,9 +369,13 @@ class MemoryService:
         char_limit: int = 2000,
         ordinary: bool = False,
         trace_changes: bool = True,
+        previous: str = "",
+        recent_replies: tuple[str, ...] = (),
+        allow_semantic: bool = True,
+        allow_recent: bool = True,
     ) -> list[str]:
         """Найти релевантные эпизоды; без совпадений использовать недавние."""
-        if limit <= 0 or char_limit <= 0:
+        if limit <= 0 or char_limit <= 0 or declines_recall(query):
             return []
         favorite_context = (
             await self.favorites.context(user_id, query)
@@ -359,31 +387,40 @@ class MemoryService:
             user_id, topic or query, limit=limit, ordinary=ordinary
         )
         recall = current_recall.get()
-        by_meaning = False
-        if ordinary and self.semantic is not None:
-            terms = set(recall_terms(topic or query))
-            if eligible_query(query) and (
-                not selected
-                or len(terms.intersection(memory_terms(selected[0].text)))
-                < (min(2, len(terms)) if topic else 2)
-            ):
-                candidates = [
+        inferred = None
+        if ordinary:
+            selected = [item for item in selected if same_subject(query, item.text)]
+            if self.semantic is not None and selected and not (topic or recall):
+                # Старая запись без метки авторства пригодна для явного поиска,
+                # но не для спонтанных отсылок в беседе.
+                permitted = set(await self._repository.ordinary(user_id))
+                selected = [item for item in selected if item in permitted]
+            if self.semantic is not None and allow_semantic and eligible_query(query):
+                words = anchors(topic or query)
+                # При точном вопросе важнее прямое совпадение. Не подмешиваем к нему
+                # вторую историю лишь из-за совпадения общего глагола.
+                strong = [
                     item
-                    for item in await self._repository.ordinary(user_id)
-                    if len(item.text) >= 12
+                    for item in selected
+                    if words
+                    and len(words & anchors(item.text))
+                    >= min(len(words), 1 if topic else 2)
                 ]
-                index = await self.semantic.best(
-                    user_id, query, [item.text for item in candidates]
-                )
-                if index is not None:
-                    found = candidates[index]
-                    if (
-                        found not in selected
-                        and found in await self._repository.ordinary(user_id)
-                    ):
-                        selected = (selected[:1] + [found] + selected[1:])[:limit]
-                        by_meaning = found in selected
-        elif not selected and not ordinary:
+                if strong:
+                    selected = strong
+                else:
+                    inferred = await self._associate(
+                        user_id, query, previous, () if topic else recent_replies
+                    )
+                    if inferred is not None:
+                        selected = [inferred]
+                    elif not topic and len(words) >= 4:
+                        selected = [
+                            item
+                            for item in selected
+                            if len(words & anchors(item.text)) >= 2
+                        ]
+        elif not selected and allow_recent:
             selected = await self._repository.recent(user_id, limit=limit)
         if not selected:
             return self._bounded(favorite_context, char_limit)
@@ -397,15 +434,21 @@ class MemoryService:
             "Они могут быть устаревшими. Учитывай их естественно и упоминай только "
             "когда это уместно; не выдавай за текущие факты:"
         ]
-        if by_meaning:
+        if inferred is not None:
             lines.insert(
                 len(favorite_context),
-                "Среди эпизодов есть сходство по смыслу. Сверь тему и действующих лиц. "
-                "Если связь сомнительна или есть более свежая поправка, пропусти догадку.",
+                "Есть сходство по смыслу. Сверь предмет, участников и последние поправки. "
+                "Совпадение само по себе ничего не подтверждает. Если связь слабая, пропусти её. "
+                "Откликнись в своём стиле на текущую реплику. Одной уместной детали хватит, "
+                "без отчёта о памяти, повторения старой шутки и лишнего вопроса.",
             )
         following = {}
-        if topic and not (
-            self.dialogue_archive and self.dialogue_archive.enabled_for(user_id)
+        if (
+            inferred is not None
+            or topic
+            and not (
+                self.dialogue_archive and self.dialogue_archive.enabled_for(user_id)
+            )
         ):
             following = await self._repository.following_episodes(user_id, selected)
         ordinary_rows = (
@@ -413,6 +456,8 @@ class MemoryService:
         )
         for item in selected:
             line = f"- {labels[item.kind]}: {item.text!r}"
+            if item == inferred and item not in following:
+                return self._bounded(favorite_context, char_limit)
             if recall and item not in ordinary_rows:
                 lines.append(
                     f"- Контекст без подтверждённого авторства, только тема разговора: {item.text!r}"
@@ -421,10 +466,17 @@ class MemoryService:
             revision = Revision()
             if item in following and (
                 note := revision_note(
-                    topic, item.text, following[item], result=revision
+                    item.text if item == inferred else topic,
+                    item.text,
+                    following[item],
+                    result=revision,
                 )
             ):
+                if item == inferred and (revision.closed or not trace_changes):
+                    return self._bounded(favorite_context, char_limit)
                 line = f"- Пользователь {source_time(item.created_at)} {item.text!r} {note}"
+            if item == inferred and sum(map(len, lines)) + len(line) > char_limit:
+                return self._bounded(favorite_context, char_limit)
             if recall:
                 recall.add(
                     user_id,
