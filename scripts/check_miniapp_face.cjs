@@ -1,4 +1,4 @@
-// Реальный компонент в панели: настроение, реакции и просмотр всех десяти эмоций.
+// Реальный компонент в панели: настроение, реакции и просмотр всех эмоций.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -25,13 +25,18 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
   await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='happy');
   await face.click();
   const dialog=page.locator('#delta-face-dialog');assert(await dialog.isVisible());
-  assert.equal(await dialog.locator('[data-face-emotion]').count(),11);
-  for(const key of ['aroused','shy','laugh','sad','annoyed','curious','yes','no','wtf']){
+  assert.equal(await dialog.locator('[data-face-emotion]').count(),12);
+  for(const key of ['aroused','shy','laugh','sad','annoyed','curious','yes','no','wtf','overload']){
    await dialog.locator(`[data-face-emotion="${key}"]`).click();
    assert.equal(await dialog.locator('svg').getAttribute('data-emotion'),key);
    assert.equal(await face.getAttribute('data-emotion'),'happy','Просмотр не меняет настроение');
   }
   await page.emulateMedia({reducedMotion:'reduce'});
+  await dialog.locator('[data-face-emotion="overload"]').click();
+  await page.waitForFunction(()=>document.querySelector('#delta-face-dialog .overload').getAttribute('opacity')==='1');
+  assert.equal(await dialog.locator('.face .overload,.face .display-labels').count(),0);
+  await dialog.locator('[data-face-emotion="yes"]').click();
+  assert(Number(await dialog.locator('.display-yes').getAttribute('opacity')) > .8);
   for(const key of ['aroused','shy']){
    await dialog.locator(`[data-face-emotion="${key}"]`).click();
    for(const layer of ['.cheeks','.blush-haze']){
@@ -62,6 +67,6 @@ const profile={user:{id:42,first_name:'Тест'},dominant_emotion:'радост
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('.delta-face').dataset.emotion==='sad');
   assert.deepEqual(errors,[]);
-  console.log('Проверено: одиннадцать эмоций, раздельный просмотр, знак у уха, надписи, возврат к настроению, Escape, узкий экран.');
+  console.log('Проверено: двенадцать эмоций, раздельный просмотр, знак у уха, надписи, возврат к настроению, Escape, узкий экран.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

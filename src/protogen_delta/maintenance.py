@@ -53,6 +53,7 @@ def copy_snapshot(source: Path, destination: Path) -> None:
         ("user_facts.db", "user_facts"),
         ("user_statistics.db", "stats_users"),
         ("dialogue_archive.db", "dialogue_messages"),
+        ("scene_episodes.db", "episode_messages"),
         ("favorites.db", "favorite_messages"),
         ("delivery_ledger.db", "delivery_ledger"),
     ):

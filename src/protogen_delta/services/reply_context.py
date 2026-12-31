@@ -443,6 +443,20 @@ class ReplyContextBuilder(ReplyPrompts):
                     if (
                         archive_enabled
                         and remember_history
+                        and not fact_update.forgotten
+                        and not fact_update.removed_sources
+                    ):
+                        episode = await self._memory.dialogue_archive.episode_context(
+                            user_id,
+                            user_message,
+                            active=user_state.active_scene_id,
+                        )
+                        if episode:
+                            # При урезании бюджета сохраняется конец списка.
+                            memory_context.append(episode)
+                    if (
+                        archive_enabled
+                        and remember_history
                         and not is_rp
                         and not user_state.roleplay_active
                         and mood != "horny"

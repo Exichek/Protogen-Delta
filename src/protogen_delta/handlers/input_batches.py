@@ -408,6 +408,7 @@ class InputBatchMiddleware(BaseMiddleware):
                 ReplySource(
                     text=part.text,
                     received_at=item.message.date.timestamp(),
+                    archive_key=item.operation.key if item.operation else "",
                     model_text=part.options.get("model_message_override") or part.text,
                     allow_controls=item.message.forward_origin is None,
                     own_reply_text=(
