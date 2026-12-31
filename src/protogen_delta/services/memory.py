@@ -372,6 +372,7 @@ class MemoryService:
         previous: str = "",
         recent_replies: tuple[str, ...] = (),
         allow_semantic: bool = True,
+        allow_recent: bool = True,
     ) -> list[str]:
         """Найти релевантные эпизоды; без совпадений использовать недавние."""
         if limit <= 0 or char_limit <= 0 or declines_recall(query):
@@ -419,7 +420,7 @@ class MemoryService:
                             for item in selected
                             if len(words & anchors(item.text)) >= 2
                         ]
-        elif not selected:
+        elif not selected and allow_recent:
             selected = await self._repository.recent(user_id, limit=limit)
         if not selected:
             return self._bounded(favorite_context, char_limit)

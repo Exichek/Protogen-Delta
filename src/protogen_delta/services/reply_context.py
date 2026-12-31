@@ -458,6 +458,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     previous=previous_utterance,
                     recent_replies=tuple(recent_replies),
                     allow_semantic=not notes_context and not analysis.restrained,
+                    allow_recent=not (is_rp or user_state.roleplay_active),
                 )
                 if (
                     self._memory.dialogue_archive is not None

@@ -387,3 +387,25 @@ def test_irregular_plural_disambiguates_without_lowering_threshold() -> None:
     docs = ["Я отложил кисточки для акварели", PHOTO]
     assert association(QUERY, docs, [0.838, 0.862]) == 1
     assert association(QUERY, docs, [0.845, 0.844]) is None
+
+
+def test_scene_without_match_does_not_import_recent_episodes(tmp_path: Path) -> None:
+    async def run() -> None:
+        engine, _, api, *_ = _create_engine()
+        repo = MemoriesRepository(tmp_path)
+        model = fake_model(tmp_path)
+        service = MemoryService(repo, semantic=model)
+        engine._memory = service
+        await repo.remember(TEST_USER_ID, "topic", PHOTO, 100, ordinary=True)
+        engine._user_states.get(TEST_USER_ID).roleplay_active = True
+        api.chat.return_value = "Смотри, как светится вода."
+        await engine.respond(
+            TEST_USER_ID, "*Иду вдоль берега, любуюсь закатом* Как красиво тут!"
+        )
+        assert PHOTO not in api.chat.await_args.kwargs["system_prompt"]
+        assert not model._cache
+        assert PHOTO in str(
+            await service.context(TEST_USER_ID, "Помнишь снимки?", allow_recent=False)
+        )
+
+    asyncio.run(run())
