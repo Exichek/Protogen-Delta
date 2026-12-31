@@ -26,7 +26,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.services.appearance_analysis import AppearanceAnalyzer
 from protogen_delta.services.appearance_image import prepare_appearance_image
-from protogen_delta.services.deepseek import ImageInput
+from protogen_delta.services.deepseek import ImageInput, visual_content
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GEMINI_MODEL = "gemini-3.8-flash"
@@ -124,10 +124,7 @@ class ComparisonModel:
             options["temperature"] = 0
         if json_response:
             options["response_format"] = {"type": "json_object"}
-        content: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
-        content.extend(
-            {"type": "image_url", "image_url": {"url": im.data_url()}} for im in images
-        )
+        content = visual_content(user_message, images)
         try:
             response = await self.client.chat.completions.create(
                 model=self.model,
@@ -253,7 +250,7 @@ async def main() -> None:
         "providers": (
             ["gemini", "deepseek"] if args.provider == "both" else [args.provider]
         ),
-        "pipeline": "AppearanceAnalyzer: observation + verification, 50s shared timeout",
+        "pipeline": "AppearanceAnalyzer: observation + verification, 120s shared timeout",
         "request_limit_per_provider": 2 * len(cases),
         "retries": 0,
         "settings": {

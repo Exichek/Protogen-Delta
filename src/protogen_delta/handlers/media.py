@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from aiogram import Bot, F, Router
@@ -227,12 +228,17 @@ def create_media_router(
                     break
             albums.pop(key, None)
             album_events.pop(key, None)
+            # Порядок завершения загрузок и запуска обработчиков может отличаться от порядка публикации.
+            if all(isinstance(getattr(m, "message_id", None), int) for m, _ in entries):
+                entries.sort(key=lambda pair: pair[0].message_id)
             results = await asyncio.gather(
                 *(download for _, download in entries),
                 return_exceptions=True,
             )
             images = tuple(
-                result for result in results if isinstance(result, ImageInput)
+                replace(result, label=f"Фото альбома {i} из {len(entries)}")
+                for i, result in enumerate(results, 1)
+                if isinstance(result, ImageInput)
             )
             representative = next(
                 (message for message, _ in entries if message.caption),
@@ -255,9 +261,19 @@ def create_media_router(
                 )
             label = f"альбом из {len(images)} изображений"
             logger.info("Собран Telegram-альбом: images=%d", len(images))
+            captions = [
+                (i, m.caption.strip())
+                for i, (m, _) in enumerate(entries, 1)
+                if m.caption and m.caption.strip()
+            ]
+            text = _media_message(representative, label)
+            if captions and (len(captions) > 1 or failed or captions[0][0] != 1):
+                text = "\n".join(
+                    f"Подпись к фото {i}: {caption}" for i, caption in captions
+                )
             await respond_with_images(
                 representative,
-                _media_message(representative, label),
+                text,
                 images,
             )
         except asyncio.CancelledError:

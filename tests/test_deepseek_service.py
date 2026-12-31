@@ -223,10 +223,16 @@ def test_visual_observation_is_json_without_chat_history_or_tools(
             "role": "user",
             "content": [
                 {"type": "text", "text": "PRIVATE CAPTION"},
-                *[
-                    {"type": "image_url", "image_url": {"url": image.data_url()}}
-                    for image in images
-                ],
+                {
+                    "type": "text",
+                    "text": '{"image_label": "Изображение 1 · изображение"}',
+                },
+                {"type": "image_url", "image_url": {"url": images[0].data_url()}},
+                {
+                    "type": "text",
+                    "text": '{"image_label": "Изображение 2 · изображение"}',
+                },
+                {"type": "image_url", "image_url": {"url": images[1].data_url()}},
             ],
         },
     ]

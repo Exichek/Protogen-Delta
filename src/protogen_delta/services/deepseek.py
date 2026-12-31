@@ -49,6 +49,7 @@ from protogen_delta.services.source_study import (
 )
 from protogen_delta.services.tools import ToolExecutor, get_current_time
 from protogen_delta.services.turn_contract import unquoted_control_text
+from protogen_delta.services.visual_detail import detail_requested, detail_views
 from protogen_delta.services.web_images import (
     remember_web_image_sources,
     web_image_delivery_complete,
@@ -140,6 +141,53 @@ class ImageInput:
         """Преобразовать байты изображения в data URL для DeepSeek API."""
         encoded = base64.b64encode(self.data).decode("ascii")
         return f"data:{self.mime_type};base64,{encoded}"
+
+
+def visual_content(message: str, images: Sequence[ImageInput]) -> list[dict[str, Any]]:
+    """Связать снимок или фрагмент с его местом в наборе прямо перед пикселями."""
+    content: list[dict[str, Any]] = [{"type": "text", "text": message}]
+    for index, image in enumerate(images, 1):
+        if len(images) > 1 or image.label.startswith("Фото альбома "):
+            label = image.label[:190]
+            if not label.startswith(
+                ("Фрагмент исходного изображения ", "Фото альбома ")
+            ):
+                label = f"Изображение {index} · {label}"
+            content.append(
+                {
+                    "type": "text",
+                    "text": json.dumps({"image_label": label}, ensure_ascii=False),
+                }
+            )
+        content.append({"type": "image_url", "image_url": image.image_url()})
+    return content
+
+
+async def detailed_images(
+    message: str, images: Sequence[ImageInput]
+) -> Sequence[ImageInput]:
+    if len(images) != 1 or not detail_requested(message):
+        return images
+    original = images[0]
+    if original.detail == "low" or original.label not in {
+        "фотографию",
+        "изображение-файл",
+        "изображение",
+    }:
+        return images
+    views = await asyncio.to_thread(detail_views, original.data)
+    return (
+        original,
+        *(
+            ImageInput(
+                data,
+                "image/jpeg",
+                f"Фрагмент исходного изображения 1, {area}. Часть того же кадра, не отдельное изображение.",
+                detail="high",
+            )
+            for area, data in views
+        ),
+    )
 
 
 def _forced_web_tool(user_message: str, available: set[str]) -> str | None:
@@ -390,10 +438,7 @@ class DeepSeekService:
     ) -> str:
         """Первый проход внешности без истории и внешних инструментов."""
         started_at = perf_counter()
-        content: list[dict[str, Any]] = [{"type": "text", "text": user_message}]
-        content.extend(
-            {"type": "image_url", "image_url": image.image_url()} for image in images
-        )
+        content = visual_content(user_message, images)
         try:
             response = await self._complete(
                 model=self._model,
@@ -511,19 +556,9 @@ class DeepSeekService:
             {"name": f"tg_{owner}"} if type(owner) is int and 0 < owner < 2**63 else {}
         )
         if images:
-            content: list[dict[str, Any]] = [
-                {
-                    "type": "text",
-                    "text": user_message,
-                }
-            ]
-            content.extend(
-                {
-                    "type": "image_url",
-                    "image_url": image.image_url(),
-                }
-                for image in images
-            )
+            if not json_response:
+                images = await detailed_images(user_message, images)
+            content = visual_content(user_message, images)
             messages.append(
                 cast(
                     ChatCompletionMessageParam,

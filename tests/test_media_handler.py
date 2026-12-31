@@ -665,3 +665,40 @@ def test_album_extends_collection_for_late_arrivals_and_delivers_once() -> None:
         assert len(engine.respond_and_deliver.await_args.kwargs["images"]) == 3
 
     asyncio.run(scenario())
+
+
+def test_album_keeps_caption_numbers_and_order_on_partial_download() -> None:
+    engine = AsyncMock(spec=ResponseEngine)
+    bot = AsyncMock(spec=Bot)
+
+    async def download(file_id: str, *, destination: io.BytesIO) -> io.BytesIO:
+        destination.write(b"bad" if file_id == "2" else JPEG_DATA + file_id.encode())
+        return destination
+
+    bot.download.side_effect = download
+    router = create_media_router(engine, bot, album_delay_seconds=0.01)
+
+    async def run() -> None:
+        await asyncio.gather(
+            *(
+                router.message.handlers[0].callback(
+                    _message(
+                        photo=[SimpleNamespace(file_id=str(n), file_size=10)],
+                        caption=f"Фото {n}",
+                        message_id=n,
+                        media_group_id="group",
+                    )[0]
+                )
+                for n in (3, 1, 2)
+            )
+        )
+
+    asyncio.run(run())
+    call_info = engine.respond_and_deliver.await_args
+    assert call_info is not None
+    assert call_info.args[1].splitlines() == [
+        f"Подпись к фото {i}: Фото {i}" for i in [1, 2, 3]
+    ]
+    images = call_info.kwargs["images"]
+    assert [im.label for im in images] == ["Фото альбома 1 из 3", "Фото альбома 3 из 3"]
+    assert [im.data for im in images] == [JPEG_DATA + b"1", JPEG_DATA + b"3"]
