@@ -137,8 +137,7 @@ class DialogueArchiveService:
         bond = state.relationship
         habits = bond.habits
         if (
-            not word
-            or not self.enabled_for(owner)
+            not self.enabled_for(owner)
             or state.age_restricted
             or not habits.teasing
             or habits.scene_no_teasing
@@ -149,15 +148,30 @@ class DialogueArchiveService:
             or state.roleplay_active
         ):
             return ""
+        if not word:
+            if (
+                not self.episodes
+                or quoted(query)
+                or any(
+                    query.strip().casefold() == t.user_message.strip().casefold()
+                    for t in list(state.history)[-6:]
+                )
+            ):
+                return ""
+            return await self.episodes.association(owner, query, now)
         key = re.compile(rf"\b{word}\b", re.I)
         if any(key.search(t.assistant_message) for t in list(state.history)[-6:]):
             return ""
         matches = await self.repository.search(
-            owner, word, limit=6, exclude_key=current_archive_message.get()
+            owner,
+            word,
+            limit=16,
+            recent=True,
+            exclude_key=current_archive_message.get(),
         )
         distinct = set()
         positive = False
-        for line, reply in zip(matches, matches[1:]):
+        for line, reply in reversed(list(zip(matches, matches[1:]))):
             if (
                 line.role != "user"
                 or reply.role != "assistant"
@@ -166,9 +180,8 @@ class DialogueArchiveService:
                 or quoted(line.text)
                 or quoted(reply.text)
                 or not 0 <= reply.created_at - line.created_at <= 600
-                or not 6 * 3600 <= now - reply.created_at <= 90 * 86400
+                or not 0 <= now - reply.created_at <= 180 * 86400
                 or not key.search(line.text)
-                or not key.search(reply.text)
             ):
                 continue
             if re.search(
@@ -176,8 +189,14 @@ class DialogueArchiveService:
                 line.text + " " + reply.text,
                 re.I,
             ):
-                return ""
-            if address(line.text) != word:
+                break
+            if not key.search(reply.text) or now - reply.created_at < 6 * 3600:
+                continue
+            if address(line.text) != word and not re.search(
+                rf"(?:^|[.!?]\s*)(?:ну |все будет |всё будет )?(?:что|привет|хорошо|эй|спасибо)[, ]+{word}[,:!?.]",
+                line.text,
+                re.I,
+            ):
                 continue
             distinct.add(line.source_key)
             positive |= bool(
@@ -254,6 +273,12 @@ class DialogueArchiveService:
             "Не переноси позу, согласие и действия в настоящее. "
             "Отличай реплики от пересказа, не угадывай число событий."
         )
+        if not start:
+            note += (
+                " Учитывай, чьи это слова. Различай ссору, извинение и принятое примирение. "
+                "Если что-то запомнилось именно тебе, можешь отозваться по-своему с учётом нынешних чувств. "
+                "Не называй разовую шутку традицией."
+            )
         if compare:
             other = await self.episodes.find(
                 owner, visible, start, end, skip, exclude, skip_episode=lines[0].episode
@@ -274,7 +299,9 @@ class DialogueArchiveService:
         note = "\nОтдельная сцена"
         # Дневной срез не должен раскрывать продолжение той же игры за пределами даты.
         if not start:
-            note += f"\nОписание по репликам участников: {lines[0].description[:490]!r}"
+            note += (
+                f"\nОписание по репликам участников: {lines[0].description[:1300]!r}"
+            )
         for line in lines:
             author = "собеседник" if line.role == "user" else "Дельта"
             stamp = datetime.fromtimestamp(line.at).strftime("%d.%m.%Y %H:%M")
@@ -310,6 +337,27 @@ class DialogueArchiveService:
                 limit=4 if recall else 2,
                 exclude_key=current_archive_message.get(),
             )
+        if len(owners) > 1:
+            recent = await self.repository.recent_shared(
+                owners, limit=6, exclude_key=current_archive_message.get()
+            )
+            keys = {(owner, item.source_key) for owner, item in selected}
+            selected += [
+                (owner, item)
+                for owner, item in recent
+                if (owner, item.source_key) not in keys
+            ]
+        # У журнала сцен собственные правила подбора и изоляции. Обычный
+        # полнотекстовый поиск не должен возвращать те же реплики вторым путём.
+        if self.episodes and selected:
+            logged = await self.episodes.recorded_sources(
+                [(owner, item.source_key) for owner, item in selected]
+            )
+            selected = [
+                (owner, item)
+                for owner, item in selected
+                if (owner, item.source_key) not in logged
+            ]
         if topic and selected:
             sources = [
                 (owner, item)
@@ -342,16 +390,6 @@ class DialogueArchiveService:
                     revisions[key] = " " + note
                 if not recall and len(revisions) == 2:
                     break
-        if len(owners) > 1:
-            recent = await self.repository.recent_shared(
-                owners, limit=6, exclude_key=current_archive_message.get()
-            )
-            keys = {(owner, item.source_key) for owner, item in selected}
-            selected += [
-                (owner, item)
-                for owner, item in recent
-                if (owner, item.source_key) not in keys
-            ]
         if not selected:
             return []
         return [

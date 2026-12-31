@@ -10,6 +10,7 @@ from protogen_delta.core.character_preferences import (
     preference_domain,
     preference_request,
     preference_title,
+    shared_experience,
 )
 from protogen_delta.core.delta_notes import (
     notes_generation,
@@ -56,7 +57,8 @@ class DeltaNotesService:
                 return
             if (
                 not re.search(r"\b(?:теперь|вс[её] же)\b", text, re.I)
-                or not re.search(
+                or not shared_experience(message)
+                and not re.search(
                     r"\b(?:потому|поскольку|попроб\w*|заметил\w*|довод\w*|оказал\w*|обрати внимание)\b",
                     message,
                     re.I,

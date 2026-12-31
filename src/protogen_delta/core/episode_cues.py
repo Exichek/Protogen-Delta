@@ -26,10 +26,16 @@ _GENERAL = set(
     )
 )
 _SIGNALS = (
+    (
+        "любимый момент",
+        r"мой любимый момент|моя любимая шутка|особенно понравил(?:ся|ось)|хочу запомнить",
+    ),
+    ("традиция", r"наша традиция|нашей традицией|наш ритуал|наш[ау] шутк[ау]"),
+    ("ссора", r"поссорились|я обиделся|меня задело|мне обидно|мне неприятно"),
     ("пересмотр", r"передумал[аи]?|изменил[аи]? мнение|поменял[аи]? мнение"),
     ("решение", r"решил[аи]?|выбираю|выбрал[аи]?|договорились|решено"),
     ("обращение", r"прозвище|называй меня|буду звать|назвал[аи]? тебя"),
-    ("примирение", r"помирились|извини|прости|прощаю"),
+    ("примирение", r"помирились|извини|прости|прощаю|я больше не злюсь"),
     (
         "чувства",
         r"мне (?:очень )?(?:приятно|нравится|обидно|важно|дорого)|я (?:рад|обижен|злюсь)",
@@ -49,6 +55,12 @@ def episode_terms(query: str) -> tuple[set[str], set[str]]:
     )
     if anchor and (focus := set(memory_terms(anchor[1])) - _GENERAL):
         words = focus
+    if name := re.search(
+        r"\b(?:называл|назвал|звал|окрестил)[аи]? (?:тебя|меня) ([а-яё]{3,24})\b",
+        query,
+        re.I,
+    ):
+        words = set(memory_terms(name[1])) - _GENERAL or words
     related = set(related_terms(tuple(sorted(words))))
     for group in _GROUPS:
         if group & words:
@@ -72,22 +84,76 @@ def describe(rows: Sequence[tuple[str, str, float, str]]) -> str:
         line = f"{actor} — {visible[:100]}"
         if role == "user":
             own.append((i, line))
-        if "?" in visible or re.search(
-            r"\b(?:не|если|может быть|кажется|допустим)\b", visible, re.I
-        ):
-            continue
-        for label, marker in _MARKERS:
-            if marker.search(visible[:100]):
-                important[label] = (i, label + " · " + line)
-                break
+        for sentence in re.findall(r"[^.!?]+[.!?]?", visible):
+            if "?" in sentence or re.search(
+                r"\b(?:если|может быть|кажется|допустим|не(?! злюсь))\b", sentence, re.I
+            ):
+                continue
+            for label, marker in _MARKERS:
+                if label == "любимый момент" and role != "assistant":
+                    continue
+                if found := marker.search(sentence):
+                    start = max(0, found.start() - 28)
+                    end = start + 94
+                    excerpt = ("…" if start else "") + sentence[start:end].strip()
+                    important[label] = (i, f"{label} · {actor} — {excerpt}")
+                    break
     chosen = dict(own[:1] + own[-1:])
     if own and not important:
         chosen.update([own[len(own) // 2]])
-    for idx, summary in [
-        important[label] for label, _ in _MARKERS if label in important
-    ][:4]:
-        chosen[idx] = summary
+    selected: dict[int, list[str]] = {}
+    for idx, summary in important.values():
+        selected.setdefault(idx, []).append(summary)
+    for idx, details in selected.items():
+        chosen[idx] = " / ".join(details)
     return " → ".join(chosen[idx] for idx in sorted(chosen)) or "Начало игры"
+
+
+def association_terms(query: str) -> set[str]:
+    """Два содержательных слова в короткой реплике, без цитат и просьб забыть."""
+    if (
+        len(query) > 155
+        or query != unquoted_control_text(query)
+        or re.search(
+            r"\b(?:не|нет|забудь|хватит|стоп|перестань|прекрати|удали|без|обидно)\b|https?://",
+            query,
+            re.I,
+        )
+    ):
+        return set()
+    stop = set(
+        memory_terms(
+            "опять снова совсем теперь очень только просто сейчас давай хорошо спасибо больше люблю нравится"
+        )
+    )
+    keys = {
+        w
+        for w in set(memory_terms(query)) - _GENERAL - stop
+        if len(w) >= 3 and w.isalpha()
+    }
+    return keys if 2 <= len(keys) <= 7 else set()
+
+
+def response_kind(text: str) -> str:
+    """Реакция самого Дельты. Выводим только метку, без слов старой игры."""
+    clean = unquoted_control_text(text)
+    if re.search(
+        r"\b(?:не надо|не нравится|хватит|мне неприятно|не хочу|перестань|забудь)\b",
+        clean,
+        re.I,
+    ):
+        return "стоп"
+    for sentence in re.split(r"(?<=[.!?])\s+", clean):
+        if "?" in sentence or re.search(
+            r"\b(?:не|если|может|допустим|твой|тебе)\b", sentence, re.I
+        ):
+            continue
+        for label, marker in _MARKERS:
+            if label in ("любимый момент", "традиция", "шутка") and marker.search(
+                sentence
+            ):
+                return label
+    return ""
 
 
 # За пределы RP выходит лишь само обращение из текущей реплики, без цитат сцены.

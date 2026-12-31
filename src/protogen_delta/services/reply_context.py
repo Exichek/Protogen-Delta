@@ -280,6 +280,7 @@ class ReplyContextBuilder(ReplyPrompts):
                     and "?" in request.sources[0].text
                 ):
                     user_state.plan_focus = "named"
+        preference = ""
         if not is_rp and not user_state.roleplay_active:
             own_message = "\n".join(request.controls)
             if (
@@ -667,7 +668,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 ):
                     intensity.append(affection)
             if not appearance_profile_context(user_state, conversation=True):
-                if cue := character_cue(own):
+                if not preference and (cue := character_cue(own)):
                     state_context.insert(1, cue)
             if (
                 self._memory is not None

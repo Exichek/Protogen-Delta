@@ -10,7 +10,12 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from protogen_delta.core.episode_cues import describe, episode_terms
+from protogen_delta.core.episode_cues import (
+    association_terms,
+    describe,
+    episode_terms,
+    response_kind,
+)
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.repositories.dialogue_archive import DialogueMessage
 
@@ -68,11 +73,14 @@ class SceneEpisodes:
                 CREATE INDEX IF NOT EXISTS episode_turn ON episode_messages(user_id,turn_key);
                 CREATE INDEX IF NOT EXISTS episode_key ON episode_messages(user_id,episode);
             """)
+            rebuild = db.execute("PRAGMA user_version").fetchone()[0] == 0
             for owner, scene in db.execute(
                 "SELECT user_id,episode FROM episode_index"
             ).fetchall():
-                if not self._file(owner, scene).is_file():
+                if rebuild or not self._file(owner, scene).is_file():
                     self._refresh(db, owner, scene)
+            if rebuild:
+                db.execute("PRAGMA user_version=1")
         self.path.chmod(0o600)
 
     def _file(self, owner: int, scene: str) -> Path:
@@ -232,6 +240,74 @@ class SceneEpisodes:
 
         await asyncio.to_thread(remove)
 
+    async def recorded_sources(
+        self, keys: list[tuple[int, str]]
+    ) -> set[tuple[int, str]]:
+        """Поиск по уникальному ключу владельца и реплики, включая старые версии."""
+        if not keys:
+            return set()
+
+        def read() -> set[tuple[int, str]]:
+            with closing(self._connect()) as db:
+                return {
+                    pair
+                    for pair in keys
+                    if db.execute(
+                        "SELECT 1 FROM episode_messages WHERE user_id=? AND source_key=?",
+                        pair,
+                    ).fetchone()
+                }
+
+        return await asyncio.to_thread(read)
+
+    async def association(self, owner: int, query: str, now: float) -> str:
+        terms = association_terms(query)
+        if not terms:
+            return ""
+
+        def read() -> str:
+            match = " OR ".join('"' + term + '"' for term in sorted(terms))
+            with closing(self._connect()) as db:
+                rows = db.execute(
+                    """
+                    SELECT m.episode,m.search_text,a.search_text,a.text
+                    FROM episode_fts JOIN episode_messages m ON episode_fts.rowid=m.id
+                    JOIN episode_messages a ON a.user_id=m.user_id AND a.episode=m.episode AND a.turn_key=m.turn_key
+                    WHERE m.user_id=? AND m.role='user' AND a.role='assistant'
+                    AND m.origin IN ('диалог','правка') AND a.origin IN ('диалог','правка')
+                    AND m.created_at>=? AND a.created_at<? AND episode_fts MATCH ?
+                    ORDER BY a.created_at DESC,a.id DESC LIMIT 50""",
+                    (owner, now - 180 * 86400, now - 6 * 3600, match),
+                )
+                links: set[str] = set()
+                tone = ""
+                anchors: set[str] = set()
+                for scene, user, answer, text in rows:
+                    common = terms.intersection(user.split(), answer.split())
+                    if len(common) < 2 or (anchors and not anchors.issubset(common)):
+                        continue
+                    kind = response_kind(text)
+                    if kind == "стоп":
+                        break
+                    if kind:
+                        tone = tone or kind
+                        anchors = anchors or common
+                        links.add(scene)
+                if not tone:
+                    return ""
+                repeated = len(links) > 1
+                if tone == "традиция" and not repeated:
+                    tone = "идея для традиции"
+                return (
+                    "Знакомое сочетание из текущей реплики встречалось в вашем разговоре. "
+                    + ("В нескольких разных эпизодах. " if repeated else "")
+                    + f"Твоя тогдашняя реакция — {tone}. "
+                    "Если уместно, коротко откликнись в своём нынешнем настроении. "
+                    "Не приписывай собеседнику те же чувства, не цитируй игру и не продолжай её."
+                )
+
+        return await asyncio.to_thread(read)
+
     async def find(
         self,
         owner: int,
@@ -259,13 +335,18 @@ class SceneEpisodes:
                     if not group or target:
                         continue
                     match = " OR ".join('"' + term + '"' for term in sorted(group))
-                    target = db.execute(
-                        "SELECT m.id,m.episode,m.created_at FROM episode_messages m "
+                    rows = db.execute(
+                        "SELECT m.id,m.episode,m.created_at,m.search_text FROM episode_messages m "
                         "JOIN episode_fts ON episode_fts.rowid=m.id WHERE "
                         + conditions
-                        + " AND episode_fts MATCH ? ORDER BY rank,created_at DESC,m.id DESC LIMIT 1",
+                        + " AND episode_fts MATCH ? ORDER BY rank,created_at DESC,m.id DESC LIMIT 80",
                         (*args, match),
-                    ).fetchone()
+                    ).fetchall()
+                    if rows:
+                        target = max(
+                            rows,
+                            key=lambda row: len(group.intersection(row[3].split())),
+                        )[:3]
                 if not target and not terms:
                     target = db.execute(
                         select + " ORDER BY created_at DESC,id DESC LIMIT 1", args

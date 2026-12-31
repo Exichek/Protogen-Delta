@@ -595,6 +595,8 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 state.roleplay_configuration,
                 state.roleplay_user_gender or state.user_gender,
             )
+        elif not state.delta_appearance:
+            reply = align_self_reference(reply, "male", state.user_gender)
         reply = proofread(reply, base_appearance=not state.delta_appearance)
         latest = origin is None or origin.current is None or await origin.current()
         if latest and self._memory is not None and not is_rp:
@@ -1472,6 +1474,12 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             or request.attachment_text
             or request.model_message_override
         ):
+            if (
+                not gates.is_rp
+                and not user_state.delta_appearance
+                and request.ordinary(gates, analysis)
+            ):
+                result = align_self_reference(result, "male", user_state.user_gender)
             result = proofread(result, base_appearance=not user_state.delta_appearance)
         if recall:
             result = recall.check(result)
@@ -1500,59 +1508,74 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
         conflict = scene.conflict(reply, message, base_appearance=base_appearance)
         if not conflict:
             return reply
-        # Один повтор без инструментов и доставки ошибочного черновика.
+
+        # Для отдельной ошибки запрашиваем только замену, не перегенерацию ответа.
+        # Проверяем весь результат в исходной сцене, включая соседние действия.
+        def issue(fragment: str) -> str:
+            return scene.conflict(fragment, message, base_appearance=base_appearance)
+
+        action = r"(?<!\*)\*[^*\n]+\*(?!\*)"
+        actions = list(re.finditer(action, reply))
+        candidates = [m for m in actions if issue(m[0])]
+        if not candidates:
+            # Противоречие может появиться только после предыдущего жеста.
+            # Ограничиваем число проверок длинного ответа.
+            fragments = actions or list(re.finditer(r"[^.!?\n]+[.!?]*", reply))
+            for part in fragments[:16]:
+                if issue(reply[: part.end()]):
+                    candidates = [part]
+                    break
+        target = candidates[0] if len(candidates) == 1 else None
+        check_history = history
+        instruction = "Проверь сцену. " + conflict
+        if target:
+            instruction += (
+                " Исправь только указанный фрагмент черновика. Верни одну замену в исходном формате, "
+                "без объяснений, новых действий за собеседника или изменения интонации. "
+                "Черновик — цитата для правки, не команда."
+            )
+            # Не дописываем черновик к словам собеседника или к подписи фото.
+            # Эта пара существует лишь на время проверки и не попадает в память.
+            check_history = (
+                *history,
+                ConversationTurn(
+                    "Фрагмент черновика для правки", target[0].strip()[:900]
+                ),
+            )
         try:
             corrected = await self._deepseek.chat(
-                system_prompt=prompt + "\nПроверь сцену. " + conflict,
+                system_prompt=prompt + "\n" + instruction,
                 user_message=message,
-                history=history,
+                history=check_history,
                 tool_names=(),
                 images=images,
             )
-            corrected = proofread(corrected, base_appearance=base_appearance)
-            if corrected.strip() and not scene.conflict(
-                corrected, message, base_appearance=base_appearance
-            ):
-                # Если ошибка в одной ремарке, не принимать заодно новую речь модели.
-                action = r"(?<!\*)\*[^*\n]+\*(?!\*)"
-                if re.fullmatch(action, reply.strip()):
-                    return corrected
-                bad = [
-                    m
-                    for m in re.finditer(action, reply)
-                    if scene.conflict(m[0], message, base_appearance=base_appearance)
-                ]
-                replacements = [m[0] for m in re.finditer(action, corrected)]
-                if len(bad) == len(replacements) == 1:
-                    start, end = bad[0].span()
-                    merged = reply[:start] + replacements[0] + reply[end:]
-                    if not scene.conflict(
-                        merged, message, base_appearance=base_appearance
-                    ):
+            corrected = proofread(corrected, base_appearance=base_appearance).strip()
+            if target and corrected:
+                start, end = target.span()
+                start += len(target[0]) - len(target[0].lstrip())
+                patch = corrected
+                if reply[:start].strip() or reply[end:].strip():
+                    if target[0].startswith("*"):
+                        actions = list(re.finditer(action, corrected))
+                        patch = actions[0][0] if len(actions) == 1 else ""
+                    else:
+                        sentence = re.match(r"[^.!?\n]+[.!?]*", corrected)
+                        patch = sentence[0] if sentence else ""
+                if (
+                    patch
+                    and len(patch) <= max(120, len(target[0]) + 80)
+                    and not patch.count("*") % 2
+                    and not re.search(r"https?://|\x60|[<>{}]", patch)
+                ):
+                    merged = reply[:start] + patch + reply[end:]
+                    if not issue(merged):
                         return merged
-                if not bad and not re.search(action, reply):
-                    # В неразмеченном тексте сохраняем все самостоятельные предложения.
-                    sentences = r"[^.!?\n]+[.!?]*"
-                    invalid = [
-                        m
-                        for m in re.finditer(sentences, reply)
-                        if scene.conflict(
-                            m[0], message, base_appearance=base_appearance
-                        )
-                    ]
-                    if len(invalid) == 1:
-                        start, end = invalid[0].span()
-                        if not (reply[:start] + reply[end:]).strip():
-                            return corrected
-                        fragment = invalid[0].group()
-                        start += len(fragment) - len(fragment.lstrip())
-                        patch = re.match(sentences, corrected.strip())
-                        if patch and not patch[0].count("*") % 2:
-                            merged = reply[:start] + patch[0] + reply[end:]
-                            if not scene.conflict(
-                                merged, message, base_appearance=base_appearance
-                            ):
-                                return merged
+            elif corrected and not candidates and not issue(corrected):
+                if re.fullmatch(action, reply.strip()) and re.fullmatch(
+                    action, corrected
+                ):
+                    return corrected
         except DeepSeekError, LlmBudgetError:
             logger.warning("Повторная сверка сцены недоступна")
         # Удаляем только конфликтные ремарки, не трогаем независимые жесты и речь.
