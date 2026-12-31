@@ -98,15 +98,11 @@ def create_art_router(
     async def random_art(message: Message) -> None:
         """Отправить случайный арт из локального хранилища."""
         if message.from_user is None or user_states is None:
-            await message.answer(
-                "Коллекция доступна только в режиме 18+. Выбери режим через /adult."
-            )
+            await message.answer("Коллекция доступна только в режиме 18+.")
             return
         async with user_states.use(message.from_user.id) as state:
             if state.content_mode != "adult":
-                await message.answer(
-                    "Коллекция доступна только в режиме 18+. Выбери режим через /adult."
-                )
+                await message.answer("Коллекция доступна только в режиме 18+.")
                 return
             # Держим блокировку до отправки: смена возраста не обгоняет выдачу.
             await send_random_art(message)

@@ -221,7 +221,7 @@ def test_full_reset_waits_both_deliveries_and_removes_every_scope(
             state = engine._user_states.get_conversation(1, chat)
             assert not state.history and not state.roleplay_active
             assert state.delta_appearance == ""
-            assert state.content_mode == "unselected"
+            assert state.content_mode == "adult"
 
     asyncio.run(scenario())
 
@@ -437,7 +437,7 @@ def test_reset_router_protects_facts_statistics_and_registration_until_cleanup_f
         async def update_menu(user_id: int, mode: str) -> None:
             # This callback may use the store only after the reset barrier ends.
             async with states.use(user_id) as state:
-                assert state.content_mode == mode == "unselected"
+                assert state.content_mode == mode == "adult"
 
         router = create_reset_router(engine, users, memory, update_menu, statistics)
         callback, edit, _ = _create_callback_mock("reset:confirm:1:1000", user_id=1)
@@ -449,7 +449,7 @@ def test_reset_router_protects_facts_statistics_and_registration_until_cleanup_f
 
         async def new_read() -> None:
             async with states.use_conversation(1, -10) as state:
-                assert state.content_mode == "unselected"
+                assert state.content_mode == "adult"
                 assert not state.history
                 assert not await facts.all(1)
                 assert not await episodes.recent(1)

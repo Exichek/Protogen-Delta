@@ -267,7 +267,7 @@ def test_emotion_decay_during_generation_does_not_cancel_initiative(
                 await repo.note_user_activity(7, now[0])
             elif change == "mode":
                 async with states.use_conversation(7) as current:
-                    current.content_mode = "adult"
+                    current.content_mode = "soft"
             return "Есть настроение поболтать :3"
 
         model.chat.side_effect = generate

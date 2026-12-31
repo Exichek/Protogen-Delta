@@ -24,7 +24,7 @@ from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.rate_limiter import UserRateLimiter
 from protogen_delta.core.shared_memories import memory_label
 from protogen_delta.core.telegram_commands import ModeChange
-from protogen_delta.core.user_state import ContentMode, UserState, UserStateStore
+from protogen_delta.core.user_state import UserState, UserStateStore
 from protogen_delta.miniapp.auth import MiniAppUser
 from protogen_delta.services.appearance_analysis import (
     validate_reference_notes,
@@ -88,7 +88,6 @@ def _profile(
         "age_restricted": state.age_restricted,
         "delta_reference_restricted": state.delta_reference_restricted,
         "roleplay_stopword": state.roleplay_stopword,
-        "roleplay_allow_profanity": state.roleplay_allow_profanity,
         "roleplay_active": state.roleplay_active,
         "roleplay_configuration": state.roleplay_configuration,
         "user_gender": state.user_gender,
@@ -348,18 +347,13 @@ class ProfileRoutes:
                 raise web.HTTPConflict(
                     text="Персонаж уже изменился. Открой панель заново."
                 )
-            previous_mode = state.content_mode
             for key in ("user_gender", "roleplay_user_gender"):
                 if key in payload:
                     setattr(state, key, payload[key])
-            if allow_profanity is not None:
-                state.roleplay_allow_profanity = allow_profanity
             if stopword is not None:
                 state.roleplay_stopword = stopword
-            if content_mode is not None:
-                state.content_mode = cast(ContentMode, content_mode)
-                if content_mode == "soft" and previous_mode != content_mode:
-                    state.stop_roleplay()
+            # Старые клиенты ещё отправляют режим и флаг мата при сохранении.
+            # Они не должны менять доступ и перезапускать сцену.
             if roleplay_active is not None:
                 if roleplay_active:
                     state.roleplay_active = True
@@ -383,9 +377,6 @@ class ProfileRoutes:
             if boundaries is not None:
                 state.roleplay_boundaries = boundaries.strip()
             response = self._profile(state, user)
-            mode = state.content_mode
-        if mode != previous_mode and self._on_mode_change is not None:
-            await self._on_mode_change(user.id, mode)
         return web.json_response(response, headers={"Cache-Control": "no-store"})
 
     async def _delete_roleplay_profile(self, request: web.Request) -> web.Response:

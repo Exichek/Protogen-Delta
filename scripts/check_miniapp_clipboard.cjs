@@ -94,7 +94,7 @@ async function main() {
     assert.equal(await settings.locator('#stopword').inputValue(), 'Пауза');
     await settings.close();checks++;
     settings=await fresh(false,'ready',true);
-    assert.equal(await settings.locator('#content-mode option[value="adult"]').isDisabled(),true);
+    assert.equal(await settings.locator('#content-mode').count(),0);
     assert.equal(await settings.locator('#age-restriction-hint').isVisible(),true);
     await settings.close();checks++;
     let editor = await fresh(true);

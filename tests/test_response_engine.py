@@ -271,8 +271,8 @@ def test_response_engine_passes_image_and_visual_behavior_context() -> None:
     )
 
 
-def test_response_engine_applies_soft_mode_before_age_selection() -> None:
-    """Без подтверждения возраста движок должен использовать мягкий режим."""
+def test_response_engine_default_does_not_claim_confirmation() -> None:
+    """Режим по умолчанию не доказывает возраст собеседника."""
     engine, _, deepseek_mock, _, _, _ = _create_engine()
 
     asyncio.run(engine.respond(TEST_USER_ID, "Привет"))
@@ -280,8 +280,8 @@ def test_response_engine_applies_soft_mode_before_age_selection() -> None:
     call = deepseek_mock.chat.await_args
     assert call is not None
     prompt = call.kwargs["system_prompt"]
-    assert "ещё не выбрал возрастной режим" in prompt
-    assert "не откровенные описания гениталий" in prompt
+    assert "По умолчанию действует режим 18+" in prompt
+    assert "явно подтвердил совершеннолетие" not in prompt
 
 
 def test_response_engine_applies_confirmed_adult_mode() -> None:
@@ -294,7 +294,7 @@ def test_response_engine_applies_confirmed_adult_mode() -> None:
     call = deepseek_mock.chat.await_args
     assert call is not None
     prompt = call.kwargs["system_prompt"]
-    assert "явно подтвердил совершеннолетие" in prompt
+    assert "По умолчанию действует режим 18+" in prompt
     assert "только между совершеннолетними персонажами" in prompt
     assert "Не добавляй пошлость в нейтральные темы" in prompt
 

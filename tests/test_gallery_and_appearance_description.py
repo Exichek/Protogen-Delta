@@ -291,7 +291,8 @@ def test_text_appearance_api_isolates_profile_and_persists_without_model(
                         "/api/profile", headers=headers, json={"content_mode": mode}
                     )
                 ).status == 200
-                hook.assert_awaited_with(42, mode)
+                hook.assert_not_awaited()
+                assert states.get(42).content_mode == "adult"
         fresh = UserStateStore(persistence=UserStateRepository(tmp_path))
         async with fresh.use(42) as state:
             assert state.delta_appearance == "Рога назад"

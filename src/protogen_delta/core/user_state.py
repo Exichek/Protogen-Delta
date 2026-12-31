@@ -154,7 +154,7 @@ class PersistentUserState:
     delta_appearance_profile: str = ""
     roleplay_character_thumbnail: str = ""
     roleplay_character_restricted: bool = False
-    content_mode: ContentMode = "unselected"
+    content_mode: ContentMode = "adult"
     age_restricted: bool = False
     delta_reference_restricted: bool = False
     roleplay_stopword: str = "стоп"
@@ -253,7 +253,7 @@ class UserState:
     delta_appearance_profile: str = ""
     roleplay_character_thumbnail: str = ""
     roleplay_character_restricted: bool = False
-    content_mode: ContentMode = "unselected"
+    content_mode: ContentMode = "adult"
     age_restricted: bool = False
     delta_reference_restricted: bool = False
     roleplay_stopword: str = "стоп"
@@ -357,7 +357,7 @@ class UserState:
         self.delta_reference_restricted = False
         self.roleplay_stopword = "стоп"
         self.roleplay_allow_profanity = False
-        self.content_mode = "soft" if self.age_restricted else "unselected"
+        self.content_mode = "soft" if self.age_restricted else "adult"
 
 
 class UserStateStore:
@@ -731,7 +731,7 @@ class UserStateStore:
             state.roleplay_character_restricted = (
                 persistent_state.roleplay_character_restricted
             )
-            state.content_mode = persistent_state.content_mode
+            state.content_mode = "soft" if persistent_state.age_restricted else "adult"
             state.age_restricted = persistent_state.age_restricted
             state.delta_reference_restricted = (
                 persistent_state.delta_reference_restricted

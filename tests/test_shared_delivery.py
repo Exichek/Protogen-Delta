@@ -251,7 +251,8 @@ def test_peer_context_deleted_on_reset_without_settings_transfer(
         for owner in (1, 2):
             async with states.use(owner) as state:
                 state.content_mode = "soft"
-                state.roleplay_allow_profanity = owner == 2
+                state.age_restricted = owner == 2
+                state.user_gender = "male" if owner == 2 else "female"
                 state.history.append(ConversationTurn("PRIVATE_OLD", "PRIVATE_REPLY"))
                 states.mark_history_updated(state)
             await repo.save(owner, message(f"{owner}", "PRIVATE_OLD"))
@@ -262,7 +263,11 @@ def test_peer_context_deleted_on_reset_without_settings_transfer(
         restored = UserStateStore(persistence=UserStateRepository(tmp_path))
         async with restored.use(2) as state:
             assert not state.history
-            assert state.content_mode == "soft" and state.roleplay_allow_profanity
+            assert (
+                state.content_mode == "soft"
+                and state.age_restricted
+                and state.user_gender == "male"
+            )
         async with restored.use_conversation(2, -10) as state:
             assert not state.history
         assert not await repo.search(2, "PRIVATE")

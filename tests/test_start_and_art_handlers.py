@@ -13,7 +13,6 @@ from aiogram.types import Message
 
 import protogen_delta.handlers.art as art_module
 from protogen_delta.core.user_state import UserStateStore
-from protogen_delta.handlers.adult import AGE_PROMPT_TEXT
 from protogen_delta.handlers.art import create_art_router
 from protogen_delta.handlers.start import (
     FIRST_START_FALLBACK_BODY,
@@ -77,7 +76,7 @@ def _assert_first_start_reply(
     expected_body: str,
 ) -> None:
     """Проверить вариативное начало и ожидаемое тело первого приветствия."""
-    assert answer_mock.await_count == 2
+    assert answer_mock.await_count == 1
 
     call = answer_mock.await_args_list[0]
 
@@ -92,11 +91,6 @@ def _assert_first_start_reply(
     from protogen_delta.services.privacy_notice import DATA_NOTICE
 
     assert body == expected_body + "\n\n" + DATA_NOTICE
-    age_call = answer_mock.await_args_list[1]
-    assert age_call.args == (AGE_PROMPT_TEXT,)
-    assert age_call.kwargs["reply_markup"].inline_keyboard[0][0].text == (
-        "🔞 Мне есть 18"
-    )
 
 
 def test_start_generates_greeting_for_new_user() -> None:
@@ -244,7 +238,7 @@ def test_start_generates_new_message_for_existing_user() -> None:
     assert answer_mock.await_args_list[0].args == (
         "Снова привет. Что сегодня делаем?\n\n" + DATA_NOTICE,
     )
-    assert answer_mock.await_args_list[1].args == (AGE_PROMPT_TEXT,)
+    assert answer_mock.await_count == 1
 
 
 def test_repeat_start_uses_fallback_when_generation_fails() -> None:
@@ -280,7 +274,7 @@ def test_repeat_start_uses_fallback_when_generation_fails() -> None:
     assert answer_mock.await_args_list[0].args == (
         REPEAT_START_FALLBACK + "\n\n" + DATA_NOTICE,
     )
-    assert answer_mock.await_args_list[1].args == (AGE_PROMPT_TEXT,)
+    assert answer_mock.await_count == 1
 
 
 def test_start_does_not_repeat_age_prompt_after_selection() -> None:

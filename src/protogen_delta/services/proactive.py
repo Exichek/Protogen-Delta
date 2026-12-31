@@ -179,7 +179,6 @@ class _ConversationSnapshot:
     roleplay_active: bool
     history: tuple[ConversationTurn, ...]
     version: tuple[object, ...]
-    allow_profanity: bool = False
     # Эти значения меняются при обычном затухании между двумя чтениями.
     # Актуальность ответа определяют история, версия настроек и activity_version.
     emotion_context: tuple[str, ...] = field(default=(), compare=False)
@@ -227,11 +226,9 @@ class _ConversationSnapshot:
                 state.age_restricted,
                 state.delta_reference_restricted,
                 state.roleplay_character_restricted,
-                state.roleplay_allow_profanity,
                 state.relationship.habits.contact_space,
                 state.relationship.habits.affection_paused,
             ),
-            state.roleplay_allow_profanity,
             tuple(
                 build_state_context(
                     state,
@@ -761,11 +758,7 @@ class ProactiveMessenger:
                     plan = InitiativePlan(
                         "roleplay", "Предложить вернуться к активной RP-сцене", ""
                     )
-                rules = (
-                    _ROLEPLAY_RULES
-                    + "\n"
-                    + roleplay_speech_style(snapshot.allow_profanity)
-                )
+                rules = _ROLEPLAY_RULES + "\n" + roleplay_speech_style()
                 invitation = _ROLEPLAY_INVITATION
                 request = (
                     "Напиши короткое приглашение вернуться к активной RP-сцене. "

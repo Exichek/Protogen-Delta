@@ -155,7 +155,7 @@ def test_miniapp_profile_api_reads_and_updates_own_state() -> None:
             assert profile.status == 200
             initial = await profile.json()
             assert initial["user"]["id"] == 42
-            assert initial["content_mode"] == "unselected"
+            assert initial["content_mode"] == "adult"
 
             updated = await client.patch(
                 "/api/profile",

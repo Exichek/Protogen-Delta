@@ -564,7 +564,7 @@ class ReplyContextBuilder(ReplyPrompts):
 
         if adult_allowed:
             state_context.append(
-                "Пользователь явно подтвердил совершеннолетие и включил режим "
+                "По умолчанию действует режим "
                 "18+. Можно прямо и естественно поддерживать откровенные взрослые "
                 "темы, сексуальный RP и реакции на эротические изображения, когда "
                 "сам пользователь задаёт такой контекст. Не добавляй пошлость в "
@@ -573,11 +573,7 @@ class ReplyContextBuilder(ReplyPrompts):
                 "персонажами по взаимному согласию."
             )
         else:
-            selection = (
-                "Пользователь выбрал мягкий режим."
-                if user_state.content_mode == "soft"
-                else "Пользователь ещё не выбрал возрастной режим; применяй мягкий."
-            )
+            selection = "Для этого профиля или образа действует мягкий режим."
             state_context.append(
                 f"{selection} Допустимы романтика, дружеский флирт и лёгкие намёки, "
                 "но не откровенные описания гениталий или сексуальных действий и "
@@ -937,7 +933,7 @@ class ReplyContextBuilder(ReplyPrompts):
             trusted_input_context=trusted_input_context,
             content_mode="adult" if adult_allowed else "soft",
             scene_context=scene_context,
-            allow_profanity=user_state.roleplay_allow_profanity,
+            allow_profanity=True,
             adult_context=(
                 adult_allowed
                 and not technical_topic
@@ -1063,10 +1059,13 @@ class ReplyContextBuilder(ReplyPrompts):
             ):
                 state_context.append(profile_context)
 
-        if is_rp:
-            scene_context.append(
-                roleplay_speech_style(user_state.roleplay_allow_profanity)
+        if not is_rp and not capability_overview:
+            state_context.insert(
+                0,
+                "Мат допустим по ситуации. Сохраняй свою манеру речи, учитывай просьбу говорить без мата.",
             )
+        if is_rp:
+            scene_context.append(roleplay_speech_style())
             if profile_context := appearance_profile_context(user_state):
                 scene_context.append(profile_context)
 

@@ -366,8 +366,10 @@ def test_command_sends_post_and_remembers_it(tmp_path: Path) -> None:
 def test_direct_query_uses_safe_mode(tmp_path: Path) -> None:
     message, raw = _message("dragon order:favcount")
     client = _Client([_post()])
+    states = UserStateStore()
+    states.get(7).age_restricted = True
     router = create_e621_router(
-        cast(E621Client, client), E621HistoryRepository(tmp_path), UserStateStore()
+        cast(E621Client, client), E621HistoryRepository(tmp_path), states
     )
     asyncio.run(_call_message(router, 1, message))
     raw.answer_photo.assert_awaited_once()

@@ -32,24 +32,38 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     meter.value = percent; meter.textContent = percent + '%';
     document.querySelector('#delta-arousal-value').textContent = percent + '%';
   };
+  let profileReady = false, profileRevision = 0;
+  const showAccess = p => {
+    profileRevision++;
+    document.querySelector("#rp-state").textContent = p.roleplay_active ? "Активна" : "Выключена";
+    document.querySelector("#mode").textContent = p.content_mode === "adult" && !p.age_restricted ? "18+" : "Обычный";
+    document.querySelector("#age-restriction-hint").hidden = !p.age_restricted;
+  };
+  const refreshAccess = async () => {
+    if (!profileReady || settingsBusy || document.hidden) return;
+    const revision = ++profileRevision;
+    try {
+      const current = await api();
+      if (revision === profileRevision && !settingsBusy) showAccess(current);
+    } catch {
+      if (revision === profileRevision) document.querySelector("#rp-state").textContent = "Нет данных";
+    }
+  };
+  document.addEventListener("visibilitychange", refreshAccess);
+  tg?.onEvent?.("activated", refreshAccess);
   const render = p => {
+    profileReady = true;
     setFace(p.flushed_face && !p.calm_face ? "aroused" : p.dominant_emotion, p.calm_face);
     renderArousal(p.arousal);
     document.querySelector("#hello").textContent = `${p.user.first_name} · ID ${p.user.id}`;
-    document.querySelector("#content-mode").value = p.content_mode === "adult" ? "adult" : "soft";
-    document.querySelector('#content-mode option[value="adult"]').disabled = Boolean(p.age_restricted);
-    document.querySelector("#age-restriction-hint").hidden = !p.age_restricted;
     document.querySelector("#stopword").value = p.roleplay_stopword || "стоп";
     document.querySelector("#configuration").value = p.roleplay_configuration;
     document.querySelector("#user-gender").value = p.user_gender || "";
     document.querySelector("#rp-user-gender").value = p.roleplay_user_gender || "";
-    document.querySelector("#rp-allow-profanity").checked = Boolean(p.roleplay_allow_profanity);
     renderCharacter(p);
     document.querySelector("#preferences").value = p.roleplay_preferences;
     document.querySelector("#boundaries").value = p.roleplay_boundaries;
     document.querySelector("#fetishes").textContent = `Распознанные темы: ${p.roleplay_fetishes.length ? p.roleplay_fetishes.join(", ") : "пока нет"}`;
-    document.querySelector("#mode").textContent = p.content_mode === "adult" ? "18+" : "Мягкий";
-    document.querySelector("#rp-state").textContent = p.roleplay_active ? "Активна" : "Выключена";
     renderAppearance(p, true);
   };
   const archiveFile = document.querySelector('#archive-file');
@@ -182,7 +196,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     updateAppearanceButtons();
   };
   const updateCharacterButtons = () => {
-    const busy = characterBusy || appearanceBusy || clipboardBusy || appearanceEditing || settingsBusy;
+    const busy = !profileReady || characterBusy || appearanceBusy || clipboardBusy || appearanceEditing || settingsBusy;
     characterFileInput.disabled = busy || !appearanceEnabled;
     document.querySelector("#choose-character").disabled = busy || !appearanceEnabled;
     document.querySelector("#paste-character").disabled = busy || !appearanceEnabled;
@@ -191,15 +205,16 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
     document.querySelector("#analyze-character").disabled = busy || !appearanceEnabled || !selectedCharacterFile;
     document.querySelector("#save-character-description").disabled = busy || document.querySelector("#character").value.trim() === characterSnapshot;
     for (const id of ["character", "character-species", "character-notes"]) document.querySelector(`#${id}`).disabled = busy;
-    document.querySelector("#save").disabled = busy;
-    document.querySelector("#rp-allow-profanity").disabled = busy;
+    for (const id of ["save","clear-rp","stopword","preferences","boundaries"]) {
+      document.getElementById(id).disabled = busy;
+    }
     document.querySelector("#user-gender").disabled = busy;
     document.querySelector("#rp-user-gender").disabled = busy;
     document.querySelector("#configuration").disabled = busy;
   };
   const renderCharacter = p => {
+    showAccess(p);
     characterSnapshot = p.roleplay_character || "";
-    document.querySelector("#rp-state").textContent = p.roleplay_active ? "Активна" : "Выключена";
     document.querySelector("#character").value = characterSnapshot;
     const thumbnail = characterSnapshot && p.roleplay_character_thumbnail;
     const hasThumbnail = typeof thumbnail === "string" && thumbnail.length <= 90000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumbnail);
@@ -525,6 +540,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
   const panels=["rp","tools","translate","markets","weather","memory","chest"];
   for (const name of panels) document.querySelector(`#tab-${name}`).addEventListener("click", () => {
     if(name==="memory")loadMemory();
+    if(name==="rp")refreshAccess();
     for (const tab of panels) { document.querySelector(`#tab-${tab}`).setAttribute("aria-selected", String(tab === name)); document.querySelector(`#${tab}-panel`).hidden = tab !== name; }
     document.body.classList.toggle("translation-view", name === "translate");
     document.body.classList.toggle("markets-view", name === "markets");
@@ -754,6 +770,7 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       try {
         const updated = await api("PATCH", {[field]:value});
         if (updated[field] !== value) throw new Error("Сервер не подтвердил выбор.");
+        showAccess(updated);
         feedback.textContent = "Выбор сохранён.";
         feedback.className = "ok";
       } catch (error) {
@@ -765,5 +782,35 @@ const tg = window.Telegram?.WebApp; if (tg) { tg.ready(); tg.expand(); }
       }
     });
   }
-  document.querySelector("#save").addEventListener("click", async e => { const button=e.currentTarget; settingsBusy=true; updateAppearanceButtons(); status.textContent="Сохраняю…"; status.className=""; try { const p=await api("PATCH",{user_gender:document.querySelector("#user-gender").value,roleplay_user_gender:document.querySelector("#rp-user-gender").value,content_mode:document.querySelector("#content-mode").value,roleplay_configuration:document.querySelector("#configuration").value,roleplay_allow_profanity:document.querySelector("#rp-allow-profanity").checked,roleplay_character:document.querySelector("#character").value,expected_character:characterSnapshot,roleplay_preferences:document.querySelector("#preferences").value,roleplay_boundaries:document.querySelector("#boundaries").value,roleplay_stopword:document.querySelector("#stopword").value}); render(p); status.className="ok"; status.textContent="Сохранено."; tg?.HapticFeedback?.notificationOccurred("success"); } catch(err) { fail(err); } finally { settingsBusy=false; updateAppearanceButtons(); } });
-  document.querySelector("#clear-rp").addEventListener("click", async e => { if (!window.confirm("Удалить персонажа, предпочтения, границы и распознанные RP-темы?")) return; const button=e.currentTarget; button.disabled=true; try { const p=await api("DELETE",null,"/api/profile/roleplay"); render(p); status.className="ok"; status.textContent="RP-профиль очищен. Остальная память сохранена."; } catch(err) { fail(err); } finally { button.disabled=false; } });
+  const saveSettings = async clear => {
+    if (settingsBusy || !profileReady) return;
+    if (clear && !window.confirm("Удалить персонажа, предпочтения, границы и распознанные RP-темы?")) return;
+    settingsBusy = true;
+    updateAppearanceButtons();
+    status.textContent = clear ? "Очищаю…" : "Сохраняю…";
+    status.className = "";
+    try {
+      const value = id => document.getElementById(id).value;
+      const profile = clear ? await api("DELETE", null, "/api/profile/roleplay") : await api("PATCH", {
+        user_gender: value("user-gender"),
+        roleplay_user_gender: value("rp-user-gender"),
+        roleplay_configuration: value("configuration"),
+        roleplay_character: value("character"),
+        expected_character: characterSnapshot,
+        roleplay_preferences: value("preferences"),
+        roleplay_boundaries: value("boundaries"),
+        roleplay_stopword: value("stopword")
+      });
+      render(profile);
+      status.className = "ok";
+      status.textContent = clear ? "RP-профиль очищен. Остальная память сохранена." : "Сохранено.";
+      tg?.HapticFeedback?.notificationOccurred("success");
+    } catch (error) {
+      fail(error);
+    } finally {
+      settingsBusy = false;
+      updateAppearanceButtons();
+    }
+  };
+  document.querySelector("#save").addEventListener("click", () => saveSettings(false));
+  document.querySelector("#clear-rp").addEventListener("click", () => saveSettings(true));

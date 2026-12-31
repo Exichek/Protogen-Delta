@@ -59,7 +59,7 @@ def test_arousal_is_separate_and_gated(
                     headers={"X-Telegram-Init-Data": _signed_init_data(user_id=99)},
                 )
             ).json()
-            assert other["arousal"] is None
+            assert other["arousal"] == 0
             assert (await client.get("/api/memory")).status == 401
 
     asyncio.run(scenario())

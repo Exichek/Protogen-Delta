@@ -315,7 +315,7 @@ def test_new_context_cancels_and_roleplay_keeps_its_invitation(
                 await memories.note_user_activity(7, now[0])
             elif change == "mode":
                 async with states.use_conversation(7) as state:
-                    state.content_mode = "adult"
+                    state.content_mode = "soft"
             return "Продолжим сцену?"
 
         model.chat.side_effect = generate

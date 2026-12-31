@@ -11,10 +11,9 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_miniapp import TOKEN, _signed_init_data
 from test_response_engine import _create_engine
 
-from protogen_delta.core.user_state import ConversationTurn, UserState, UserStateStore
+from protogen_delta.core.user_state import ConversationTurn, UserStateStore
 from protogen_delta.miniapp.server import MiniAppServer
 from protogen_delta.repositories.user_state import UserStateRepository
-from protogen_delta.services.proactive import _ConversationSnapshot
 
 
 @pytest.mark.parametrize("allowed", [False, True])
@@ -26,13 +25,11 @@ def test_speech_choice_is_sent_to_model_only_for_rp(allowed: bool) -> None:
     state.roleplay_allow_profanity = allowed
     asyncio.run(engine.respond(42, "*осматриваюсь вокруг*"))
     prompt = model.chat.await_args.kwargs["system_prompt"]
-    assert (
-        "Стиль речи в RP: мат разрешён" if allowed else "Стиль речи в RP: без мата"
-    ) in prompt
+    assert ("Стиль речи в RP: мат разрешён") in prompt
     state.stop_roleplay()
     assert state.roleplay_allow_profanity is allowed
     asyncio.run(engine.respond(42, "Привет, как дела?"))
-    assert "Стиль речи в RP:" not in model.chat.await_args.kwargs["system_prompt"]
+    assert "Мат допустим по ситуации" in model.chat.await_args.kwargs["system_prompt"]
 
 
 def test_style_setting_is_private_to_user_and_conversation_and_survives_restart(
@@ -67,7 +64,7 @@ def test_style_setting_is_private_to_user_and_conversation_and_survives_restart(
     asyncio.run(scenario())
 
 
-def test_migration_defaults_to_no_profanity_without_losing_previous_state(
+def test_legacy_column_migration_preserves_profiles(
     tmp_path: Path,
 ) -> None:
     async def seed() -> None:
@@ -101,7 +98,7 @@ def test_migration_defaults_to_no_profanity_without_losing_previous_state(
     UserStateRepository(tmp_path)
 
 
-def test_api_saves_boolean_and_clears_it_with_rp_profile(tmp_path: Path) -> None:
+def test_api_ignores_legacy_flag_and_does_not_expose_it(tmp_path: Path) -> None:
     store = UserStateStore(persistence=UserStateRepository(tmp_path))
 
     async def scenario() -> None:
@@ -109,33 +106,21 @@ def test_api_saves_boolean_and_clears_it_with_rp_profile(tmp_path: Path) -> None
         async with TestClient(TestServer(server.application())) as client:
             headers = {"X-Telegram-Init-Data": _signed_init_data()}
             initial = await client.get("/api/profile", headers=headers)
-            assert (await initial.json())["roleplay_allow_profanity"] is False
-            response = await client.patch(
-                "/api/profile", json={"roleplay_allow_profanity": True}, headers=headers
-            )
-            assert (
-                response.status == 200
-                and (await response.json())["roleplay_allow_profanity"] is True
-            )
-            other = await client.get(
-                "/api/profile",
-                headers={"X-Telegram-Init-Data": _signed_init_data(user_id=99)},
-            )
-            assert (await other.json())["roleplay_allow_profanity"] is False
-            response = await client.patch(
-                "/api/profile",
-                json={"roleplay_allow_profanity": False},
-                headers=headers,
-            )
-            assert (
-                response.status == 200
-                and (await response.json())["roleplay_allow_profanity"] is False
-            )
-            await client.patch(
-                "/api/profile", json={"roleplay_allow_profanity": True}, headers=headers
-            )
+            assert "roleplay_allow_profanity" not in await initial.json()
+            for flag in (True, False):
+                response = await client.patch(
+                    "/api/profile",
+                    json={"roleplay_allow_profanity": flag, "user_gender": "male"},
+                    headers=headers,
+                )
+                assert response.status == 200
+                profile = await response.json()
+                assert (
+                    "roleplay_allow_profanity" not in profile
+                    and profile["user_gender"] == "male"
+                )
             cleared = await client.delete("/api/profile/roleplay", headers=headers)
-            assert (await cleared.json())["roleplay_allow_profanity"] is False
+            assert "roleplay_allow_profanity" not in await cleared.json()
 
     asyncio.run(scenario())
 
@@ -157,16 +142,3 @@ def test_api_rejects_non_boolean_without_changing_profile(value: Any) -> None:
             assert not store.get(42).roleplay_allow_profanity
 
     asyncio.run(scenario())
-
-
-def test_proactive_snapshot_detects_style_change_and_stop_retains_setting() -> None:
-    state = UserState(roleplay_active=True, roleplay_allow_profanity=True)
-    before = _ConversationSnapshot.from_state(state)
-    assert before.allow_profanity
-    state.roleplay_allow_profanity = False
-    assert _ConversationSnapshot.from_state(state) != before
-    state.roleplay_allow_profanity = True
-    state.stop_roleplay()
-    assert state.roleplay_allow_profanity
-    state.reset_all()
-    assert not state.roleplay_allow_profanity

@@ -15,6 +15,7 @@ from aiogram.types import (
 from protogen_delta.core.async_completion import finish_operation
 from protogen_delta.core.input_operations import InputOperations
 from protogen_delta.core.telegram_commands import ModeChange
+from protogen_delta.core.user_state import ContentMode
 from protogen_delta.repositories.user_statistics import UserStatisticsRepository
 from protogen_delta.repositories.users import UsersRepository
 from protogen_delta.services.memory import MemoryService
@@ -239,12 +240,12 @@ def create_reset_router(
                 ):
                     await delete_related_memory()
 
-        async def reset_linked_memory() -> None:
+        async def reset_linked_memory() -> ContentMode:
             assert input_operations is not None
             async with input_operations.resetting(
                 expected_user_id, exempt=reset_requester
             ):
-                await response_engine.reset_user(
+                return await response_engine.reset_user(
                     expected_user_id, cleanup=delete_related_memory
                 )
 
@@ -254,13 +255,13 @@ def create_reset_router(
             and len(memory.dialogue_members(expected_user_id)) > 1
         ):
             # Остановить оба аккаунта до входа в общий барьер состояния.
-            await finish_operation(reset_linked_memory())
+            mode = await finish_operation(reset_linked_memory())
         else:
-            await response_engine.reset_user(
+            mode = await response_engine.reset_user(
                 expected_user_id, cleanup=clear_related_memory
             )
         if on_mode_change is not None:
-            await on_mode_change(expected_user_id, "unselected")
+            await on_mode_change(expected_user_id, mode)
 
         await _edit_callback_message(
             callback,
