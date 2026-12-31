@@ -257,6 +257,7 @@ def test_common_stems_do_not_resurface_unrelated_episodes(tmp_path: Path) -> Non
         ("Какой у меня любимый чай?", "Мой любимый кофе — капучино"),
         ("Когда мы поедем в Японию?", "Завтра поедем в Казань на поезде"),
         ("Что в ящике 9?", "В ящике 8 лежит блокнот"),
+        ("Что хотели посмотреть на сб?", "В пятницу хотели посмотреть фильм"),
     ],
 )
 def test_wrong_subject_cannot_win_by_similarity(
@@ -363,3 +364,18 @@ def test_decline_skips_automatic_lexical_and_vector_recall(tmp_path: Path) -> No
         assert PHOTO in str(await service.context(1, QUERY, ordinary=True))
 
     asyncio.run(run())
+
+
+def test_weekday_is_a_constraint_on_semantic_recall() -> None:
+    from protogen_delta.core.semantic_match import association, expand_weekdays
+
+    assert expand_weekdays("На ПТ и в сб") == "На пятницу и в субботу"
+    assert expand_weekdays("Ср. значение") == "Ср. значение"
+    query = "А что в пт собирались глянуть?"
+    assert association(query, ["Мы собрались смотреть кино"], [0.98]) is None
+    assert (
+        association(
+            query, ["В субботу смотрим кино", "В пятницу посмотрим фильм"], [0.94, 0.85]
+        )
+        == 1
+    )

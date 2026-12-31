@@ -15,7 +15,11 @@ from numpy.typing import NDArray
 
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.memory_search import memory_terms
-from protogen_delta.core.semantic_match import association, declines_recall
+from protogen_delta.core.semantic_match import (
+    association,
+    declines_recall,
+    expand_weekdays,
+)
 
 logger = logging.getLogger(__name__)
 REVISION = "d128750597153bb5987e10b1c3493a34e5a4502a"
@@ -88,7 +92,9 @@ class _Encoder:
 
     def encode(self, texts: list[str], *, passage: bool = False) -> Vector:
         prefix = "passage: " if passage else "query: "
-        batch = self.tokenizer.encode_batch([prefix + text for text in texts])
+        batch = self.tokenizer.encode_batch(
+            [prefix + expand_weekdays(text) for text in texts]
+        )
         mask = np.asarray([item.attention_mask for item in batch], dtype=np.int64)
         states = self.session.run(
             None,

@@ -27,10 +27,27 @@ _GROUPS = (
     "смущение смутился",
     "чёлка прядь",
     "усы вибриссы",
-    "пт пятница",
     "ссора разругались поругались",
     "прозвище прозвали называл",
 )
+_WEEK = {
+    "пн": "понедельник",
+    "вт": "вторник",
+    "ср": "среду",
+    "чт": "четверг",
+    "пт": "пятницу",
+    "сб": "субботу",
+    "вс": "воскресенье",
+}
+_DAY = re.compile(r"\b(в|во|на) (пн|вт|ср|чт|пт|сб|вс)\b", re.I)
+_DAYS = set(memory_terms(" ".join(_WEEK.values())))
+
+
+def expand_weekdays(text: str) -> str:
+    """Развернуть сокращение с предлогом только для поиска, сохранив саму реплику."""
+    return _DAY.sub(lambda m: m[1] + " " + _WEEK[m[2].casefold()], text)
+
+
 _STEMS = tuple(memory_terms(text) for text in _GROUPS)
 _ALIASES = {word: group[0] for group in _STEMS for word in group}
 _PETS = {_ALIASES[word] for word in memory_terms("пёс кот попугай")}
@@ -64,7 +81,7 @@ def declines_recall(text: str) -> bool:
 def anchors(text: str) -> set[str]:
     return {
         _ALIASES.get(w, w)
-        for w in recall_terms(text)
+        for w in recall_terms(expand_weekdays(text))
         if w not in _GENERIC and not w.isdigit()
     }
 
@@ -72,6 +89,12 @@ def anchors(text: str) -> set[str]:
 def same_subject(query: str, text: str) -> bool:
     """Не подменять названный объект общим шаблоном, другим владельцем или числом."""
     wanted = anchors(query)
+    if (
+        wanted & _DAYS
+        and (days := anchors(text) & _DAYS)
+        and not days.intersection(wanted)
+    ):
+        return False
     if wanted & _PETS and not (wanted & _PETS) <= anchors(text):
         return False
     if wanted & _PETS and _ASK_NAME.search(query) and not _NAMED.search(text):
@@ -108,6 +131,8 @@ def association(
         if not same_subject(query, text):
             continue
         detail = anchors(text)
+        if words & _DAYS and not (words & _DAYS) <= detail:
+            continue
         shared = min(2, len(detail & words))
         extra = bool(detail & (prior - words))
         ranked.append((score + 0.015 * shared + 0.012 * extra, i, shared))
