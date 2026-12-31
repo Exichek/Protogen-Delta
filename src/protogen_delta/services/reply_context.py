@@ -530,13 +530,16 @@ class ReplyContextBuilder(ReplyPrompts):
                 "об облике получает обычный ответ."
             )
 
+        # Подтверждённое действие приложения не должно конкурировать с
+        # описанием картинки за оставшееся место в контексте настроения.
+        appearance_event = ""
         if appearance_change == "updated":
-            state_context.append(
+            appearance_event = (
                 "В текущем сообщении пользователь назначил этот облик Дельте. "
                 "Коротко подтверди, что запомнил его, и естественно учитывай дальше."
             )
         elif appearance_change == "cleared":
-            state_context.append(
+            appearance_event = (
                 "В текущем сообщении пользователь попросил вернуть базовый облик "
                 "Дельты. Коротко подтверди это."
             )
@@ -813,6 +816,7 @@ class ReplyContextBuilder(ReplyPrompts):
                         else ""
                     ),
                     trusted_input_context,
+                    appearance_event,
                     character_context,
                     style_context,
                     initiative_context,

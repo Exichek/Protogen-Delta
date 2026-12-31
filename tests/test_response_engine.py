@@ -299,9 +299,12 @@ def test_response_engine_applies_confirmed_adult_mode() -> None:
     assert "Не добавляй пошлость в нейтральные темы" in prompt
 
 
-def test_response_engine_saves_delta_appearance_from_image() -> None:
+@pytest.mark.parametrize("small_budget", [False, True])
+def test_response_engine_saves_delta_appearance_from_image(small_budget: bool) -> None:
     """Явно назначенный по арту облик должен сохраниться и попасть в ответ."""
     engine, _, deepseek_mock, _, _, _ = _create_engine()
+    if small_budget:
+        engine._config = replace(engine._config, dynamic_state_chars=850)
     engine._user_states.get(TEST_USER_ID).content_mode = "adult"
     deepseek_mock.chat.side_effect = [
         verified(
