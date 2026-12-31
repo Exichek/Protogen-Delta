@@ -40,6 +40,7 @@ FaceEmotion = Literal[
     "yes",
     "no",
     "wtf",
+    "overload",
 ]
 FACE_LABELS: dict[FaceEmotion, str] = {
     "aroused": "возбуждение",
@@ -53,6 +54,7 @@ FACE_LABELS: dict[FaceEmotion, str] = {
     "yes": "YES",
     "no": "NO",
     "wtf": "WTF",
+    "overload": "перегрузка, синий экран на визоре",
 }
 _PROTECTED = re.compile(
     r'```[\s\S]*?```|`[^`]*`|https?://\S+|«[^»]*»|“[^”]*”|"[^"\n]*"|(?m:^\s*>[^\n]*)'
@@ -63,6 +65,11 @@ _DECLINE = re.compile(
     re.I,
 )
 _PATTERNS: tuple[tuple[FaceEmotion, str], ...] = (
+    (
+        "overload",
+        r"\b(?:у меня (?:на визоре )?синий экран|визор (?:выдал синий экран|посинел)|"
+        r"я (?:аж |совсем )?завис|мои (?:сенсоры|системы) перегрелись|у меня перегрузка)\b",
+    ),
     ("laugh", r"😂|🤣|\b(?:а?ха(?:ха)+|смеюсь|ржу|меня рассмешил\w*)\b"),
     ("shy", r"😳|🙈|\b(?:я\s+смущаюсь|меня\s+смутил\w*|засмущал\w*)\b"),
     ("sad", r"😢|🥺|\b(?:мне\s+грустно|сочувствую|мне\s+очень\s+жаль)\b"),

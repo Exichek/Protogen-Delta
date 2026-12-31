@@ -44,6 +44,7 @@ def _message(number: int = 1) -> Message:
         "yes",
         "no",
         "wtf",
+        "overload",
     ],
 )
 def test_gif_assets_are_animated(emotion: str) -> None:
@@ -59,6 +60,8 @@ def test_gif_assets_are_animated(emotion: str) -> None:
 @pytest.mark.parametrize(
     ("text", "reply", "expected"),
     [
+        ("Как ты?", "Я аж завис. У меня на визоре синий экран!", "overload"),
+        ("Помоги", "Синий экран на компьютере?", None),
         ("Шутка", "Ахахаха, ну ты даёшь!", "laugh"),
         ("Комплимент", "Ты меня смутил 😳", "shy"),
         ("Печально", "Мне очень жаль, сочувствую.", "sad"),
