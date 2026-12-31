@@ -337,6 +337,27 @@ class DialogueArchiveService:
                 limit=4 if recall else 2,
                 exclude_key=current_archive_message.get(),
             )
+        if len(owners) > 1:
+            recent = await self.repository.recent_shared(
+                owners, limit=6, exclude_key=current_archive_message.get()
+            )
+            keys = {(owner, item.source_key) for owner, item in selected}
+            selected += [
+                (owner, item)
+                for owner, item in recent
+                if (owner, item.source_key) not in keys
+            ]
+        # У журнала сцен собственные правила подбора и изоляции. Обычный
+        # полнотекстовый поиск не должен возвращать те же реплики вторым путём.
+        if self.episodes and selected:
+            logged = await self.episodes.recorded_sources(
+                [(owner, item.source_key) for owner, item in selected]
+            )
+            selected = [
+                (owner, item)
+                for owner, item in selected
+                if (owner, item.source_key) not in logged
+            ]
         if topic and selected:
             sources = [
                 (owner, item)
@@ -369,16 +390,6 @@ class DialogueArchiveService:
                     revisions[key] = " " + note
                 if not recall and len(revisions) == 2:
                     break
-        if len(owners) > 1:
-            recent = await self.repository.recent_shared(
-                owners, limit=6, exclude_key=current_archive_message.get()
-            )
-            keys = {(owner, item.source_key) for owner, item in selected}
-            selected += [
-                (owner, item)
-                for owner, item in recent
-                if (owner, item.source_key) not in keys
-            ]
         if not selected:
             return []
         return [

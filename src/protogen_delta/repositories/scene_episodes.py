@@ -240,6 +240,26 @@ class SceneEpisodes:
 
         await asyncio.to_thread(remove)
 
+    async def recorded_sources(
+        self, keys: list[tuple[int, str]]
+    ) -> set[tuple[int, str]]:
+        """Поиск по уникальному ключу владельца и реплики, включая старые версии."""
+        if not keys:
+            return set()
+
+        def read() -> set[tuple[int, str]]:
+            with closing(self._connect()) as db:
+                return {
+                    pair
+                    for pair in keys
+                    if db.execute(
+                        "SELECT 1 FROM episode_messages WHERE user_id=? AND source_key=?",
+                        pair,
+                    ).fetchone()
+                }
+
+        return await asyncio.to_thread(read)
+
     async def association(self, owner: int, query: str, now: float) -> str:
         terms = association_terms(query)
         if not terms:

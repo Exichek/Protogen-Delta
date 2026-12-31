@@ -196,3 +196,30 @@ def test_experience_as_reason(tmp_path: Path) -> None:
         assert previous in prompt and change in prompt
 
     asyncio.run(run())
+
+
+def test_general_archive_does_not_restore_private_quotes(tmp_path: Path) -> None:
+    async def run() -> None:
+        a = archive(tmp_path)
+        assert a.episodes
+        u = DialogueMessage("in", "user", "Медный маяк, встречаем закат.", 101)
+        b = DialogueMessage(
+            "out", "assistant", "Медный маяк — мой любимый момент. Тайная поляна.", 102
+        )
+        await a.record(42, u, 0)
+        await a.record(42, b, 0)
+        await a.episodes.record(42, b, (u,), "f" * 32)
+        await a.record(
+            43, DialogueMessage("in", "user", "Медный маяк на карте.", 103), 0
+        )
+        q = "Снова медный маяк!"
+        assert not await a.context(42, q, trace_changes=True)
+        assert "на карте" in " ".join(await a.context(43, q))
+        assert "любимый момент" in await a.address_context(
+            42, q, UserState(), now=86400
+        )
+        assert "Тайная поляна" in await a.episode_context(
+            42, "Помнишь сцену с медным маяком?"
+        )
+
+    asyncio.run(run())
