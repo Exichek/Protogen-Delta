@@ -60,3 +60,20 @@ def test_focus_number_is_sent_with_pixels() -> None:
     assert content[-1]["image_url"] == crops[0].image_url()
     with Image.open(BytesIO(crops[0].data)) as crop:
         assert crop.getpixel((0, 0)) == (255, 255, 255)
+
+
+def test_precision_in_real_photo_context_only() -> None:
+    from test_response_engine import _create_engine
+
+    from protogen_delta.services.visual_reply_context import VISUAL_PRECISION
+
+    async def run() -> None:
+        engine, _, model, *_ = _create_engine()
+        model.chat.return_value = "Смотрю."
+        photo = ImageInput(picture((300, 240)), "image/png")
+        for images in ((photo,), ()):
+            await engine.respond(42, "Как тебе?", images=images)
+            prompt = model.chat.await_args.kwargs["system_prompt"]
+            assert prompt.count(VISUAL_PRECISION) == len(images)
+
+    asyncio.run(run())

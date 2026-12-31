@@ -8,7 +8,6 @@ from protogen_delta.services.insults import InsultType
 from protogen_delta.services.prompt_assembly import PromptAssembly
 from protogen_delta.services.prompt_composer import PromptComposer
 from protogen_delta.services.reply_models import ResponseEngineConfig
-from protogen_delta.services.visual_reply_context import VISUAL_PRECISION
 
 
 class ReplyPrompts:
@@ -129,11 +128,6 @@ class ReplyPrompts:
         fact_lines = self._limit_context(fact_context or [], self._config.profile_chars)
         context_lines = [*state_lines, *memory_lines, *fact_lines]
         source_lines = len(context_lines)
-
-        # Визуальная проверка не должна вытеснять из истории факт
-        # завершения RP или правила реакции на стикер.
-        if has_images:
-            context_lines.append(VISUAL_PRECISION)
 
         if insult_type == "direct":
             context_lines.append(

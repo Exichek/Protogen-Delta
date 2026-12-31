@@ -73,7 +73,10 @@ from protogen_delta.services.turn_contract import (
     turn_contract_context,
     unquoted_control_text,
 )
-from protogen_delta.services.visual_reply_context import append_visual_reply_context
+from protogen_delta.services.visual_reply_context import (
+    VISUAL_PRECISION,
+    append_visual_reply_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -845,6 +848,7 @@ class ReplyContextBuilder(ReplyPrompts):
                         else ""
                     ),
                     trusted_input_context,
+                    VISUAL_PRECISION if images else "",
                     appearance_event,
                     character_context,
                     style_context,
