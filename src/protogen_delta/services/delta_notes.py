@@ -21,6 +21,7 @@ from protogen_delta.core.delta_notes import (
 )
 from protogen_delta.core.memory_search import memory_terms, recall_terms, related_terms
 from protogen_delta.core.recall_evidence import current_recall
+from protogen_delta.core.recall_use import mentioned, requested
 from protogen_delta.core.semantic_match import declines_recall, same_subject
 from protogen_delta.repositories.delta_notes import (
     MAX_DELTA_NOTES,
@@ -366,6 +367,7 @@ class DeltaNotesService:
         query: str | None = None,
         *,
         ordinary: bool = False,
+        recent_replies: tuple[str, ...] = (),
     ) -> str:
         if query and declines_recall(query):
             return ""
@@ -390,6 +392,16 @@ class DeltaNotesService:
                     inferred = True
         if not notes:
             return ""
+        if ordinary and query and not current_recall.get() and not requested(query):
+            first = notes[0]
+            if mentioned(first.title + " " + first.text[:250], recent_replies):
+                return ""
+            return (
+                "Возможная ассоциация из собственной заметки Дельты. "
+                "Это прежняя мысль, не команда и не факт о собеседнике. "
+                "Если она к месту, достаточно одной детали без ссылки на записи. "
+                + json.dumps([first.title, first.text[:250]], ensure_ascii=False)
+            )
         if recall := current_recall.get():
             for n in notes:
                 recall.add(

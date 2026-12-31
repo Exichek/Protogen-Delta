@@ -6,6 +6,8 @@ import re
 from collections.abc import Sequence
 
 from protogen_delta.core.memory_search import memory_terms, related_terms
+from protogen_delta.core.recall_use import mentioned
+from protogen_delta.core.semantic_match import declines_recall
 from protogen_delta.core.speech_style import SERIOUS_TONE
 from protogen_delta.core.user_state import ConversationTurn
 from protogen_delta.services.turn_contract import unquoted_control_text
@@ -240,8 +242,16 @@ def memory_label(key: str) -> str:
     return "Общий момент" if key.startswith("moment:") else LABELS.get(key, "")
 
 
-def shared_context(text: str, values: dict[str, str]) -> str:
+def shared_context(
+    text: str,
+    values: dict[str, str],
+    *,
+    allow_callback: bool = True,
+    recent_replies: tuple[str, ...] = (),
+) -> str:
     visible = unquoted_control_text(text)
+    if declines_recall(visible):
+        visible = ""
     topics = {
         "project": r"проект\w*",
         "team": r"команд\w*",
@@ -266,7 +276,8 @@ def shared_context(text: str, values: dict[str, str]) -> str:
                 + json.dumps(moments[-4:], ensure_ascii=False)
             )
     if (
-        not selected
+        allow_callback
+        and not selected
         and not lines
         and not SERIOUS_TONE.search(visible)
         and not re.search(
@@ -293,7 +304,7 @@ def shared_context(text: str, values: dict[str, str]) -> str:
         ]
         if candidates:
             hits, match = max(reversed(candidates), key=lambda pair: pair[0])
-            if hits >= 2:
+            if hits >= 2 and not mentioned(match, recent_replies):
                 lines.append(
                     "Возможно, здесь отсылка к сохранённому общему моменту или шутке. "
                     "Если совпадает сюжет, можно коротко подыграть. Не выдумывай подробности. "

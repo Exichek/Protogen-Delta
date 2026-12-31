@@ -16,6 +16,7 @@ from protogen_delta.core.episode_cues import address
 from protogen_delta.core.memory_revisions import Revision, recall_topic, revision_note
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.recall_evidence import current_recall
+from protogen_delta.core.recall_use import mentioned
 from protogen_delta.core.reply_capture import current_reply_sources
 from protogen_delta.core.semantic_match import declines_recall, same_subject
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
@@ -387,7 +388,12 @@ class DialogueArchiveService:
         return note
 
     async def context(
-        self, user_id: int, query: str, *, trace_changes: bool = False
+        self,
+        user_id: int,
+        query: str,
+        *,
+        trace_changes: bool = False,
+        incidental_replies: tuple[str, ...] | None = None,
     ) -> list[str]:
         if not self.enabled_for(user_id):
             return []
@@ -440,6 +446,16 @@ class DialogueArchiveService:
                 for owner, item in selected
                 if same_subject(query, item.text)
             ]
+        if incidental_replies is not None and selected and not topic and not recall:
+            owner, first = selected[0]
+            if (
+                owner != user_id
+                or first.role != "user"
+                or first.kind != "text"
+                or mentioned(first.text, incidental_replies)
+            ):
+                return []
+            selected = selected[:1]
         if topic and selected:
             sources = [
                 (owner, item)

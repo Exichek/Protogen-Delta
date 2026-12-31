@@ -11,9 +11,9 @@ from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
 from protogen_delta.core.recall_evidence import current_recall
+from protogen_delta.core.recall_use import recall_use
 from protogen_delta.core.reply_formatting import format_reply_text
 from protogen_delta.core.roleplay import casual_affection
-from protogen_delta.core.semantic_match import declines_recall
 from protogen_delta.core.sender import Sender, current_sender
 from protogen_delta.core.shared_memories import character_cue, decision, shared_context
 from protogen_delta.core.speech_style import speech_guidance
@@ -216,16 +216,29 @@ class ReplyContextBuilder(ReplyPrompts):
                 if not recent_replies:
                     previous_utterance = turn.user_message[:400]
                 recent_replies.append(turn.assistant_message[:400])
+        use = recall_use(
+            user_message,
+            ordinary=ordinary,
+            restrained=analysis.restrained,
+            focus=focus,
+            space=contact_habits.contact_space and not is_rp,
+            direct=current_recall.get() is not None or is_rp,
+        )
+        replies = tuple(recent_replies) if use.incidental else ()
         notes_context = ""
         if (
             self._delta_notes is not None
             and use_personal_facts
             and request.controls
             and not is_rp
+            and not use.quiet
         ):
             query = unquoted_control_text("\n".join(request.controls))
             if notes_context := await self._delta_notes.context(
-                user_id, query, ordinary=ordinary and not analysis.restrained
+                user_id,
+                query,
+                ordinary=ordinary and not analysis.restrained,
+                recent_replies=replies,
             ):
                 state_context.append(notes_context)
         if (
@@ -305,6 +318,7 @@ class ReplyContextBuilder(ReplyPrompts):
             own_message = "\n".join(request.controls)
             if (
                 ordinary
+                and not use.quiet
                 and self._delta_notes is not None
                 and preference_enabled(user_state)
             ):
@@ -438,38 +452,49 @@ class ReplyContextBuilder(ReplyPrompts):
             )
 
         memory_context: list[str] = []
+        support = ""
+        if self._memory is not None and use.situation:
+            try:
+                cue = await self._memory.support_context(user_id, use.situation)
+                if isinstance(cue, str):
+                    support = cue
+            except Exception:
+                logger.exception("Не удалось проверить предпочтения при поддержке")
 
         if (
             self._memory is not None
             and use_personal_facts
             and not capability_overview
-            and not declines_recall(user_message)
+            and not use.quiet
         ):
             try:
                 trace_changes = ordinary and not any(
                     turn.context_closed for turn in user_state.history
                 )
-                memory_context = await self._memory.context(
-                    user_id,
-                    user_message,
-                    char_limit=self._config.memory_chars,
-                    ordinary=ordinary,
-                    trace_changes=trace_changes,
-                    previous=previous_utterance,
-                    recent_replies=tuple(recent_replies),
-                    allow_semantic=not notes_context and not analysis.restrained,
-                    allow_recent=not (is_rp or user_state.roleplay_active),
-                )
+                if not (use.incidental and notes_context):
+                    memory_context = await self._memory.context(
+                        user_id,
+                        user_message,
+                        char_limit=self._config.memory_chars,
+                        ordinary=ordinary,
+                        trace_changes=trace_changes,
+                        previous=previous_utterance,
+                        recent_replies=tuple(recent_replies),
+                        allow_semantic=not notes_context and not analysis.restrained,
+                        allow_recent=not (is_rp or user_state.roleplay_active),
+                    )
                 if (
                     self._memory.dialogue_archive is not None
                     and not user_state.age_restricted
                 ):
-                    archived_context = await self._memory.dialogue_archive.context(
-                        user_id,
-                        user_message,
-                        trace_changes=trace_changes,
-                    )
-                    memory_context = archived_context + memory_context
+                    if not (use.incidental and (notes_context or memory_context)):
+                        archived_context = await self._memory.dialogue_archive.context(
+                            user_id,
+                            user_message,
+                            trace_changes=trace_changes,
+                            incidental_replies=replies if use.incidental else None,
+                        )
+                        memory_context = archived_context + memory_context
                     if (
                         archive_enabled
                         and remember_history
@@ -714,7 +739,20 @@ class ReplyContextBuilder(ReplyPrompts):
                 try:
                     values = await self._memory.decisions(user_id, change)
                     if isinstance(values, dict):
-                        saved = shared_context(own, values)
+                        saved = shared_context(
+                            own,
+                            values,
+                            allow_callback=(
+                                use.incidental
+                                and not notes_context
+                                and not memory_context
+                                and not contact_habits.teasing_duration()
+                                and contact_habits.ready(
+                                    "play", self._user_states.wall_clock()
+                                )
+                            ),
+                            recent_replies=replies,
+                        )
                         if change:
                             saved = (
                                 "Запись этого решения подтверждена хранилищем. " + saved
@@ -1050,6 +1088,7 @@ class ReplyContextBuilder(ReplyPrompts):
             grounding_context="\n\n".join(
                 part
                 for part in (
+                    support,
                     current_time_context(
                         self._user_states.wall_clock(), is_roleplay=is_rp
                     ),

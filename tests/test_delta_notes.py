@@ -235,9 +235,15 @@ def test_notebook_clear_fences_an_inflight_model_save(
     original_context = notes.context
 
     async def delayed_context(
-        user_id: int, query: str | None = None, *, ordinary: bool = False
+        user_id: int,
+        query: str | None = None,
+        *,
+        ordinary: bool = False,
+        recent_replies: tuple[str, ...] = (),
     ) -> str:
-        text = await original_context(user_id, query, ordinary=ordinary)
+        text = await original_context(
+            user_id, query, ordinary=ordinary, recent_replies=recent_replies
+        )
         if clear_during == "context":
             started.set()
             await release.wait()
