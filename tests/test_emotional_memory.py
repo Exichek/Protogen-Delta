@@ -350,3 +350,20 @@ def test_confirmed_result_is_recognized_separately(text: str) -> None:
         state, mood="neutral", insult_type="none", text=text, at=1000
     )
     assert "progress" in [event.kind for event in state.emotions.memory.events]
+
+
+def test_confidence_over_a_conversation() -> None:
+    memory = EmotionalMemory()
+    for i, kind in enumerate(("support", "play", "progress", "support")):
+        if i:
+            memory.decay(900)
+        assert memory.observe((kind,), i * 900, creator=False)
+        assert not memory.observe(("play", "support"), i * 900 + 1, creator=False)
+    assert memory.confidence == pytest.approx(0.095 - 0.00075)
+    memory.observe(("conflict",), 2800, creator=False)
+    assert memory.confidence == pytest.approx(0.095 - 0.00075 - 0.015)
+    assert memory.observe(("play", "progress"), 3600, creator=False)
+    assert memory.confidence == pytest.approx(0.095 - 0.00075 - 0.015 + 0.05)
+    memory.confidence = 0.99
+    assert memory.observe(("support", "play"), 4500, creator=False)
+    assert memory.confidence == 1
