@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from protogen_delta.core.user_state import ConversationTurn
+from protogen_delta.services import scene_limbs as limbs
 from protogen_delta.services import scene_space as space
 from protogen_delta.services.scene_objects import DELTA as DELTA
 from protogen_delta.services.scene_objects import GRIP, HANDS, OWNER, ROOMS
@@ -75,9 +76,25 @@ _HAND = {
     "на плече партнёра": r"на тво[ею]м? плеч[ое]",
     "на спине партнёра": r"на тво[юе]й? спин[уе]",
     "на голове партнёра": r"на тво[юе]й? голов[уе]",
+    "на запястье партнёра": r"на тво(?:е|ем) запястье",
+    "на колене партнёра": r"на тво(?:е|ем) колен[ое]",
+    "на шее партнёра": r"на тво[юе]й? ше[юе]",
+    "на щеке партнёра": r"на тво[юе]й? щек[уе]",
     "на талии партнёра": r"на тво[юе]й? тали[ию]",
 }
+_FURNITURE = ("кресло", "диван", "тумбочка", "стол", "полка", "кровать", "стул")
+_FIXTURE = re.compile(
+    r"(?P<room>"
+    + "|".join(ROOMS.values())
+    + r") (?:у (?:окна|стены) )?(?:стоит|находится|висит) "
+    r"(?P<item>" + "|".join(_FURNITURE) + r")$"
+)
+_SAME_PLACE = re.compile(
+    r"\b(?:сажусь|ложусь|опускаюсь|усаживаюсь|сел[а]?|лег(?:ла)?) (?:в|на) "
+    r"(?:то же|тот же|ту же|это же|этот же|эту же) (кресло|диван|стул|стол|кровать)\b"
+)
 _FIELDS = {
+    **{leg: set(limbs.KNEES) for leg in limbs.LEGS},
     "взгляд": set(space.GAZE),
     "поза": set(_POSES),
     "опора": set(_SUPPORT),
@@ -214,6 +231,7 @@ class Scene:
     def __init__(self, saved: str = "") -> None:
         self.actors: dict[str, dict[str, str]] = {USER: {}, DELTA: {}}
         self.items: dict[str, str] = {}
+        self.layout: dict[str, str] = {}
         self.distance = ""
         if not saved:
             return
@@ -224,6 +242,13 @@ class Scene:
         if not isinstance(data, dict):
             return
         self.items = restore(data.get("предметы"))
+        layout = data.get("мебель")
+        if isinstance(layout, dict):
+            self.layout = {
+                k: v
+                for k, v in layout.items()
+                if k in _FURNITURE and isinstance(v, str) and v in ROOMS
+            }
         if data.get("дистанция") in (space.FAR, space.NEAR):
             self.distance = data["дистанция"]
         for actor, facts in self.actors.items():
@@ -259,6 +284,8 @@ class Scene:
         data: dict[str, object] = dict(self.actors)
         if self.distance:
             data["дистанция"] = self.distance
+        if self.layout:
+            data["мебель"] = self.layout
         if self.items:
             data["предметы"] = self.items
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -307,6 +334,9 @@ class Scene:
         if transition and not assistant:
             self._separate()
         for actor, facts in self.actors.items():
+            if transition or (room and facts.get("комната") != room):
+                for leg in limbs.LEGS:
+                    facts.pop(leg, None)
             if room and facts.get("комната") != room:
                 if assistant:
                     return "Не меняй общую комнату без перехода."
@@ -327,6 +357,8 @@ class Scene:
             if assistant and actor == USER:
                 return "Не придумывай совместное движение за собеседника."
             facts.pop("ориентация", None)
+            for leg in limbs.LEGS:
+                facts.pop(leg, None)
             facts.pop("опора рук", None)
             facts.pop("опора", None)
             facts.pop("движение", None)
@@ -409,6 +441,7 @@ class Scene:
             facts = self.actors[person]
             if move or facts.get("комната") not in (None, room):
                 for key in (
+                    *limbs.LEGS,
                     "место",
                     "поза",
                     "опора",
@@ -451,6 +484,20 @@ class Scene:
                         or "Пока просили не открывать книгу. Сохрани её закрытой."
                     )
                     continue
+            if fixture := _FIXTURE.fullmatch(part):
+                room = _match(ROOMS, fixture["room"])
+                name = fixture["item"]
+                if assistant and self.layout.get(name) not in (None, room):
+                    return (
+                        "Не переносишь ли ты мебель в другую комнату? Сверь обстановку."
+                    )
+                if room:
+                    self.layout[name] = room
+                continue
+            if assistant and (seat := _SAME_PLACE.search(part)):
+                prior = self.layout.get(seat[1])
+                if prior and self.actors[DELTA].get("комната") not in (None, prior):
+                    return "Эта мебель осталась в другой комнате. Сначала вернись туда."
             if (room_issue := self._room(part, assistant)) is not None:
                 conflict = conflict or room_issue
                 continue
@@ -459,6 +506,7 @@ class Scene:
                 continue
             if not assistant and _RESET.fullmatch(part):
                 self.items.clear()
+                self.layout.clear()
                 self.distance = ""
                 for facts in self.actors.values():
                     facts.clear()
@@ -470,6 +518,7 @@ class Scene:
             )
             if not subject and re.search(
                 r"\b(?:лежишь|сидишь|стоишь|двигаешься|шевелишься|встаешь|садишься|ложишься|"
+                r"берешь|хватаешь|кладешь|поднимаешь|опускаешь|перехватываешь|переносишь|отпускаешь|"
                 r"держишь|несешь|поворачиваешься|задаешь темп|подхватываешь темп|"
                 r"подходишь|отходишь|отступаешь|смотришь|глядишь|отводишь взгляд|закрываешь глаза|открываешь глаза)\b",
                 part,
@@ -526,6 +575,12 @@ class Scene:
                 )
             )
             if assistant and actor == USER:
+                if not denied and re.search(
+                    r"\b(?:берешь|хватаешь|кладешь|поднимаешь|опускаешь|перехватываешь|переносишь|отпускаешь) "
+                    r"(?:(?:мою|свою|левую|правую|мое|свое|левое|правое) ){0,3}(?:руку|лапу|ладонь|ногу|колено)\b",
+                    part,
+                ):
+                    return "Не перемещай конечности собеседника от его имени."
                 if not denied and (
                     pose
                     and pose != facts.get("поза")
@@ -590,6 +645,14 @@ class Scene:
                     partner["ориентация"] = "спиной к партнёру"
                     if partner.get("взгляд") != "глаза закрыты":
                         partner.pop("взгляд", None)
+            if limbs.detach(part, facts, partner):
+                continue
+            if (leg := limbs.leg_pose(part, facts, assistant)) is not None:
+                if leg:
+                    return leg
+                continue
+            if assistant and (busy := limbs.hand_conflict(part, facts, partner)):
+                return busy
             if assistant and (busy := grip_conflict(part, facts)):
                 return busy
             if space.contact(part) or "партнёра" in _match(_HAND, part):
@@ -678,6 +741,8 @@ class Scene:
                     )
                     continue
                 if pose != old or changed:
+                    for side in limbs.LEGS:
+                        facts.pop(side, None)
                     facts.pop("опора", None)
                     facts.pop("опора рук", None)
                     if old or changed:
@@ -775,6 +840,8 @@ class Scene:
             if _RELEASE.search(part):
                 self._separate()
             if body and (walk := _WALK.search(part)):
+                for side in limbs.LEGS:
+                    facts.pop(side, None)
                 self._separate()
                 if not space.approaching(part) and not space.has_distance(part):
                     far = self.distance == space.FAR
@@ -834,6 +901,9 @@ class Scene:
                 r"\b(лев|прав)(?:ая|ую|ой)(?: рукой| руку| рука| ладонь| ладонью| лапой| лапу| лапа)?\b",
                 re.sub(r"\bтвою (?:левую|правую) (?:руку|ладонь)\b", "", part),
             )
+            if not hand and (target := _match(_HAND, part)) in limbs.LINKS.values():
+                if target not in facts.values():
+                    facts["одна рука"] = target
             if hand:
                 facts.pop("одна рука", None)
                 key = "левая рука" if hand[1] == "лев" else "правая рука"
@@ -932,7 +1002,7 @@ def describes_action(text: str) -> bool:
     """Распознать ход без звёздочек, не меняя сохранённые позы."""
     scene = Scene()
     scene.observe(text)
-    return bool(scene.actors[USER] or scene.items) or any(
+    return bool(scene.actors[USER] or scene.items or scene.layout) or any(
         re.match(r"^(?:я )?(?:протягиваю|показываю|передаю|даю|несу) тебе\b", part)
         for part in _clauses(text)
     )

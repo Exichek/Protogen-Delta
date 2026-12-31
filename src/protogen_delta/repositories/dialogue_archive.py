@@ -150,6 +150,7 @@ class DialogueArchiveRepository:
         *,
         limit: int = 4,
         exclude_key: str | None = None,
+        recent: bool = False,
     ) -> list[DialogueMessage]:
         self._owner(user_id)
         terms = memory_terms(query, limit=16)
@@ -157,17 +158,28 @@ class DialogueArchiveRepository:
             return []
         expression = " OR ".join('"' + term + '"' for term in terms)
         return await asyncio.to_thread(
-            self._search_sync, user_id, expression, min(limit, 6), exclude_key
+            self._search_sync,
+            user_id,
+            expression,
+            min(limit, 24 if recent else 6),
+            exclude_key,
+            recent,
         )
 
     def _search_sync(
-        self, user_id: int, expression: str, limit: int, exclude_key: str | None
+        self,
+        user_id: int,
+        expression: str,
+        limit: int,
+        exclude_key: str | None,
+        recent: bool = False,
     ) -> list[DialogueMessage]:
+        ranking = "" if recent else "bm25(dialogue_fts),"
         with closing(self._connect()) as db:
             hits = db.execute(
                 "SELECT m.id FROM dialogue_fts JOIN dialogue_messages m ON m.id=dialogue_fts.rowid "
                 "WHERE dialogue_fts MATCH ? AND m.user_id=? AND (? IS NULL OR m.source_key<>?) "
-                "ORDER BY bm25(dialogue_fts),m.created_at DESC,m.id DESC LIMIT ?",
+                f"ORDER BY {ranking}m.created_at DESC,m.id DESC LIMIT ?",
                 (expression, user_id, exclude_key, exclude_key, limit),
             ).fetchall()
             result: dict[int, DialogueMessage] = {}

@@ -93,12 +93,85 @@ def forehead_spans(visible: str) -> Iterator[tuple[int, int, str]]:
                 yield start, end, form
 
 
+# Согласование по явно названному подлежащему. В «хвост и уши дрогнули»
+# и «его рука» нет оснований менять владельца или единственное число.
+_SUBJECTS = {
+    "визор": 0,
+    "хвост": 0,
+    "взгляд": 0,
+    "голос": 0,
+    "ладонь": 1,
+    "лапа": 1,
+    "рука": 1,
+    "голова": 1,
+    "ухо": 2,
+    "сердце": 2,
+    "плечо": 2,
+    "уши": 3,
+    "глаза": 3,
+    "пальцы": 3,
+    "ладони": 3,
+    "лапы": 3,
+    "руки": 3,
+}
+_GROUPS = (
+    "мой моя моё мои",
+    "твой твоя твоё твои",
+    "дрогнул дрогнула дрогнуло дрогнули",
+    "вздрогнул вздрогнула вздрогнуло вздрогнули",
+    "замер замерла замерло замерли",
+    "качнулся качнулась качнулось качнулись",
+    "дёрнулся дёрнулась дёрнулось дёрнулись",
+    "опустился опустилась опустилось опустились",
+    "поднялся поднялась поднялось поднялись",
+    "вспыхнул вспыхнула вспыхнуло вспыхнули",
+    "потемнел потемнела потемнело потемнели",
+    "засветился засветилась засветилось засветились",
+    "задрожал задрожала задрожало задрожали",
+    "остался осталась осталось остались",
+)
+_AGREEMENT = {
+    word.replace("ё", "е"): forms.split() for forms in _GROUPS for word in forms.split()
+}
+_SUBJECT = re.compile(
+    r"(?:^|[.!?*\n…]|[,;] (?:а |но )?)\s*(?:(мой|моя|мо[её]|мои|твой|твоя|тво[её]|твои) )?"
+    r"("
+    + "|".join(_SUBJECTS)
+    + r") (?:(?:слегка|чуть|вдруг|тихо|снова|едва|медленно|на миг) ){0,2}([а-яё]+)\b",
+    re.I,
+)
+
+
+def agreement_edits(visible: str) -> Iterator[tuple[int, int, str]]:
+    for match in _SUBJECT.finditer(visible):
+        verb = match[3].lower().replace("ё", "е")
+        if verb not in _AGREEMENT or verb in (
+            "мой",
+            "моя",
+            "мое",
+            "мои",
+            "твой",
+            "твоя",
+            "твое",
+            "твои",
+        ):
+            continue
+        index = _SUBJECTS[match[2].lower()]
+        for group in (1, 3):
+            if match[group]:
+                original = match[group].lower().replace("ё", "е")
+                target = _AGREEMENT[original][index]
+                if original != target.replace("ё", "е"):
+                    yield (*match.span(group), target)
+
+
 def proofread(text: str, *, base_appearance: bool) -> str:
     """Сохранить цитаты, ссылки, код, регистр и каждый символ вне правок."""
     visible = unquoted_control_text(text)
     edits = [
         (m.start(), m.end(), _TYPOS[m[0].lower()]) for m in _SPELLING.finditer(visible)
     ]
+    edits.extend(agreement_edits(visible))
     if base_appearance:
         edits.extend(forehead_spans(visible))
     if not edits:

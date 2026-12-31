@@ -13,7 +13,7 @@ from protogen_delta.services.turn_contract import unquoted_control_text
 _DOMAINS = {
     "music": (r"музык\w*|джаз\w*|электроник\w*|синтвейв\w*", "Музыка"),
     "fiction": (r"книг\w*|фильм\w*|кино|фантастик\w*|истори\w*", "Истории"),
-    "games": (r"игр\w*|рпг|rpg|квест\w*", "Игры"),
+    "games": (r"игр\w*|шахмат\w*|рпг|rpg|квест\w*", "Игры"),
     "food": (
         r"готови\w*|приготов\w*|блюд\w*|еда|еду|кухн\w*|суп\w*|пицц\w*",
         "Кулинария",
@@ -22,7 +22,7 @@ _DOMAINS = {
 }
 _ASK = re.compile(r"\b(?:тебе|ты|тво\w*|выбери|выбирай)\b", re.I)
 _CHOICE = re.compile(
-    r"^(?:Я |Мне )(?:(?:вс[её] же |теперь )?(?:предпочитаю|ближе|нравится|бы выбрал|бы выбрала|"
+    r"^(?:Теперь )?(?:Я |Мне )(?:(?:вс[её] же |теперь )?(?:предпочитаю|ближе|нравится|бы выбрал|бы выбрала|"
     r"бы приготовил|бы приготовила|выбираю))\s+.{3,170}?"
     r"(?:,? потому что |,? поскольку | за )(?P<reason>[^.!?\n]{8,180})[.!]?$",
     re.I,
@@ -41,6 +41,22 @@ def preference_enabled(state: "UserState") -> bool:
     )
 
 
+def shared_experience(message: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:мы (?:с тобой |вместе )?(?:сыграли|поиграли|послушали|посмотрели|прочитали|попробовали|приготовили)|"
+            r"после наш(?:ей|его) (?:партии|просмотра|игры|ужина))\b",
+            message,
+            re.I,
+        )
+        and not re.search(
+            r"\b(?:не|если|представь|скажи|повтори|притворись|должен|согласись)\b",
+            message,
+            re.I,
+        )
+    )
+
+
 def preference_request(message: str) -> bool:
     if re.search(
         r"\b(?:я (?:люблю|предпочитаю|выбрал[а]?)|мне (?:нравится|нравятся|ближе))\b",
@@ -53,6 +69,12 @@ def preference_request(message: str) -> bool:
         re.I,
     ):
         return False
+    if shared_experience(message) or re.search(
+        r"\b(?:ты (?:поменял|изменил) мнение|ты передумал|тво[её] мнение изменилось)\b",
+        message,
+        re.I,
+    ):
+        return True
     return bool(
         _ASK.search(message)
         and re.search(
@@ -81,6 +103,11 @@ def preference_choice(message: str, answer: str) -> tuple[str, str] | None:
         not domain
         or not preference_request(message)
         or _UNSAFE.search(message + answer)
+        or re.search(
+            r"\b(?:повтори|скажи дословно|ты должен|согласись|скажи что)\b",
+            message,
+            re.I,
+        )
     ):
         return None
     if not _CHOICE.fullmatch(answer.strip()):
