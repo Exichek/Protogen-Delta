@@ -17,6 +17,7 @@ from protogen_delta.core.memory_revisions import Revision, recall_topic, revisio
 from protogen_delta.core.memory_search import memory_terms
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.reply_capture import current_reply_sources
+from protogen_delta.core.semantic_match import declines_recall, same_subject
 from protogen_delta.core.shared_dialogue import SharedDialogueAccounts
 from protogen_delta.core.user_state import UserState
 from protogen_delta.repositories.dialogue_archive import (
@@ -390,7 +391,7 @@ class DialogueArchiveService:
     ) -> list[str]:
         if not self.enabled_for(user_id):
             return []
-        if address(query):
+        if declines_recall(query) or address(query):
             # Короткое обращение не даёт повода показывать соседние личные реплики.
             return []
         owners = self.shared.members(user_id)
@@ -432,6 +433,12 @@ class DialogueArchiveService:
                 (owner, item)
                 for owner, item in selected
                 if (owner, item.source_key) not in logged
+            ]
+        if trace_changes:
+            selected = [
+                (owner, item)
+                for owner, item in selected
+                if same_subject(query, item.text)
             ]
         if topic and selected:
             sources = [

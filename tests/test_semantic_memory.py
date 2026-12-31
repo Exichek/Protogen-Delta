@@ -16,6 +16,7 @@ from protogen_delta.repositories.memories import MemoriesRepository
 from protogen_delta.services.delta_notes import DeltaNotesService
 from protogen_delta.services.memory import MemoryService
 from protogen_delta.services.semantic_memory import (
+    DIRECTORY,
     FILES,
     SemanticMemory,
     Vector,
@@ -31,7 +32,7 @@ DOG = "Мой пёс боится грозы, прячется под крова
 
 
 def fake_model(folder: Path) -> SemanticMemory:
-    def encode(texts: list[str]) -> Vector:
+    def encode(texts: list[str], *, passage: bool = False) -> Vector:
         return np.asarray(
             [[1, 0] if "снимки" in text or text == QUERY else [0, 1] for text in texts],
             dtype=np.float32,
@@ -52,7 +53,7 @@ def test_gate_and_local_assets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert SemanticMemory.installed() is None
     monkeypatch.setenv("HF_HOME", str(tmp_path))
     assert SemanticMemory.installed() is None
-    root = tmp_path / "delta-e5-v1"
+    root = tmp_path / DIRECTORY
     root.mkdir()
     for path, digest in FILES.items():
         dest = root / filename(path)
@@ -83,6 +84,8 @@ def test_mask_and_normalization(tmp_path: Path) -> None:
         encoder = _Encoder(tmp_path)
         assert np.allclose(encoder.encode([PHOTO]), [[0.6, 0.8]])
         batch.assert_called_once_with(["query: " + PHOTO])
+        encoder.encode([PHOTO], passage=True)
+        batch.assert_called_with(["passage: " + PHOTO])
 
 
 def test_margin_owner_and_deletion(tmp_path: Path) -> None:
@@ -241,5 +244,122 @@ def test_common_stems_do_not_resurface_unrelated_episodes(tmp_path: Path) -> Non
             )
         await repo.remember(1, "topic", "Собираю новый ПК", 3, ordinary=True)
         assert await repo.search(1, "ПК", ordinary=True)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("question", "irrelevant"),
+    [
+        ("Как зовут моего попугая?", "Моего кота зовут Пончик"),
+        ("Как зовут мою собаку?", "У пса аллергия на молоко"),
+        ("Как зовут мою собаку?", "У друга пёс Рекс, тоже любит гулять"),
+        ("Какой у меня любимый чай?", "Мой любимый кофе — капучино"),
+        ("Когда мы поедем в Японию?", "Завтра поедем в Казань на поезде"),
+        ("Что в ящике 9?", "В ящике 8 лежит блокнот"),
+    ],
+)
+def test_wrong_subject_cannot_win_by_similarity(
+    question: str, irrelevant: str, tmp_path: Path
+) -> None:
+    from protogen_delta.core.semantic_match import association, same_subject
+
+    assert not same_subject(question, irrelevant)
+    assert association(question, [irrelevant], [0.99]) is None
+
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        await repo.remember(1, "topic", irrelevant, 100, ordinary=True)
+        service = MemoryService(repo, semantic=fake_model(tmp_path))
+        assert not await service.context(1, question, ordinary=True)
+        notes = DeltaNotesRepository(tmp_path)
+        await notes.save(1, "Вчера", irrelevant, "conversation", "", 12, 0)
+        assert not await DeltaNotesService(notes, semantic=service.semantic).context(
+            1, question, ordinary=True
+        )
+
+    asyncio.run(run())
+
+
+def test_topic_break_and_close_scores() -> None:
+    from protogen_delta.core.semantic_match import association, same_subject
+
+    assert same_subject("Как зовут моего пса?", "Мою собаку зовут Лайма")
+    assert same_subject("Как зовут моего кота? :3", "Мой кот Тимофей")
+    assert not eligible_query("Помнишь нашу прошлую сцену?")
+    assert not eligible_query("Мне грустно, никаких подколов")
+    assert not eligible_query("Не напоминай мне про неудачный поход")
+    docs = ["У костра на даче мы пели песни", "У костра у озера было очень тихо"]
+    query = "А что тогда было у костра?"
+    assert association(query, docs, [0.84, 0.835]) is None
+    assert association(query, docs, [0.84, 0.835], "Я про дачу") == 0
+    assert association(query, docs, [0.71, 0.69], "Я про дачу") is None
+    assert association("А ты как сейчас?", docs, [0.99, 0.5]) is None
+
+
+def test_recalled_episode_respects_correction_and_cancellation(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        service = MemoryService(repo, semantic=fake_model(tmp_path))
+        original = PHOTO + " в среду"
+        await repo.remember(1, "topic", original, 100, ordinary=True)
+        await repo.remember(1, "topic", "Не в среду, а в четверг", 102, ordinary=True)
+        context = await service.context(1, QUERY, ordinary=True)
+        assert "в четверг" in str(context) and "Поправка" in str(context)
+        assert not await service.context(1, QUERY, ordinary=True, char_limit=260)
+        assert not await service.context(1, QUERY, ordinary=True, trace_changes=False)
+        await repo.remember(1, "topic", "Отмена", 103, ordinary=True)
+        assert not await service.context(1, QUERY, ordinary=True)
+
+    asyncio.run(run())
+
+
+def test_no_repeat_and_no_retrieval_after_removal(tmp_path: Path) -> None:
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        semantic = fake_model(tmp_path)
+        service = MemoryService(repo, semantic=semantic)
+        await repo.remember(1, "topic", PHOTO, 100, ordinary=True)
+        assert not await service.context(
+            1, QUERY, ordinary=True, recent_replies=(PHOTO,)
+        )
+        assert not await service.context(1, QUERY, ordinary=True, allow_semantic=False)
+
+        async def remove(*args: object, **kwargs: object) -> int:
+            await repo.forget_sources(1, (PHOTO,))
+            return 0
+
+        with patch.object(semantic, "best", side_effect=remove):
+            assert not await service.context(1, QUERY, ordinary=True)
+
+    asyncio.run(run())
+
+
+def test_decline_skips_automatic_lexical_and_vector_recall(tmp_path: Path) -> None:
+    from protogen_delta.repositories.dialogue_archive import (
+        DialogueArchiveRepository,
+        DialogueMessage,
+    )
+    from protogen_delta.services.dialogue_archive import DialogueArchiveService
+
+    async def run() -> None:
+        repo = MemoriesRepository(tmp_path)
+        notes = DeltaNotesRepository(tmp_path)
+        archive = DialogueArchiveService(
+            DialogueArchiveRepository(tmp_path), frozenset({1}), tmp_path
+        )
+        model = fake_model(tmp_path)
+        await archive.record(1, DialogueMessage("a", "user", PHOTO, 100), 0)
+        await repo.remember(1, "topic", PHOTO, 100, ordinary=True)
+        await notes.save(1, "Снимки", PHOTO, "conversation", "", 12, 0)
+        question = "Не напоминай мне про удалённые снимки"
+        service = MemoryService(repo, semantic=model)
+        assert not await service.context(1, question, ordinary=True)
+        assert not await archive.context(1, question)
+        assert not await DeltaNotesService(notes, semantic=model).context(
+            1, question, ordinary=True
+        )
+        assert not model._cache
+        assert PHOTO in str(await service.context(1, QUERY, ordinary=True))
 
     asyncio.run(run())
