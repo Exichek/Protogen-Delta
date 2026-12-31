@@ -318,7 +318,7 @@ class ReplyContextBuilder(ReplyPrompts):
             own_message = "\n".join(request.controls)
             if (
                 ordinary
-                and not use.quiet
+                # Прямой вопрос о вкусах Дельты проверяется в preference_context.
                 and self._delta_notes is not None
                 and preference_enabled(user_state)
             ):
