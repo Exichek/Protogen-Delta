@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from test_response_engine import _create_engine
 
@@ -196,5 +197,69 @@ def test_failed_action_can_leave_independent_speech() -> None:
         api.chat.return_value = "*Ловлю твой взгляд.* Ну и хитрец же ты."
         reply = await engine.respond(42, "*Закрываю глаза.*")
         assert reply == "Ну и хитрец же ты."
+
+    asyncio.run(run())
+
+
+def test_verified_journal_status_for_active_and_closed_scene(tmp_path: Path) -> None:
+    async def run() -> None:
+        engine, _, model, *_ = _create_engine()
+        service = archive(tmp_path)
+        engine._memory = MemoryService(
+            MemoriesRepository(tmp_path), dialogue_archive=service
+        )
+        assert service.episodes
+        query = "Ты теперь понмнишь такие моменты?"
+        assert "Пока записей" in await service.journal_status(42, query, playing=False)
+        await service.episodes.record(
+            42,
+            DialogueMessage("a", "assistant", "Лампа погасла.", 20),
+            (DialogueMessage("u", "user", "Вижу маяк.", 19),),
+            "a" * 32,
+        )
+        assert "уже есть записи" in await service.journal_status(
+            42, query, playing=False
+        )
+        assert "Пока записей" in await service.journal_status(43, query, playing=False)
+        assert not await service.journal_status(44, query, playing=True)
+        assert not await service.journal_status(
+            42, "Не вспоминай такие моменты", playing=True
+        )
+        assert not await service.journal_status(42, "Привет", playing=False)
+        assert "Лампа" in await service.episode_context(
+            42, "Понмнишь сцену с маяком?", now=86400
+        )
+        for unrelated in (
+            "Помнишь сцену из кино?",
+            "Где облачное хранилище?",
+            "Помнишь как было на море?",
+        ):
+            assert not await service.journal_status(42, unrelated, playing=False)
+        general = "Ты теперь помнишь наши сцены?"
+        assert not await service.episode_context(42, general)
+        assert "уже есть записи" in await service.journal_status(
+            42, general, playing=False
+        )
+        assert "журнал RP-сцен" in await service.journal_status(
+            42, "Вижу огни", playing=True
+        )
+        with patch.object(type(service.episodes), "has_entries", side_effect=OSError):
+            status = await service.journal_status(42, general, playing=True)
+            assert "не удалось" in status and "уже есть записи" not in status
+        model.chat.return_value = "Понял."
+        for playing in (True, False):
+            state = engine._user_states.get(42)
+            state.roleplay_active = playing
+            await engine.respond(42, query if playing else general)
+            prompt = model.chat.await_args.kwargs["system_prompt"]
+            assert "В журнале уже есть записи" in prompt
+            assert "Лампа" not in prompt and "маяк" not in prompt
+        await engine.respond(42, query, chat_id=-123, use_personal_facts=False)
+        assert (
+            "В журнале уже есть записи"
+            not in model.chat.await_args.kwargs["system_prompt"]
+        )
+        await service.delete_user(42)
+        assert "Пока записей" in await service.journal_status(42, query, playing=True)
 
     asyncio.run(run())

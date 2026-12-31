@@ -240,6 +240,20 @@ class SceneEpisodes:
 
         await asyncio.to_thread(remove)
 
+    async def has_entries(self, owner: int) -> bool:
+        """Проверить только наличие записей владельца, без выборки текста."""
+
+        def read() -> bool:
+            with closing(self._connect()) as db:
+                return (
+                    db.execute(
+                        "SELECT 1 FROM episode_index WHERE user_id=? LIMIT 1", (owner,)
+                    ).fetchone()
+                    is not None
+                )
+
+        return await asyncio.to_thread(read)
+
     async def recorded_sources(
         self, keys: list[tuple[int, str]]
     ) -> set[tuple[int, str]]:

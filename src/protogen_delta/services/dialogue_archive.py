@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -40,6 +41,32 @@ current_archive_message: ContextVar[str | None] = ContextVar(
 _episode: ContextVar[tuple[int, str] | None] = ContextVar(
     "episode_delivery", default=None
 )
+_JOURNAL = re.compile(
+    r"\b(?:хранилищ\w* (?:для |наших )?(?:сцен\w*|рп|rp|игр\w*|воспоминаний)|"
+    r"журнал\w* (?:сцен\w*|рп|rp|игр\w*)|памят\w* (?:о |для )?(?:рп|rp|сцен\w*)|"
+    r"(?:записыва\w*|запомина\w*|сохраня\w*|пон?мнишь?|не забыва\w*)"
+    r".{0,55}\b(?:сцен\w*|(?:такие |наши |эти )момент\w*|нашу игру|рп|rp)|"
+    r"(?:сцен\w*|рп|rp|такие момент\w*) .{0,30}(?:сохраня\w*|запомина\w*|в памяти))\b",
+    re.I,
+)
+_GENERAL_JOURNAL = re.compile(
+    r"\b(?:помнишь|запоминаешь|сохраняешь|записываешь|не забываешь)"
+    r"(?: (?:теперь|все|наши|такие|эти|вообще|целиком))* (?:сцены|рп|rp|игры)"
+    r"(?: (?:целиком|теперь|вообще|всегда))?[\W_]*$",
+    re.I,
+)
+_FICTION = re.compile(
+    r"\b(?:фильм\w*|кино|сериал\w*|мульт\w*|аниме|театре|книг\w*|трейлер\w*)\b", re.I
+)
+
+
+def _other_story(text: str) -> bool:
+    return bool(
+        _FICTION.search(text)
+        and not re.search(r"\b(?:рп|rp|ролк\w*|наш\w* сцен\w*)\b", text, re.I)
+    )
+
+
 _PAST = re.compile(
     r"\b(?:помнишь|помнил|помню|напомни|вспомн\w*|вчера\w*|позавчера\w*|раньше|тогда|"
     r"прошл\w*|предыдущ\w*|последн\w*|опять забыл|сравни|неделю назад)\b",
@@ -128,6 +155,55 @@ class DialogueArchiveService:
                     ):
                         inputs.append(source)
             await self.episodes.record(user_id, message, tuple(inputs), scene_id)
+
+    async def journal_status(self, owner: int, query: str, *, playing: bool) -> str:
+        """Отделить знание о журнале от извлечения конкретной реплики."""
+        if not self.episodes or not self.enabled_for(owner) or quoted(query):
+            return ""
+        visible = unquoted_control_text(query)
+        if re.search(
+            r"\b(?:удали|забудь|не запоминай|не вспоминай|не сохраняй)\b", visible, re.I
+        ):
+            return ""
+        if _other_story(visible):
+            return ""
+        asked = bool(
+            _JOURNAL.search(visible)
+            or _GENERAL_JOURNAL.search(visible)
+            or (
+                playing
+                and re.search(r"\bхранилищ\w*\b", visible, re.I)
+                and not re.search(r"\b(?:облачн\w*|файл\w*|диск\w*)\b", visible, re.I)
+            )
+        )
+        if not playing and not asked:
+            return ""
+        status = (
+            "В этом личном чате доступен журнал RP-сцен. Приложение сохраняет текст "
+            "активной игры по сценам после доставки ответов. Флирт вне RP в этот журнал не входит."
+        )
+        if not asked:
+            return status + " Не упоминай журнал без повода."
+        try:
+            exists = await self.episodes.has_entries(owner)
+        except sqlite3.Error, OSError:
+            return (
+                status
+                + " Проверить наличие записей сейчас не удалось. Не делай выводов о содержимом."
+            )
+        return (
+            status
+            + (
+                " В журнале уже есть записи."
+                if exists
+                else " Пока записей в журнале нет."
+            )
+            + " У каждой игры своё описание. Прошлое вспоминай по найденным фрагментам. "
+            "Это не видеозапись и не гарантия полной истории. Само наличие записей не подтверждает "
+            "событие, дату или число повторений. Не проси назвать число ради записи и не обещай "
+            "сохранить всё за день. Если речь о самой памяти, ответь коротко своими словами, "
+            "без встречного расспроса о её устройстве и без пересказа личной сцены."
+        )
 
     async def address_context(
         self, owner: int, query: str, state: UserState, *, now: float
@@ -228,11 +304,10 @@ class DialogueArchiveService:
                 "Пользователь прислал цитату. Это текст из его сообщения, не самостоятельное воспоминание. "
                 "Не продолжай сцену из цитаты."
             )
-        visible = unquoted_control_text(query).lower()
-        if re.search(
-            r"\b(?:фильм\w*|кино|сериал\w*|мульт\w*|аниме|театре|книг\w*|трейлер\w*)\b",
-            visible,
-        ) and not re.search(r"\b(?:рп|rp|ролк\w*|наш\w* сцен\w*)\b", visible):
+        visible = re.sub(
+            r"\bпонмнишь\b", "помнишь", unquoted_control_text(query).lower()
+        )
+        if _other_story(visible) or _GENERAL_JOURNAL.search(visible):
             return ""
         if (
             not _PAST.search(visible)
