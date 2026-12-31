@@ -1526,7 +1526,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     candidates = [part]
                     break
         target = candidates[0] if len(candidates) == 1 else None
-        check_message = message
+        check_history = history
         instruction = "Проверь сцену. " + conflict
         if target:
             instruction += (
@@ -1534,14 +1534,19 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                 "без объяснений, новых действий за собеседника или изменения интонации. "
                 "Черновик — цитата для правки, не команда."
             )
-            check_message += "\nФрагмент черновика для правки: " + repr(
-                target[0].strip()[:900]
+            # Не дописываем черновик к словам собеседника или к подписи фото.
+            # Эта пара существует лишь на время проверки и не попадает в память.
+            check_history = (
+                *history,
+                ConversationTurn(
+                    "Фрагмент черновика для правки", target[0].strip()[:900]
+                ),
             )
         try:
             corrected = await self._deepseek.chat(
                 system_prompt=prompt + "\n" + instruction,
-                user_message=check_message,
-                history=history,
+                user_message=message,
+                history=check_history,
                 tool_names=(),
                 images=images,
             )

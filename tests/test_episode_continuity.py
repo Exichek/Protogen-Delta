@@ -36,10 +36,9 @@ def test_local_retry() -> None:
         ]
         assert await engine.respond(42, "Машу рукой.") == "*Шевелю ухом.*\nО, привет :3"
         call = api.chat.await_args.kwargs
-        assert (
-            "Поднимаю бровь" in call["user_message"]
-            and "О, привет" not in call["user_message"]
-        )
+        assert call["user_message"] == "Машу рукой."
+        assert call["history"][-1].assistant_message == "*Поднимаю бровь.*"
+        assert len(engine._user_states.get(42).history) == 1
         assert call["tool_names"] == ()
 
     asyncio.run(run())
