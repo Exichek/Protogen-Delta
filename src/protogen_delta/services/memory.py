@@ -28,6 +28,7 @@ from protogen_delta.core.memory_revisions import (
     source_time,
 )
 from protogen_delta.core.recall_evidence import current_recall
+from protogen_delta.core.recall_use import mentioned, requested, support_cue
 from protogen_delta.core.reply_revision import current_revision
 from protogen_delta.core.semantic_match import anchors, declines_recall, same_subject
 from protogen_delta.core.shared_memories import decision
@@ -336,6 +337,10 @@ class MemoryService:
             return await self.followups.observe(user_id, batch, now, target=target)
         return ""
 
+    async def support_context(self, user_id: int, situation: str) -> str:
+        rows = await self._repository.ordinary(user_id)
+        return support_cue(situation, (item.text for item in rows))
+
     async def _associate(
         self, user_id: int, query: str, previous: str, replies: tuple[str, ...]
     ) -> Memory | None:
@@ -354,8 +359,7 @@ class MemoryService:
         if index is None:
             return None
         found = candidates[index]
-        details = anchors(found.text)
-        if any(len(details & anchors(reply)) >= 2 for reply in replies):
+        if mentioned(found.text, replies):
             return None
         # Пока кодировались реплики, владелец мог изменить или удалить источник.
         return found if found in await self._repository.ordinary(user_id) else None
@@ -377,9 +381,10 @@ class MemoryService:
         """Найти релевантные эпизоды; без совпадений использовать недавние."""
         if limit <= 0 or char_limit <= 0 or declines_recall(query):
             return []
+        incidental = ordinary and current_recall.get() is None and not requested(query)
         favorite_context = (
             await self.favorites.context(user_id, query)
-            if self.favorites is not None
+            if self.favorites is not None and not incidental
             else []
         )
         topic = recall_topic(query) if ordinary and trace_changes else ""
@@ -410,7 +415,7 @@ class MemoryService:
                     selected = strong
                 else:
                     inferred = await self._associate(
-                        user_id, query, previous, () if topic else recent_replies
+                        user_id, query, previous, recent_replies if incidental else ()
                     )
                     if inferred is not None:
                         selected = [inferred]
@@ -420,6 +425,10 @@ class MemoryService:
                             for item in selected
                             if len(words & anchors(item.text)) >= 2
                         ]
+            if incidental and selected:
+                if mentioned(selected[0].text, recent_replies):
+                    return []
+                selected = selected[:1]
         elif not selected and allow_recent:
             selected = await self._repository.recent(user_id, limit=limit)
         if not selected:
@@ -441,6 +450,11 @@ class MemoryService:
                 "Совпадение само по себе ничего не подтверждает. Если связь слабая, пропусти её. "
                 "Откликнись в своём стиле на текущую реплику. Одной уместной детали хватит, "
                 "без отчёта о памяти, повторения старой шутки и лишнего вопроса.",
+            )
+        elif incidental:
+            lines.append(
+                "Если это действительно тот же сюжет, можно обыграть одну деталь в своём стиле. "
+                "Не пересказывай историю и не возвращай к ней собеседника специально."
             )
         following = {}
         if (
