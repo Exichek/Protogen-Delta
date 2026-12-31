@@ -379,3 +379,11 @@ def test_weekday_is_a_constraint_on_semantic_recall() -> None:
         )
         == 1
     )
+
+
+def test_irregular_plural_disambiguates_without_lowering_threshold() -> None:
+    from protogen_delta.core.semantic_match import association
+
+    docs = ["Я отложил кисточки для акварели", PHOTO]
+    assert association(QUERY, docs, [0.838, 0.862]) == 1
+    assert association(QUERY, docs, [0.845, 0.844]) is None
