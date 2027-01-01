@@ -10,6 +10,7 @@ from protogen_delta.core.conversation_safety import reference_is_child
 from protogen_delta.core.conversation_threads import CLARIFY
 from protogen_delta.core.dialogue_tone import SERIOUS_TONE
 from protogen_delta.core.emoticons import emoticon_guidance
+from protogen_delta.core.episode_significance import reason_for_context
 from protogen_delta.core.recall_evidence import current_recall
 from protogen_delta.core.recall_use import recall_use
 from protogen_delta.core.reply_formatting import format_reply_text
@@ -224,6 +225,21 @@ class ReplyContextBuilder(ReplyPrompts):
             space=contact_habits.contact_space and not is_rp,
             direct=current_recall.get() is not None or is_rp,
         )
+        if (
+            ordinary
+            and self._memory is not None
+            and not use.quiet
+            and not focus
+            and not contact_habits.contact_space
+            and not analysis.restrained
+            and (reason := reason_for_context(user_message))
+        ):
+            try:
+                perspective = await self._memory.relationship_context(user_id, reason)
+                if isinstance(perspective, str) and perspective:
+                    state_context.insert(1, perspective)
+            except Exception:
+                logger.exception("Не удалось загрузить значимые события отношений")
         replies = tuple(recent_replies) if use.incidental else ()
         notes_context = ""
         if (
