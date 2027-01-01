@@ -10,6 +10,7 @@ from protogen_delta.core.favorite_messages import FavoriteReason
 from protogen_delta.core.reply_capture import ReplySource
 from protogen_delta.core.roleplay import casual_affection
 from protogen_delta.core.user_state import RelationshipState, UserState
+from protogen_delta.repositories.memories import Memory
 from protogen_delta.repositories.outgoing_messages import OutgoingMessage
 from protogen_delta.repositories.user_facts import FactsUpdate
 from protogen_delta.services.deepseek import ImageInput
@@ -41,6 +42,7 @@ class PreparedReply:
     error: bool = False
     outside_roleplay: bool = False
     relationship: RelationshipState | None = None
+    impact: tuple[Memory, str] | None = None
     release_offered: bool = False
     preference: tuple[str, str] | None = None
     preference_generation: int | None = None

@@ -17,13 +17,18 @@ from protogen_delta.core.conversation_threads import PAST
 from protogen_delta.core.conversation_threads import TTL as THREAD_TTL
 from protogen_delta.core.conversation_threads import ThreadChange, update_threads
 from protogen_delta.core.emoticons import STYLE_KEY, TOKENS, decode_emoticons
+from protogen_delta.core.episode_significance import GAINS, MEANING, WINDOW
 from protogen_delta.core.initiative_limits import (
     QUIET_RESUME_MAX_SECONDS,
     QUIET_RESUME_MIN_SECONDS,
 )
 from protogen_delta.core.initiative_preferences import InitiativePreferences
 from protogen_delta.core.memory_origin import MemoryOrigin, memory_origin
-from protogen_delta.core.memory_revisions import retains_revision, revision_priority
+from protogen_delta.core.memory_revisions import (
+    retains_revision,
+    revision_note,
+    revision_priority,
+)
 from protogen_delta.core.memory_search import (
     SEARCH_VERSION,
     memory_index_text,
@@ -259,6 +264,76 @@ class MemoriesRepository:
                 ordinary,
             )
         )
+
+    async def record_impact(self, user_id: int, item: Memory, key: str) -> bool:
+        """Привязать значимость только к доставленному и всё ещё существующему эпизоду."""
+        if key not in MEANING:
+            return False
+
+        def mark() -> bool:
+            with closing(self._connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT id,ordinary,impact FROM memories WHERE user_id=? AND kind=? AND text=? AND created_at=?",
+                    (user_id, item.kind, item.text, item.created_at),
+                ).fetchone()
+                if (
+                    not row
+                    or (row[2] and key in GAINS)
+                    or (not row[1] and not (key == "hurt" and item.kind == "grievance"))
+                ):
+                    return False
+                if key in GAINS:
+                    # Подтверждение и чтение разделены. Даже два параллельных
+                    # обработчика не усиливают отношения одним и тем же поводом.
+                    previous = db.execute(
+                        "SELECT impact,impact_at,text FROM memories WHERE user_id=? AND impact!='' AND impact_at>=?",
+                        (user_id, item.created_at - WINDOW),
+                    )
+                    signature = memory_terms(item.text, limit=32)
+                    for kind, at, text in previous:
+                        if kind in GAINS and (
+                            item.created_at - at < (43200 if kind == key else 10800)
+                            or memory_terms(text, limit=32) == signature
+                        ):
+                            return False
+                db.execute(
+                    "UPDATE memories SET impact=?,impact_at=? WHERE user_id=? AND id=?",
+                    (key, item.created_at, user_id, row[0]),
+                )
+                db.execute(
+                    "UPDATE memories SET impact='',impact_at=0 WHERE user_id=? AND impact!='' AND "
+                    "(impact_at<? OR id NOT IN (SELECT id FROM memories WHERE user_id=? AND impact!='' "
+                    "ORDER BY impact_at DESC,id DESC LIMIT 8))",
+                    (user_id, item.created_at - WINDOW, user_id),
+                )
+                return True
+
+        return await asyncio.to_thread(mark)
+
+    async def meaningful(self, user_id: int, now: float) -> list[tuple[str, Memory]]:
+        def load() -> list[tuple[str, Memory]]:
+            with closing(self._connect()) as db:
+                rows = db.execute(
+                    "SELECT impact,kind,text,created_at,importance FROM memories WHERE user_id=? "
+                    "AND ordinary=1 AND kind IN ('topic','funny') AND impact!='' "
+                    "AND impact_at BETWEEN ? AND ? ORDER BY impact_at DESC,id DESC LIMIT 8",
+                    (user_id, now - WINDOW, now),
+                )
+                return [(key, Memory(*fields)) for key, *fields in rows if key in GAINS]
+
+        return await asyncio.to_thread(load)
+
+    async def impacts(self, user_id: int, now: float) -> list[tuple[str, float]]:
+        def load() -> list[tuple[str, float]]:
+            with closing(self._connect()) as db:
+                return db.execute(
+                    "SELECT impact,impact_at FROM memories WHERE user_id=? AND impact!='' "
+                    "AND impact_at BETWEEN ? AND ? ORDER BY impact_at DESC,id DESC LIMIT 8",
+                    (user_id, now - WINDOW, now),
+                ).fetchall()
+
+        return await asyncio.to_thread(load)
 
     async def ordinary(self, user_id: int) -> list[Memory]:
         """Только подтверждённые собственные реплики из обычного личного чата."""
@@ -629,25 +704,33 @@ class MemoriesRepository:
             origin = memory_origin()
             if origin is not None and origin.correcting:
                 created_at = origin.created_at
-            if ordinary and kind in {"topic", "funny"} and retains_revision(clean):
+            retained = (
+                ordinary and kind in {"topic", "funny"} and retains_revision(clean)
+            )
+            if retained:
                 importance = max(importance, 2)
-            if ordinary and kind in {"topic", "funny"} and "не " in clean.casefold():
+            if retained or (
+                ordinary and kind in {"topic", "funny"} and "не " in clean.casefold()
+            ):
                 previous = connection.execute(
-                    "SELECT id,text,ordinary,kind FROM memories WHERE user_id=? "
+                    "SELECT id,text,ordinary,kind,impact FROM memories WHERE user_id=? "
                     "AND created_at BETWEEN ? AND ? ORDER BY created_at DESC,id DESC LIMIT 1",
                     (user_id, created_at - 600, created_at),
                 ).fetchone()
-                if (
-                    previous
-                    and previous[2]
-                    and previous[3] in {"topic", "funny"}
-                    and revision_priority(clean, previous[1])
-                ):
-                    importance = max(importance, 2)
-                    connection.execute(
-                        "UPDATE memories SET importance=max(importance,2) WHERE user_id=? AND id=?",
-                        (user_id, previous[0]),
-                    )
+                if previous and previous[2] and previous[3] in {"topic", "funny"}:
+                    if previous[4] in GAINS and revision_note(
+                        previous[1], previous[1], [(clean, created_at)]
+                    ):
+                        connection.execute(
+                            "UPDATE memories SET impact='',impact_at=0 WHERE user_id=? AND id=?",
+                            (user_id, previous[0]),
+                        )
+                    if revision_priority(clean, previous[1]):
+                        importance = max(importance, 2)
+                        connection.execute(
+                            "UPDATE memories SET importance=max(importance,2) WHERE user_id=? AND id=?",
+                            (user_id, previous[0]),
+                        )
             connection.execute(
                 """
                 INSERT INTO memories(user_id, kind, text, created_at, search_text, importance, ordinary)
@@ -655,6 +738,8 @@ class MemoriesRepository:
                 ON CONFLICT(user_id, kind, text) DO UPDATE SET
                     created_at = excluded.created_at,
                     importance = MAX(memories.importance, excluded.importance),
+                    impact = CASE WHEN excluded.ordinary = memories.ordinary THEN memories.impact ELSE '' END,
+                    impact_at = CASE WHEN excluded.ordinary = memories.ordinary THEN memories.impact_at ELSE 0 END,
                     ordinary = excluded.ordinary
                 WHERE ?=0 OR excluded.created_at >= memories.created_at
                 """,
@@ -680,10 +765,23 @@ class MemoriesRepository:
                 DELETE FROM memories
                 WHERE user_id = ? AND kind = ? AND id NOT IN (
                     SELECT id FROM memories WHERE user_id = ? AND kind = ?
-                    ORDER BY importance DESC, created_at DESC, id DESC LIMIT ?
+                    ORDER BY importance DESC, (id IN (
+                        SELECT id FROM memories WHERE user_id=? AND kind=? AND impact!='' AND impact_at>=?
+                        ORDER BY impact_at DESC,id DESC LIMIT ?
+                    )) DESC, created_at DESC, id DESC LIMIT ?
                 )
                 """,
-                (user_id, kind, user_id, kind, self._max_memories),
+                (
+                    user_id,
+                    kind,
+                    user_id,
+                    kind,
+                    user_id,
+                    kind,
+                    created_at - WINDOW,
+                    min(8, self._max_memories // 4),
+                    self._max_memories,
+                ),
             )
 
     def _recent_sync(self, user_id: int, limit: int) -> list[Memory]:
@@ -1037,6 +1135,14 @@ class MemoriesRepository:
             if "ordinary" not in columns:
                 connection.execute(
                     "ALTER TABLE memories ADD COLUMN ordinary INTEGER NOT NULL DEFAULT 0"
+                )
+            if "impact" not in columns:
+                connection.execute(
+                    "ALTER TABLE memories ADD COLUMN impact TEXT NOT NULL DEFAULT ''"
+                )
+            if "impact_at" not in columns:
+                connection.execute(
+                    "ALTER TABLE memories ADD COLUMN impact_at REAL NOT NULL DEFAULT 0"
                 )
             if "importance" not in columns:
                 connection.execute(

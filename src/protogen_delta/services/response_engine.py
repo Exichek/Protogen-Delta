@@ -28,6 +28,7 @@ from protogen_delta.core.conversation_threads import clarified_plan
 from protogen_delta.core.conversation_tone import restrained_turn
 from protogen_delta.core.delta_notes import notes_scope
 from protogen_delta.core.dialogue_repetition import without_repeated_question
+from protogen_delta.core.episode_significance import apply_gain, significance
 from protogen_delta.core.face_gifs import face_heat, own_face_question
 from protogen_delta.core.favorite_messages import FAVORITE_LABELS, FavoriteReason
 from protogen_delta.core.habit_feedback import Feedback, Review
@@ -77,6 +78,7 @@ from protogen_delta.core.user_state import (
 from protogen_delta.core.web_image_request import is_web_image_request, web_image_limit
 from protogen_delta.handlers.outgoing_context import outgoing_kind
 from protogen_delta.repositories.conversation_clock import ConversationClockRepository
+from protogen_delta.repositories.memories import Memory
 from protogen_delta.repositories.outgoing_messages import (
     OutgoingMessage,
     OutgoingMessagesRepository,
@@ -250,6 +252,43 @@ def _reply_sources(
             text, model_text or text, not forwarded, allow_facts and not forwarded
         ),
     )
+
+
+def _episode_impact(
+    request: _ReplyInput, gates: _ReplyGates, analysis: _MessageAnalysis, at: float
+) -> str:
+    change = analysis.change
+    origin = memory_origin()
+    if (
+        change is None
+        or request.boundary_changed
+        or analysis.fact_update.attempted
+        or (origin is not None and origin.correcting)
+        or not request.ordinary(gates, analysis, social=True)
+    ):
+        return ""
+    before = request.user_state.relationship.habits
+    habits = change.state.habits
+    if change.repaired:
+        return "repair"
+    if analysis.insult_type == "direct" and habits.conflict != before.conflict:
+        return "hurt"
+    if (
+        not request.ordinary(gates, analysis)
+        or analysis.restrained
+        or analysis.reasoning
+        or habits.contact_space
+        or habits.affection_paused
+        or change.state.resentment >= 0.15
+        or possible_irony(gates.user_message)
+    ):
+        return ""
+    key = significance(
+        gates.user_message, favorite=analysis.favorite, mood=analysis.mood
+    )
+    if key == "humor" and (habits.teasing_duration() or not habits.ready("play", at)):
+        return ""
+    return key
 
 
 class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
@@ -1028,6 +1067,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                         user_message=revision.message,
                         preference=None,
                         relationship=None,
+                        impact=None,
                         release_offered=False,
                     )
                 if (
@@ -1057,6 +1097,27 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                             logger.warning("Не удалось сохранить время ответа")
                     if prepared.relationship is not None:
                         user_state.relationship = prepared.relationship
+                        if (
+                            prepared.impact
+                            and self._memory is not None
+                            and chat_id is None
+                            and not prepared.error
+                            and not prepared.forgotten
+                            and not user_state.age_restricted
+                        ):
+                            item, key = prepared.impact
+                            try:
+                                if (
+                                    await self._memory.confirm_impact(
+                                        user_id, item, key
+                                    )
+                                    is True
+                                ):
+                                    apply_gain(user_state.relationship, key)
+                            except Exception:
+                                logger.exception(
+                                    "Не удалось отметить значимость эпизода"
+                                )
                     user_state.relationship.habits.delivered(
                         reply
                         if prepared.relationship is not None
@@ -2421,19 +2482,26 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
                     )
             except Exception:
                 logger.warning("Не удалось сохранить избранное сообщение")
+        pending = None
         if (
             self._memory is not None
             and use_personal_facts
             and not fact_update.forgotten
         ):
             try:
-                await self._memory.note_message(
+                item = await self._memory.note_message(
                     user_id,
                     user_message,
                     insult_type=insult_type,
                     mood=mood,
                     ordinary=request.ordinary(gates, analysis),
                 )
+                if isinstance(item, Memory) and (
+                    impact := _episode_impact(
+                        request, gates, analysis, self._user_states.wall_clock()
+                    )
+                ):
+                    pending = (item, impact)
             except Exception:
                 logger.exception(
                     "Не удалось сохранить эпизодическую память пользователя %s",
@@ -2458,6 +2526,7 @@ class ResponseEngine(ReplyContextBuilder, AppearanceUpdates):
             preference_generation=request.notes_generation,
             remember_history=remember_history,
             relationship=analysis.change.state if analysis.change else None,
+            impact=pending,
             outside_roleplay=request.user_state.roleplay_active
             and gates.technical_topic
             and not gates.is_rp,
